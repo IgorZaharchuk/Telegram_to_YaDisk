@@ -440,10 +440,28 @@ class FileProcessor:
     # ПРОГРЕСС
     # -------------------------------------------------------------------------
 
-    async def _update_progress(self, key: str, data: dict) -> None:
-        """Обновляет прогресс обработки."""
+    async def _update_progress(self, key: str, data: dict, worker_id: Optional[str] = None) -> None:
+        """Обновляет прогресс только для действующего lease."""
         await self.db.update_progress(key, data, worker_id)
 
+    async def _complete_event(
+        self, item: QueueItem, worker_id: str, state: int, event_type: str,
+        filename: str, size: int, reason: str = "", compressed_size: int = 0,
+        remote_filename: Optional[str] = None
+    ) -> bool:
+        chat_name, topic_name = await self._get_names(item)
+        if remote_filename is None:
+            remote_filename = await self.db.get_remote_filename(item.chat_id, item.message_id) or item.filename
+        return await self.db.complete_queue_event(
+            item.key, worker_id, state, remote_filename,
+            {
+                'timestamp': time.time(), 'chat_id': item.chat_id, 'topic_id': item.topic_id,
+                'message_id': item.message_id, 'filename': filename, 'size': size,
+                'compressed_size': compressed_size, 'stage': event_type,
+                'details': {'reason': reason} if reason else {},
+                'chat_name': chat_name, 'topic_name': topic_name
+            }, event_type
+        )
     # -------------------------------------------------------------------------
     # ОЧИСТКА
     # -------------------------------------------------------------------------
@@ -630,14 +648,12 @@ class FileProcessor:
                 _, _, same_content = await self._remote_file_matches(item, item.local_path)
 
             if exists and size > 0 and same_content:
-                await self.db.record_skipped(
-                    chat_id=item.chat_id, message_id=item.message_id,
-                    filename=item.filename, size=size, reason="same_content_on_yandex",
-                    topic_id=item.topic_id, chat_name=chat_name, topic_name=topic_name
-                )
-                await self.db.update_file_state(item.chat_id, item.message_id, STATE_SKIPPED)
+                if not await self._complete_event(
+                    item, worker_id, STATE_SKIPPED, 'skipped', item.filename,
+                    size, reason="same_content_on_yandex"
+                ):
+                    return False
                 self.qs.session_skipped += 1
-                await self.qs._complete_item(item, worker_id)
                 logger.info(f"⏭️ Пропущен (содержимое уже на диске): {item.filename}")
                 return False
 
@@ -688,13 +704,13 @@ class FileProcessor:
             ):
                 _, _, same_content = await self._remote_file_matches(item, item.local_path)
             if exists and size > 0 and same_content:
-                await self.db.set_remote_filename(
-                    item.chat_id, item.message_id, item.filename
-                )
                 logger.info(f"⏭️ Содержимое уже на диске, пропускаем скачивание: {item.filename}")
-                await self.db.update_file_state(item.chat_id, item.message_id, STATE_SKIPPED)
+                if not await self._complete_event(
+                    item, worker_id, STATE_SKIPPED, 'skipped', item.filename,
+                    size, reason="same_content_on_yandex"
+                ):
+                    return False
                 self.qs.session_skipped += 1
-                await self.qs._complete_item(item, worker_id)
                 return True
 
             if item.message is None:
@@ -773,13 +789,13 @@ class FileProcessor:
             )
             exists, size, same_content = await self._remote_file_matches(item, local_candidate)
             if exists and size > 0 and same_content:
-                await self.db.set_remote_filename(
-                    item.chat_id, item.message_id, item.filename
-                )
                 logger.info(f"⏭️ Содержимое уже на диске, пропускаем сжатие: {item.filename}")
-                await self.db.update_file_state(item.chat_id, item.message_id, STATE_SKIPPED)
+                if not await self._complete_event(
+                    item, worker_id, STATE_SKIPPED, 'skipped', item.filename,
+                    size, reason="same_content_on_yandex"
+                ):
+                    return False
                 self.qs.session_skipped += 1
-                await self.qs._complete_item(item, worker_id)
                 return True
 
             if not os.path.exists(item.local_path):
@@ -998,33 +1014,28 @@ class FileProcessor:
             )
 
             if result.success:
-                # Store the actual Yandex name (may contain a content-hash suffix).
-                await self.db.set_remote_filename(
-                    item.chat_id, item.message_id, result.filename
-                )
-                # Яндекс сам проверил MD5 и размер внутри upload().
+                # Network upload is complete; commit its confirmed result and queue
+                # removal together so a DB failure leaves the local source untouched.
                 if result.status == 'skipped':
-                    await self.db.update_file_state(
-                        item.chat_id, item.message_id, STATE_SKIPPED
+                    committed = await self._complete_event(
+                        item, worker_id, STATE_SKIPPED, 'skipped', result.filename,
+                        result.size, reason="same_content_on_yandex",
+                        remote_filename=result.filename
                     )
-                    await self.db.record_skipped(
-                        chat_id=item.chat_id, message_id=item.message_id,
-                        filename=result.filename, size=result.size,
-                        reason="same_content_on_yandex", topic_id=item.topic_id,
-                        chat_name=chat_name, topic_name=topic_name
-                    )
+                    if not committed:
+                        return False
                     self.qs.session_skipped += 1
                     logger.info(f"⏭️ Уже сохранён на диске: {result.filename}")
                     return True
 
-                await self.db.update_file_state(
-                    item.chat_id, item.message_id, STATE_UPLOADED
-                )
-                await self.db.record_uploaded(
-                    chat_id=item.chat_id, message_id=item.message_id,
-                    filename=result.filename, size=result.size,
+                committed = await self._complete_event(
+                    item, worker_id, STATE_UPLOADED, 'uploaded', result.filename,
+                    result.size,
                     compressed_size=os.path.getsize(path) if path != item.local_path else 0,
-                    topic_id=item.topic_id, chat_name=chat_name, topic_name=topic_name)
+                    remote_filename=result.filename
+                )
+                if not committed:
+                    return False
                 self.qs.session_uploaded += 1
                 logger.info(f"📤 Загружен: {result.filename}")
                 return True
