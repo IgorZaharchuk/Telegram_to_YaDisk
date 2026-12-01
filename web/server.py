@@ -684,8 +684,15 @@ def settings():
                 settings_dict[row['key']] = json.loads(row['value'])
             except:
                 settings_dict[row['key']] = row['value']
-        windows = settings_dict.get('windows', [])
-        auto = settings_dict.get('auto_backup_enabled', False)
+        raw_windows = settings_dict.get('windows', [])
+        windows = [
+            window for window in raw_windows
+            if isinstance(window, dict)
+            and isinstance(window.get('start'), str)
+            and isinstance(window.get('end'), str)
+        ] if isinstance(raw_windows, list) else []
+        raw_auto = settings_dict.get('auto_backup_enabled', False)
+        auto = raw_auto if isinstance(raw_auto, bool) else str(raw_auto).lower() in ('1', 'true', 'yes', 'on')
     except: pass
     conn.close()
     return render_template('settings.html',
