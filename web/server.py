@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
 import requests
 from dotenv import load_dotenv
-load_dotenv()
+
+PROJECT_DIR = str(Path(__file__).resolve().parent.parent)
+load_dotenv(os.path.join(PROJECT_DIR, ".env"))
 __version__ = "0.18.3"
 """
 Веб-интерфейс Telegram Backup — ПОЛНЫЙ ФУНКЦИОНАЛ
@@ -11,18 +17,39 @@ __version__ = "0.18.3"
 import os, sys, json, time, sqlite3, subprocess, signal, re, shutil, mimetypes
 from pathlib import Path
 from datetime import datetime
-from flask import Flask, render_template, request, redirect, url_for, Blueprint, jsonify
+from flask import Flask, abort, render_template, request, redirect, url_for, Blueprint, jsonify
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates/static'), static_url_path='/backup/static')
 backup_bp = Blueprint('backup', __name__, url_prefix='/backup')
 
-# Константы
-DB_PATH = '/home/zip/Telegram_to_YaDisk/backup.db'
-PID_FILE = '/home/zip/Telegram_to_YaDisk/backup.pid'
-LOG_FILE = '/home/zip/Telegram_to_YaDisk/logs/backup.log'
-WEB_LOG_FILE = '/home/zip/Telegram_to_YaDisk/logs/web.log'
-PROJECT_DIR = '/home/zip/Telegram_to_YaDisk'
-PYTHON = f'{PROJECT_DIR}/venv/bin/python'
+
+@app.before_request
+def enforce_same_origin_for_mutations():
+    """Защищает изменяющие запросы от межсайтовой отправки через Basic Auth."""
+    if request.method in {"GET", "HEAD", "OPTIONS"}:
+        return None
+
+    source = request.headers.get("Origin") or request.headers.get("Referer")
+    if not source:
+        abort(403)
+
+    try:
+        parsed = urlsplit(source)
+    except ValueError:
+        abort(403)
+
+    if parsed.scheme not in {"http", "https"} or parsed.netloc.lower() != request.host.lower():
+        abort(403)
+
+    return None
+
+
+# Пути вычисляются от расположения проекта; их можно переопределить окружением.
+DB_PATH = os.getenv("TG2YA_DB_PATH", os.path.join(PROJECT_DIR, "backup.db"))
+PID_FILE = os.getenv("TG2YA_PID_FILE", os.path.join(PROJECT_DIR, "backup.pid"))
+LOG_FILE = os.getenv("TG2YA_LOG_FILE", os.path.join(PROJECT_DIR, "logs", "backup.log"))
+WEB_LOG_FILE = os.getenv("TG2YA_WEB_LOG_FILE", os.path.join(PROJECT_DIR, "logs", "web.log"))
+PYTHON = os.getenv("TG2YA_PYTHON", os.path.join(PROJECT_DIR, "venv", "bin", "python"))
 YA_TOKEN = os.getenv("YA_DISK_TOKEN", "")
 YA_BASE_PATH = os.getenv("YA_DISK_PATH", "/tg_backup")
 
@@ -71,8 +98,8 @@ def find_disk_path(chat_name, topic_name=None, filename=None):
         return topic_path
     
     return f"{topic_path}/{filename}"
-MAIN_PY = f'{PROJECT_DIR}/main.py'
-DOWNLOAD_DIR = 'downloads'
+MAIN_PY = os.getenv("TG2YA_MAIN_PY", os.path.join(PROJECT_DIR, "main.py"))
+DOWNLOAD_DIR = os.getenv("TG2YA_DOWNLOAD_DIR", os.path.join(PROJECT_DIR, "downloads"))
 
 STATE_NEW = 0
 STATE_SELECTED = 1
