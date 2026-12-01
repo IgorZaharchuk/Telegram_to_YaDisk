@@ -442,7 +442,7 @@ class FileProcessor:
 
     async def _update_progress(self, key: str, data: dict) -> None:
         """Обновляет прогресс обработки."""
-        await self.db.update_progress(key, data)
+        await self.db.update_progress(key, data, worker_id)
 
     # -------------------------------------------------------------------------
     # ОЧИСТКА
@@ -713,7 +713,7 @@ class FileProcessor:
                     await self._update_progress(item.key, {
                         'stage': 'download', 'progress': percent,
                         'downloaded': current, 'total_size': total
-                    })
+                    }, worker_id=worker_id)
 
             result = await self.tg.download(item.message, progress_callback=dl_progress)
 
@@ -792,10 +792,10 @@ class FileProcessor:
                 await self._update_progress(item.key, {
                     'stage': 'compress', 'progress': percent,
                     'speed': speed, 'eta': eta
-                })
+                }, worker_id=worker_id)
 
             if not is_video:
-                await self._update_progress(item.key, {'stage': 'compress_photo'})
+                await self._update_progress(item.key, {'stage': 'compress_photo'}, worker_id=worker_id)
             result = await self.comp.compress(
                 item.local_path,
                 progress_callback=comp_progress if is_video else None
@@ -987,7 +987,7 @@ class FileProcessor:
                         await self._update_progress(item.key, {
                             'stage': 'upload', 'progress': percent,
                             'uploaded': current, 'total_size': total
-                        })
+                        }, worker_id=worker_id)
 
             result = await self.ya.upload(
                 local_path=path,
