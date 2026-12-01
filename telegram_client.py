@@ -56,21 +56,29 @@ class RateLimiter:
         
         self.stats: Dict[str, float] = {'total_waited': 0.0, 'max_wait': 0.0, 'avg_wait': 0.0, 'wait_count': 0}
         self._consecutive_waits: int = 0
+        self._fallback_lock: asyncio.Lock = asyncio.Lock()
 
     async def acquire(self) -> float:
         """Захватывает слот для выполнения запроса."""
         start: float = time.monotonic()
-        
+
         if HAS_AIO_LIMITER and self._limiter:
             await self._limiter.acquire()
         else:
-            now: float = time.time()
-            self._calls = [c for c in self._calls if now - c < self._period]
-            if len(self._calls) >= self._max_calls:
-                sleep_time: float = self._calls[0] + self._period - now
-                if sleep_time > 0:
-                    await asyncio.sleep(sleep_time)
-            self._calls.append(time.time())
+            # Recheck after every wait while holding the lock. Otherwise many
+            # callers wake together and all consume the same expired slot.
+            async with self._fallback_lock:
+                while True:
+                    now = time.monotonic()
+                    self._calls = [
+                        call_time for call_time in self._calls
+                        if now - call_time < self._period
+                    ]
+                    if len(self._calls) < self._max_calls:
+                        self._calls.append(now)
+                        break
+                    sleep_time = self._calls[0] + self._period - now
+                    await asyncio.sleep(max(0.001, sleep_time))
         
         wait_time: float = time.monotonic() - start
         
