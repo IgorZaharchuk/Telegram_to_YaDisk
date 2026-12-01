@@ -283,11 +283,18 @@ class DatabaseManager:
         return [dict(r) for r in await cursor.fetchall()]
     
     async def update_topics(self, chat_id: int, topics_dict: Dict[str, str]) -> None:
-        """Обновляет список тем чата."""
-        for t_id, t_name in topics_dict.items():
-            await self.execute("INSERT OR IGNORE INTO topics (chat_id, topic_id, topic_name) VALUES (?, ?, ?)", (chat_id, int(t_id), t_name))
-            await self.execute("UPDATE topics SET topic_name = ? WHERE chat_id = ? AND topic_id = ?", (t_name, chat_id, int(t_id)))
-        await self.commit()
+        """Атомарно добавляет и обновляет темы, сохраняя пользовательский выбор."""
+        async def op(db_conn):
+            for topic_id, topic_name in topics_dict.items():
+                await db_conn.execute(
+                    "INSERT OR IGNORE INTO topics (chat_id, topic_id, topic_name) VALUES (?, ?, ?)",
+                    (chat_id, int(topic_id), topic_name)
+                )
+                await db_conn.execute(
+                    "UPDATE topics SET topic_name = ? WHERE chat_id = ? AND topic_id = ?",
+                    (topic_name, chat_id, int(topic_id))
+                )
+        await self._with_transaction(op)
     
     async def get_chat_name(self, chat_id: int) -> str:
         """Возвращает имя чата."""
@@ -300,9 +307,13 @@ class DatabaseManager:
         return row['topic_name'] if row else f"Chat {chat_id}"
     
     async def set_chat_name(self, chat_id: int, name: str) -> None:
-        """Устанавливает имя чата."""
-        await self.execute("INSERT OR REPLACE INTO chat_names (chat_id, name) VALUES (?, ?)", (chat_id, name))
-        await self.commit()
+        """Атомарно устанавливает имя чата."""
+        async def op(db_conn):
+            await db_conn.execute(
+                "INSERT OR REPLACE INTO chat_names (chat_id, name) VALUES (?, ?)",
+                (chat_id, name)
+            )
+        await self._with_transaction(op)
     
     async def get_files(self, chat_id: int, topic_id: Optional[int] = None, state_filter: Optional[int] = None) -> List[dict]:
         """Возвращает список файлов с опциональной фильтрацией."""
@@ -338,36 +349,57 @@ class DatabaseManager:
         return await self.get_files(chat_id, topic_id, STATE_SELECTED)
     
     async def add_files(self, chat_id: int, topic_id: int, files_info: List[dict], topic_name: Optional[str] = None) -> None:
-        """Добавляет информацию о файлах в БД с защитой от дубликатов."""
-        if topic_name:
-            await self.execute("INSERT OR IGNORE INTO topics (chat_id, topic_id, topic_name) VALUES (?, ?, ?)", (chat_id, topic_id, topic_name))
-        
-        # Проверяем существующие ID чтобы не добавлять дубликаты
-        msg_ids = [f['message_id'] for f in files_info]
-        placeholders = ','.join('?' * len(msg_ids))
-        cursor = await self.execute(
-            f"SELECT message_id FROM files WHERE chat_id = ? AND message_id IN ({placeholders})",
-            [chat_id] + msg_ids
-        )
-        existing_ids = {row['message_id'] for row in await cursor.fetchall()}
-        
-        data: List[tuple] = []
-        for f in files_info:
-            if f['message_id'] not in existing_ids:
-                data.append((chat_id, topic_id, f['message_id'], f['filename'], f.get('type', 'document'), f.get('size', 0), f.get('state', STATE_UNLOADED), 0, "", f.get('file_id'), f.get('dc_id'), f.get('timestamp', time.time()), f.get('md5', None)))
-        
-        if data:
-            await self.executemany("INSERT OR IGNORE INTO files (chat_id, topic_id, message_id, filename, file_type, size, state, attempts, last_error, file_id, dc_id, timestamp, md5) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", data)
-            await self.commit()
-        
-        # Всегда пересчитываем total и total_bytes из реальных данных
-        cursor = await self.execute("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE chat_id = ?", (chat_id,))
-        row = await cursor.fetchone()
-        actual_total = row[0]
-        actual_bytes = row[1] or 0
-        await self.execute("UPDATE chat_stats SET total = ?, total_bytes = ?, updated_at = ? WHERE chat_id = ?", (actual_total, actual_bytes, time.time(), chat_id))
-        await self.execute("INSERT OR IGNORE INTO chat_stats (chat_id, total, total_bytes, updated_at) VALUES (?, ?, ?, ?)", (chat_id, actual_total, actual_bytes, time.time()))
-        await self.commit()
+        """Атомарно добавляет новые файлы и пересчитывает статистику чата."""
+        async def op(db_conn):
+            if topic_name:
+                await db_conn.execute(
+                    "INSERT OR IGNORE INTO topics (chat_id, topic_id, topic_name) VALUES (?, ?, ?)",
+                    (chat_id, topic_id, topic_name)
+                )
+
+            msg_ids = [f['message_id'] for f in files_info]
+            if msg_ids:
+                placeholders = ','.join('?' * len(msg_ids))
+                cursor = await db_conn.execute(
+                    f"SELECT message_id FROM files WHERE chat_id = ? AND message_id IN ({placeholders})",
+                    [chat_id] + msg_ids
+                )
+                existing_ids = {row['message_id'] for row in await cursor.fetchall()}
+            else:
+                existing_ids = set()
+
+            data = [
+                (
+                    chat_id, topic_id, f['message_id'], f['filename'],
+                    f.get('type', 'document'), f.get('size', 0),
+                    f.get('state', STATE_UNLOADED), 0, "", f.get('file_id'),
+                    f.get('dc_id'), f.get('timestamp', time.time()), f.get('md5')
+                )
+                for f in files_info if f['message_id'] not in existing_ids
+            ]
+            if data:
+                await db_conn.executemany(
+                    "INSERT OR IGNORE INTO files (chat_id, topic_id, message_id, filename, file_type, size, state, attempts, last_error, file_id, dc_id, timestamp, md5) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    data
+                )
+
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE chat_id = ?",
+                (chat_id,)
+            )
+            row = await cursor.fetchone()
+            actual_total, actual_bytes = row[0], row[1] or 0
+            now = time.time()
+            await db_conn.execute(
+                "UPDATE chat_stats SET total = ?, total_bytes = ?, updated_at = ? WHERE chat_id = ?",
+                (actual_total, actual_bytes, now, chat_id)
+            )
+            await db_conn.execute(
+                "INSERT OR IGNORE INTO chat_stats (chat_id, total, total_bytes, updated_at) VALUES (?, ?, ?, ?)",
+                (chat_id, actual_total, actual_bytes, now)
+            )
+
+        await self._with_transaction(op)
     
     async def update_file_state(self, chat_id: int, message_id: int, state: int) -> bool:
         """Обновляет статус файла."""
@@ -653,14 +685,14 @@ class DatabaseManager:
         await self._with_transaction(op)
     
     async def clear_queue(self) -> None:
-        """Очищает все очереди."""
-        async with self._write_lock:
-            await self.execute("DELETE FROM queue_items")
-            await self.execute("DELETE FROM queue_processing")
-            await self.execute("DELETE FROM queue_retry")
-            await self.execute("DELETE FROM active_progress")
-            await self.commit()
-            logger.info("🗑️ Очередь очищена")
+        """Атомарно очищает все очереди."""
+        async def op(db_conn):
+            await db_conn.execute("DELETE FROM queue_items")
+            await db_conn.execute("DELETE FROM queue_processing")
+            await db_conn.execute("DELETE FROM queue_retry")
+            await db_conn.execute("DELETE FROM active_progress")
+        await self._with_transaction(op)
+        logger.info("🗑️ Очередь очищена")
     
     async def count_pending(self) -> int:
         """Возвращает количество ожидающих задач."""
@@ -728,10 +760,10 @@ class DatabaseManager:
         await self._with_transaction(op)
     
     async def clear_processing(self) -> None:
-        """Очищает все записи о обработке."""
-        async with self._write_lock:
-            await self.execute("DELETE FROM queue_processing")
-            await self.commit()
+        """Атомарно очищает все записи об обработке."""
+        async def op(db_conn):
+            await db_conn.execute("DELETE FROM queue_processing")
+        await self._with_transaction(op)
     
     async def get_processing_keys(self) -> Set[str]:
         """Возвращает ключи обрабатываемых элементов."""
@@ -906,12 +938,12 @@ class DatabaseManager:
         return [dict(r) for r in await cursor.fetchall()]
     
     async def clear_errors(self) -> None:
-        """Очищает все ошибки."""
-        async with self._write_lock:
-            await self.execute("DELETE FROM file_errors")
-            await self.execute("DELETE FROM system_errors")
-            await self.commit()
-            logger.info("📋 Ошибки очищены")
+        """Атомарно очищает ошибки."""
+        async def op(db_conn):
+            await db_conn.execute("DELETE FROM file_errors")
+            await db_conn.execute("DELETE FROM system_errors")
+        await self._with_transaction(op)
+        logger.info("📋 Ошибки очищены")
     
     async def get_error_counts(self) -> Tuple[int, int]:
         """Возвращает количество ошибок файлов и системы."""
@@ -934,9 +966,13 @@ class DatabaseManager:
         return {str(r['chat_id']): dict(r) for r in await cursor.fetchall()}
     
     async def clear_scan_progress(self) -> None:
-        """Очищает прогресс сканирования."""
-        await self.execute("UPDATE scan_progress SET completed = 1, percent = 100, updated_at = ?", (time.time(),))
-        await self.commit()
+        """Атомарно отмечает все сканирования завершёнными."""
+        async def op(db_conn):
+            await db_conn.execute(
+                "UPDATE scan_progress SET completed = 1, percent = 100, updated_at = ?",
+                (time.time(),)
+            )
+        await self._with_transaction(op)
     
     async def ensure_loaded(self) -> None:
         """Гарантирует загрузку настроек."""
@@ -977,9 +1013,13 @@ class DatabaseManager:
         logger.info("📁 Настройки загружены из БД")
     
     async def _save_key(self, key: str, value: Any) -> None:
-        """Сохраняет отдельный ключ настроек."""
-        await self.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)", (key, json.dumps(value, ensure_ascii=False), time.time()))
-        await self.commit()
+        """Атомарно сохраняет отдельный ключ настроек."""
+        async def op(db_conn):
+            await db_conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                (key, json.dumps(value, ensure_ascii=False), time.time())
+            )
+        await self._with_transaction(op)
     
     async def save_settings(self) -> None:
         """Сохраняет все настройки."""
