@@ -11,6 +11,7 @@ import asyncio
 import logging
 import subprocess
 import time
+import uuid
 import shutil
 import json
 import re
@@ -458,18 +459,31 @@ class Compressor:
                 decision=f"Фото меньше {self.min_photo_size_kb}KB",
                 duration_sec=time.time() - start, was_compressed=False, should_compress=False)
         
-        temp_path: str = file_path + '.compressed.jpg'
-        
+        # Unique temp files prevent a timed-out process-pool job from racing
+        # with a later attempt for the same Telegram message.
+        temp_path: str = f"{file_path}.{uuid.uuid4().hex}.compressed.jpg"
+        compression_future: Optional[asyncio.Future] = None
+
+        def cleanup_late_result(_future: asyncio.Future) -> None:
+            try:
+                if os.path.exists(temp_path):
+                    os.unlink(temp_path)
+            except OSError as cleanup_error:
+                logger.warning("Не удалось удалить поздний temp-файл %s: %s", temp_path, cleanup_error)
+
         try:
             pool: ProcessPoolExecutor = await _get_photo_pool(self.photo_processes)
-            loop: asyncio.AbstractEventLoop = asyncio.get_event_loop()
-            
+            loop: asyncio.AbstractEventLoop = asyncio.get_running_loop()
+
+            compression_future = loop.run_in_executor(
+                pool, self._compress_photo_sync,
+                file_path, temp_path, self.max_image_dimension, self.image_quality
+            )
             success: bool
             compressed_size: int
             success, compressed_size = await asyncio.wait_for(
-                loop.run_in_executor(pool, self._compress_photo_sync,
-                                     file_path, temp_path, self.max_image_dimension, self.image_quality),
-                timeout=900)
+                asyncio.shield(compression_future), timeout=900
+            )
             
             if not success or not os.path.exists(temp_path):
                 raise Exception("Compression failed")
@@ -524,21 +538,30 @@ class Compressor:
                     decision="Ошибка пула процессов после 3 попыток", duration_sec=time.time() - start,
                     error="Process pool broken after retries", was_compressed=False, should_compress=True)
         except asyncio.TimeoutError:
-            logger.error(f"⏰ Таймаут сжатия фото {file_path} (5 минут)")
+            logger.error(f"⏰ Таймаут сжатия фото {file_path} (15 минут)")
             self.stats['failed'] += 1
-            if os.path.exists(temp_path):
-                os.unlink(temp_path)
+            if compression_future is not None:
+                # wait_for must not cancel a running ProcessPool job. Let it
+                # finish in isolation, then remove its unique temporary output.
+                compression_future.add_done_callback(cleanup_late_result)
+            else:
+                cleanup_late_result(None)
             return CompressionResult(
                 success=False, original_path=file_path, compressed_path=file_path,
                 original_size=original_size, compressed_size=original_size,
                 saved_bytes=0, saved_percent=0, compression_type='none',
-                decision="Таймаут сжатия (10 минут)", duration_sec=time.time() - start,
+                decision="Таймаут сжатия (15 минут)", duration_sec=time.time() - start,
                 error="timeout", was_compressed=False, should_compress=True)
+        except asyncio.CancelledError:
+            if compression_future is not None and not compression_future.done():
+                compression_future.add_done_callback(cleanup_late_result)
+            else:
+                cleanup_late_result(None)
+            raise
         except Exception as e:
             self.stats['failed'] += 1
             logger.error(f"❌ Ошибка сжатия фото: {e}")
-            if os.path.exists(temp_path):
-                os.unlink(temp_path)
+            cleanup_late_result(None)
             return CompressionResult(
                 success=False, original_path=file_path, compressed_path=file_path,
                 original_size=original_size, compressed_size=original_size,
