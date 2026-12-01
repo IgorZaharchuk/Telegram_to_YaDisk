@@ -100,7 +100,7 @@
                 <button class="btn-sm {% if f.state==1 %}btn-gray{% else %}btn-green{% endif %}">{% if f.state==1 %}⬜{% else %}☑️{% endif %}</button>
             </form>
             {% if f.state == 2 or f.state == 3 %}
-            <a href="{{ url_for('backup.yadisk_file', path=disk_path + '/' + f.filename) }}" target="_blank" class="btn-sm btn-purple">👁️</a>
+            <a href="{{ url_for('backup.yadisk_file', path=disk_path + '/' + f.filename) }}" data-disk-path="{{ disk_path }}/{{ f.filename }}" target="_blank" class="btn-sm btn-purple">👁️</a>
             {% endif %}
         </div>
     </div>
@@ -109,8 +109,23 @@
 
 
 <script>
-var fp=[{% for f in files %}{% if f.state==2 or f.state==3 %}"{{ disk_path }}/{{ f.filename }}"{% if not loop.last %},{% endif %}{% endif %}{% endfor %}];
-if(fp.length){fetch("/backup/yadisk/links?paths="+encodeURIComponent(fp.join(","))).then(function(r){return r.json()}).then(function(l){for(var k in l){var b=document.querySelector('[href*="'+encodeURIComponent(k.split('/').pop())+'"]');if(b&&b.classList.contains('btn-purple')){b.href=l[k]}}})}
+const diskPaths = {{ disk_paths|tojson }};
+if (diskPaths.length) {
+    fetch("/backup/yadisk/links?paths=" + encodeURIComponent(diskPaths.join(",")))
+        .then(function (response) {
+            if (!response.ok) throw new Error("Не удалось получить ссылки Яндекс.Диска");
+            return response.json();
+        })
+        .then(function (links) {
+            document.querySelectorAll("a[data-disk-path]").forEach(function (anchor) {
+                const url = links[anchor.dataset.diskPath];
+                if (url) anchor.href = url;
+            });
+        })
+        .catch(function (error) {
+            console.warn("Не удалось обновить ссылки на файлы:", error);
+        });
+}
 </script>
 </body>
 </html>
