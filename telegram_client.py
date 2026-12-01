@@ -149,11 +149,11 @@ class SimpleAdaptiveDownloader:
 
     async def acquire(self) -> None:
         """Захватывает слот для скачивания."""
-        if self._closed:
-            raise RuntimeError(f"{self.name} семафор закрыт")
         async with self._condition:
-            while self._active_count >= self._current_limit:
+            while self._active_count >= self._current_limit and not self._closed:
                 await self._condition.wait()
+            if self._closed:
+                raise RuntimeError(f"{self.name} семафор закрыт")
             self._active_count += 1
 
     async def release(self) -> None:
