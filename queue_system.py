@@ -354,7 +354,13 @@ class FileProcessor:
             bool(local_parts)
             and Path(item.local_path).name.startswith(f"{item.message_id}_")
         )
-        if has_chat_scope and has_message_scope:
+        compressed_parts = Path(item.compressed_path).parts if item.compressed_path else ()
+        has_compressed_scope = (
+            len(compressed_parts) >= 3
+            and compressed_parts[-3].startswith(f"{item.chat_id}_")
+            and Path(item.compressed_path).name.startswith(f"{item.message_id}_")
+        )
+        if has_chat_scope and has_message_scope and has_compressed_scope:
             return False
 
         chat_name, topic_name = await self._get_names(item)
