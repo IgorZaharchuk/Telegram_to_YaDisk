@@ -339,6 +339,28 @@ class FileProcessor:
         topic_name = await self._get_topic_name(item.chat_id, item.topic_id) if item.topic_id else None
         return chat_name, topic_name
 
+    async def _remote_file_matches(
+        self, item: QueueItem, local_path: Optional[str] = None
+    ) -> Tuple[bool, int, bool]:
+        """Проверяет совпадение содержимого, а не только имени файла."""
+        exists, remote_size, remote_md5 = await self.ya.file_exists(
+            item.remote_dir, item.filename
+        )
+        if not exists or remote_size <= 0:
+            return exists, remote_size, False
+
+        local_md5 = None
+        if local_path and os.path.exists(local_path):
+            local_md5 = await asyncio.to_thread(calculate_md5, local_path)
+        if not local_md5:
+            local_md5 = await self.db.get_file_md5(item.chat_id, item.message_id)
+
+        matches = bool(
+            remote_md5 and local_md5
+            and remote_md5.lower() == local_md5.lower()
+        )
+        return exists, remote_size, matches
+
     # -------------------------------------------------------------------------
     # ПРОВЕРКА НЕОБХОДИМОСТИ СЖАТИЯ
     # -------------------------------------------------------------------------
@@ -516,19 +538,30 @@ class FileProcessor:
                     return True
             
             chat_name, topic_name = await self._get_names(item)
-            exists, size, _ = await self.ya.file_exists(item.remote_dir, item.filename)
+            candidate = (
+                item.compressed_path if item.compressed_path and os.path.exists(item.compressed_path)
+                else item.local_path if item.local_path and os.path.exists(item.local_path)
+                else None
+            )
+            exists, size, same_content = await self._remote_file_matches(item, candidate)
 
-            if exists and size > 0:
+            if exists and size > 0 and same_content:
                 await self.db.record_skipped(
                     chat_id=item.chat_id, message_id=item.message_id,
-                    filename=item.filename, size=size, reason="exists_on_yandex",
+                    filename=item.filename, size=size, reason="same_content_on_yandex",
                     topic_id=item.topic_id, chat_name=chat_name, topic_name=topic_name
                 )
                 await self.db.update_file_state(item.chat_id, item.message_id, STATE_SKIPPED)
                 self.qs.session_skipped += 1
                 await self.qs._complete_item(item, worker_id)
-                logger.info(f"⏭️ Пропущен (уже на диске): {item.filename}")
+                logger.info(f"⏭️ Пропущен (содержимое уже на диске): {item.filename}")
                 return False
+
+            if exists and size > 0:
+                logger.info(
+                    f"ℹ️ На Яндекс.Диске есть файл с таким именем, "
+                    f"но содержимое не подтверждено: {item.filename}"
+                )
 
             await self.qs._update_item(item, FileStatus.PENDING_DOWNLOAD, worker_id=worker_id)
             logger.info(f"🔍→📥 {item.filename}")
@@ -540,10 +573,13 @@ class FileProcessor:
     async def download(self, item: QueueItem, worker_id: str) -> bool:
         """Скачивает файл из Telegram с валидацией после загрузки."""
         try:
-            # Проверяем — если файл уже на Яндекс.Диске, пропускаем
-            exists, size, _ = await self.ya.file_exists(item.remote_dir, item.filename)
-            if exists and size > 0:
-                logger.info(f"⏭️ Файл уже на диске, пропускаем скачивание: {item.filename}")
+            # Skip only when the remote content hash matches the local/database hash.
+            local_candidate = (
+                item.local_path if item.local_path and os.path.exists(item.local_path) else None
+            )
+            exists, size, same_content = await self._remote_file_matches(item, local_candidate)
+            if exists and size > 0 and same_content:
+                logger.info(f"⏭️ Содержимое уже на диске, пропускаем скачивание: {item.filename}")
                 await self.db.update_file_state(item.chat_id, item.message_id, STATE_SKIPPED)
                 self.qs.session_skipped += 1
                 await self.qs._complete_item(item, worker_id)
@@ -617,10 +653,15 @@ class FileProcessor:
         topic_name = None
 
         try:
-            # Проверяем — если файл уже на Яндекс.Диске, пропускаем
-            exists, size, _ = await self.ya.file_exists(item.remote_dir, item.filename)
-            if exists and size > 0:
-                logger.info(f"⏭️ Файл уже на диске, пропускаем сжатие: {item.filename}")
+            # Skip compression only when the remote hash matches the available source.
+            local_candidate = (
+                item.compressed_path if item.compressed_path and os.path.exists(item.compressed_path)
+                else item.local_path if item.local_path and os.path.exists(item.local_path)
+                else None
+            )
+            exists, size, same_content = await self._remote_file_matches(item, local_candidate)
+            if exists and size > 0 and same_content:
+                logger.info(f"⏭️ Содержимое уже на диске, пропускаем сжатие: {item.filename}")
                 await self.db.update_file_state(item.chat_id, item.message_id, STATE_SKIPPED)
                 self.qs.session_skipped += 1
                 await self.qs._complete_item(item, worker_id)
@@ -826,7 +867,7 @@ class FileProcessor:
                 )
                 await self.db.record_uploaded(
                     chat_id=item.chat_id, message_id=item.message_id,
-                    filename=item.filename, size=result.size,
+                    filename=result.filename, size=result.size,
                     compressed_size=os.path.getsize(path) if path != item.local_path else 0,
                     topic_id=item.topic_id, chat_name=chat_name, topic_name=topic_name)
                 self.qs.session_uploaded += 1
