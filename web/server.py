@@ -743,20 +743,79 @@ def clear_queue():
     conn.close()
     return redirect(url_for('backup.dashboard'))
 
+def _normalize_project_path(path):
+    if not path:
+        return None
+    if not os.path.isabs(path):
+        path = os.path.join(PROJECT_DIR, path)
+    return os.path.abspath(path)
+
+
+def _is_protected_cleanup_path(candidate, protected_paths):
+    candidate = _normalize_project_path(candidate)
+    if not candidate:
+        return False
+    for protected in protected_paths:
+        protected = _normalize_project_path(protected)
+        if not protected:
+            continue
+        if (
+            candidate == protected
+            or candidate.startswith(protected + os.sep)
+            or candidate.startswith(protected + '.')
+        ):
+            return True
+    return False
+
+
 @backup_bp.route('/cleanup_temp', methods=['POST'])
 def cleanup_temp():
-    """Очищает временные файлы (.tmp, _compressed.*)."""
+    """Удаляет только временные/сжатые файлы, не используемые очередью."""
     deleted = 0
     download_dir = os.path.join(PROJECT_DIR, DOWNLOAD_DIR)
-    if os.path.exists(download_dir):
+    conn = get_db()
+    try:
+        protected_paths = set()
+        for row in conn.execute(
+            "SELECT local_path, compressed_path FROM queue_items"
+        ).fetchall():
+            if row['local_path']:
+                protected_paths.add(row['local_path'])
+            if row['compressed_path']:
+                protected_paths.add(row['compressed_path'])
+    except Exception:
+        logger.exception("Не удалось определить файлы активной очереди; очистка отменена")
+        conn.close()
+        return redirect(url_for('backup.dashboard', msg='Очистка отменена: не удалось проверить очередь'))
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+    if os.path.isdir(download_dir):
+        cutoff = time.time() - 3600
         for root, dirs, files in os.walk(download_dir):
-            for f in files:
-                if '.tmp' in f or '_compressed.' in f or '.compressed.' in f:
+            for filename in files:
+                is_partial = filename.endswith('.tmp')
+                is_compressed = '_compressed.' in filename or '.compressed.' in filename
+                if not is_partial and not is_compressed:
+                    continue
+                candidate = os.path.join(root, filename)
+                if _is_protected_cleanup_path(candidate, protected_paths):
+                    continue
+                if is_partial:
                     try:
-                        os.unlink(os.path.join(root, f))
-                        deleted += 1
-                    except: pass
-    # Flash message через редирект с параметром
+                        if os.path.getmtime(candidate) > cutoff:
+                            continue
+                    except OSError:
+                        continue
+                try:
+                    os.unlink(candidate)
+                    deleted += 1
+                except OSError:
+                    logger.debug("Не удалось удалить временный файл %s", candidate, exc_info=True)
+
     return redirect(url_for('backup.dashboard', msg=f'Удалено {deleted} временных файлов'))
 
 @backup_bp.route('/clear_errors', methods=['POST'])
