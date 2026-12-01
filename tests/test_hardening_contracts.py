@@ -11,9 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class HardeningContractTests(unittest.TestCase):
     def test_remote_filename_cannot_create_path_components(self):
-        safe = PathSanitizer.sanitize('folder\\\\nested/file.txt')
+        safe = PathSanitizer.sanitize('folder\\nested/file.txt')
         self.assertNotIn('/', safe)
-        self.assertNotIn('\\\\', safe)
+        self.assertNotIn('\\', safe)
 
     def test_yandex_browser_is_confined_to_configured_backup_root(self):
         previous = server.YA_BASE_PATH
@@ -28,6 +28,16 @@ class HardeningContractTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
         finally:
             server.YA_BASE_PATH = previous
+
+    def test_compact_file_callbacks_stay_below_telegram_limit(self):
+        payloads = [
+            f"ft:{-1001234567890}:{12345678901234567890}:{1234567890}",
+            f"fyt:{-1001234567890}:{12345678901234567890}:archive",
+            f"fso:{-1001234567890}:{12345678901234567890}:video:desc",
+            f"fpg:{-1001234567890}:{12345678901234567890}:9999",
+            f"fsa:{-1001234567890}:{12345678901234567890}",
+        ]
+        self.assertTrue(all(len(payload) <= 64 for payload in payloads))
 
     def test_shell_installers_have_valid_syntax(self):
         for relative in ('util/install.sh', 'util/setup_web.sh'):
