@@ -734,6 +734,11 @@ def force_kill():
 
 @backup_bp.route('/clear_queue', methods=['POST'])
 def clear_queue():
+    if is_running():
+        return redirect(url_for(
+            'backup.dashboard',
+            msg='Остановите резервное копирование перед очисткой очереди'
+        ))
     conn = get_db()
     conn.execute("DELETE FROM queue_items")
     conn.execute("DELETE FROM queue_processing")
@@ -828,6 +833,11 @@ def clear_errors():
 
 @backup_bp.route('/reset_all_stats', methods=['POST'])
 def reset_all_stats():
+    if is_running():
+        return redirect(url_for(
+            'backup.dashboard',
+            msg='Остановите резервное копирование перед полным сбросом'
+        ))
     conn = get_db()
     # Очищаем все таблицы
     tables = ['chat_names', 'topics', 'files', 'chat_stats', 'scan_progress', 'history', 'file_errors', 'system_errors', 'stage_stats', 'queue_items', 'queue_processing', 'queue_retry', 'active_progress']
@@ -841,6 +851,11 @@ def reset_all_stats():
 
 @backup_bp.route('/chat/<path:chat_id>/delete', methods=['POST'])
 def delete_chat(chat_id):
+    if is_running():
+        return redirect(url_for(
+            'backup.chats',
+            msg='Остановите резервное копирование перед удалением чата'
+        ))
     chat_id = int(chat_id)
     conn = get_db()
     try:
