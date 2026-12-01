@@ -144,9 +144,26 @@ class FFmpegRunner:
         return self._shutdown_requested
     
     async def add_process(self, process: asyncio.subprocess.Process) -> None:
-        """Добавляет процесс в отслеживание."""
+        """Добавляет процесс, если остановка ещё не началась."""
         async with self._lock:
-            self._active_processes[process.pid] = process
+            if self._shutdown_requested:
+                rejected = True
+            else:
+                self._active_processes[process.pid] = process
+                rejected = False
+
+        if rejected:
+            try:
+                if os.name == 'posix':
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+            except ProcessLookupError:
+                pass
+            except Exception as error:
+                logger.warning("Не удалось остановить поздний ffmpeg PID=%s: %s", process.pid, error)
+            await process.wait()
+            raise RuntimeError("FFmpeg shutdown already requested")
     
     async def remove_process(self, pid: int) -> None:
         """Удаляет процесс из отслеживания."""
@@ -206,6 +223,8 @@ class FFmpegRunner:
     async def run(self, cmd: List[str], file_path: str, total_duration: float,
                   progress_callback: Optional[Callable] = None, timeout: Optional[float] = None) -> Tuple[int, str, str]:
         """Запускает ffmpeg и отслеживает прогресс."""
+        if self._shutdown_requested:
+            raise RuntimeError("FFmpeg shutdown already requested")
         if os.name == 'posix':
             process: asyncio.subprocess.Process = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, start_new_session=True)
@@ -263,21 +282,31 @@ class FFmpegRunner:
                 await process.wait()
             await stderr_task
         except asyncio.TimeoutError:
-            process.kill()
+            try:
+                if os.name == 'posix':
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+            except ProcessLookupError:
+                pass
             await process.wait()
             stderr_task.cancel()
+            await asyncio.gather(stderr_task, return_exceptions=True)
             raise
         except asyncio.CancelledError:
             logger.info(f"🛑 Принудительное завершение ffmpeg PID={process.pid}")
             try:
                 if os.name == 'posix':
-                    os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+                    os.killpg(process.pid, signal.SIGKILL)
                 else:
                     process.kill()
-            except Exception:
+            except ProcessLookupError:
                 pass
+            except Exception as error:
+                logger.warning("Не удалось завершить ffmpeg PID=%s: %s", process.pid, error)
             await process.wait()
             stderr_task.cancel()
+            await asyncio.gather(stderr_task, return_exceptions=True)
             raise
         finally:
             await self.remove_process(process.pid)
