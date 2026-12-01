@@ -588,6 +588,10 @@ class FileProcessor:
                         f"{item.filename} ({fmt_size(compressed_size)})"
                     )
                     item.file_size = compressed_size
+                    await self.db.update_queue_item_paths(
+                        item.key, compressed_path=item.compressed_path,
+                        file_size=compressed_size
+                    )
                     await self.qs._update_item(
                         item, FileStatus.PENDING_UPLOAD, worker_id=worker_id
                     )
@@ -785,6 +789,15 @@ class FileProcessor:
                 )
                 item.compressed_path = item.local_path
 
+            if not item.compressed_path or not os.path.exists(item.compressed_path):
+                item.compressed_path = item.local_path
+            if not item.compressed_path or not os.path.exists(item.compressed_path):
+                raise Exception(f"Upload source not found: {item.compressed_path}")
+            item.file_size = os.path.getsize(item.compressed_path)
+            await self.db.update_queue_item_paths(
+                item.key, compressed_path=item.compressed_path,
+                file_size=item.file_size
+            )
             await self.qs._update_item(item, FileStatus.PENDING_UPLOAD, worker_id=worker_id)
             return True
 
@@ -800,6 +813,11 @@ class FileProcessor:
                 topic_id=item.topic_id, chat_name=chat_name, topic_name=topic_name
             )
             item.compressed_path = item.local_path
+            item.file_size = os.path.getsize(item.local_path)
+            await self.db.update_queue_item_paths(
+                item.key, compressed_path=item.local_path,
+                file_size=item.file_size
+            )
             await self.qs._update_item(item, FileStatus.PENDING_UPLOAD, worker_id=worker_id)
             return True
 
