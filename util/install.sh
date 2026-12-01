@@ -216,7 +216,9 @@ create_env_file() {
         [[ ! $REPLY =~ ^[Yy]$ ]] && { print_info "Оставляем существующий"; return; }
     fi
     
-    if [[ -f ".env.example" ]]; then
+    if [[ -f "env.example" ]]; then
+        cp env.example .env
+    elif [[ -f ".env.example" ]]; then
         cp .env.example .env
     else
         cat > .env << 'EOF'
