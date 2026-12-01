@@ -11,15 +11,23 @@ def cleanup_temp_files(
     download_dir: str | os.PathLike[str],
     protected_paths: Iterable[str],
     min_temp_age_seconds: int = 3600,
+    base_dir: str | os.PathLike[str] | None = None,
 ) -> int:
-    root = Path(download_dir).resolve()
+    base = Path(base_dir or Path.cwd()).resolve()
+    root_path = Path(download_dir)
+    if not root_path.is_absolute():
+        root_path = base / root_path
+    root = root_path.resolve()
     if not root.is_dir():
         return 0
 
     protected = set()
     for raw in protected_paths:
         try:
-            protected.add(Path(raw).resolve(strict=False))
+            candidate = Path(raw)
+            if not candidate.is_absolute():
+                candidate = base / candidate
+            protected.add(candidate.resolve(strict=False))
         except (OSError, RuntimeError, TypeError):
             continue
 
