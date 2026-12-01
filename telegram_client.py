@@ -726,7 +726,15 @@ class TelegramDownloader:
                     })
             
             if files_info:
-                await db.add_files(chat_id, tid, files_info, topic_name)
+                stale_paths = await db.add_files(chat_id, tid, files_info, topic_name)
+                root = Path(self.download_dir).resolve()
+                for stale_path in stale_paths:
+                    try:
+                        candidate = Path(stale_path).resolve()
+                        if root in candidate.parents and candidate.is_file():
+                            candidate.unlink()
+                    except (OSError, RuntimeError):
+                        logger.warning('Не удалось удалить устаревший локальный файл %s', stale_path)
                 total_files += len(files_info)
                 logger.info(f"   ✅ Сохранено {len(files_info)} файлов в тему {tid}")
         
