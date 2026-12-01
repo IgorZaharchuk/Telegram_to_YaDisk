@@ -424,10 +424,10 @@ class DatabaseManager:
                     metadata = json.loads(queued["metadata"]) if queued["metadata"] else {}
                     metadata["topic_id"] = topic_id
                     await db_conn.execute(
-                        """UPDATE queue_items SET topic_id=?, filename=?, file_size=?, file_info=?, metadata=?,
+                        """UPDATE queue_items SET topic_id=?, filename=?, file_type=?, file_size=?, file_info=?, metadata=?,
                            local_path='', compressed_path='', status=?, attempts=0, last_error=NULL,
                            last_attempt_time=NULL, updated_at=? WHERE key=?""",
-                        (topic_id, values[1], values[3], json.dumps(info, ensure_ascii=False),
+                        (topic_id, values[1], values[2], values[3], json.dumps(info, ensure_ascii=False),
                          json.dumps(metadata, ensure_ascii=False), STATUS_PENDING_CHECK, now, key)
                     )
                     for table in ("queue_retry", "queue_processing", "active_progress"):
