@@ -1,6 +1,8 @@
 import asyncio
+import hashlib
 import os
 import time
+import tempfile
 import unittest
 from datetime import timedelta
 from types import SimpleNamespace
@@ -51,6 +53,31 @@ class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.sleep_patch.stop()
         self.flood_patch.stop()
+
+    async def test_cached_download_requires_matching_stored_md5(self):
+        content = b"verified cached Telegram file"
+        expected_md5 = hashlib.md5(content).hexdigest()
+        db = SimpleNamespace(get_file_md5=AsyncMock(return_value=expected_md5))
+        downloader = TelegramDownloader.__new__(TelegramDownloader)
+        downloader._get_db = AsyncMock(return_value=db)
+
+        with tempfile.NamedTemporaryFile() as local_file:
+            local_file.write(content)
+            local_file.flush()
+
+            self.assertTrue(await downloader._is_valid_cached_download(
+                local_file.name, len(content), 100, 200
+            ))
+
+            db.get_file_md5.return_value = "0" * 32
+            self.assertFalse(await downloader._is_valid_cached_download(
+                local_file.name, len(content), 100, 200
+            ))
+
+            db.get_file_md5.return_value = None
+            self.assertFalse(await downloader._is_valid_cached_download(
+                local_file.name, len(content), 100, 200
+            ))
 
     async def test_dialog_floodwait_uses_full_server_delay(self):
         calls = 0
