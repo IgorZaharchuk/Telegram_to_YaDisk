@@ -34,15 +34,19 @@ class WebSecurityTests(unittest.TestCase):
         queued_file = os.path.join(
             web_server.PROJECT_DIR, "downloads", "100_Chat", "General", "200_video.mp4"
         )
-        protected = {queued_file}
+        compressed_file = queued_file.replace(".mp4", "_compressed.mp4")
+        protected = {queued_file, compressed_file}
         self.assertTrue(web_server._is_protected_cleanup_path(
             queued_file, protected
         ))
         self.assertTrue(web_server._is_protected_cleanup_path(
             queued_file + ".tmp", protected
         ))
+        self.assertTrue(web_server._is_protected_cleanup_path(
+            compressed_file + ".tmp", protected
+        ))
         self.assertFalse(web_server._is_protected_cleanup_path(
-            queued_file + "_compressed.mp4", protected
+            queued_file + "_orphan.tmp", set()
         ))
 
     def test_yandex_preview_rejects_paths_outside_backup_root(self):
