@@ -406,7 +406,7 @@ class YandexUploader:
             self.stats['failed_uploads'] += 1
             return UploadResult(
                 success=False, status='error', remote_path=remote_path, local_path=local_path,
-                filename=filename, size=file_size, md5=None, existed=False,
+                filename=safe_filename, size=file_size, md5=None, existed=False,
                 error="Недостаточно места на Яндекс.Диске", duration_sec=time.time() - start)
         
         local_md5: str = calculate_file_hash(local_path) if check_exists else ""
@@ -417,14 +417,62 @@ class YandexUploader:
             remote_md5: Optional[str]
             exists, remote_size, remote_md5 = await self.file_exists(remote_dir, safe_filename)
             if exists and remote_size > 0:
-                if remote_md5 and local_md5 and remote_md5 == local_md5:
+                if remote_md5 and local_md5 and remote_md5.lower() == local_md5.lower():
                     self.stats['skipped_exists'] += 1
-                    logger.info(f"⏭️ Файл уже есть: {filename}")
+                    logger.info(f"⏭️ Файл уже есть: {safe_filename}")
                     return UploadResult(
                         success=True, status='skipped', remote_path=remote_path, local_path=local_path,
-                        filename=filename, size=remote_size, md5=remote_md5, existed=True,
+                        filename=safe_filename, size=remote_size, md5=remote_md5, existed=True,
                         duration_sec=time.time() - start)
-                logger.info(f"⚠️ Файл есть, но отличается - будет перезаписан")
+
+                # Same-name files from different Telegram messages must not
+                # silently overwrite one another. Keep the original name when
+                # content matches; otherwise use a deterministic content suffix.
+                if not local_md5:
+                    raise RuntimeError(
+                        f"Cannot safely resolve remote filename conflict: {safe_filename}"
+                    )
+
+                stem, extension = os.path.splitext(safe_filename)
+                first_candidate = PathSanitizer.sanitize(
+                    f"{stem[:65]}__{local_md5[:12]}{extension[:20]}", 100
+                )
+                safe_filename = first_candidate
+                remote_path = PathSanitizer.build_path(remote_dir, safe_filename)
+                exists, remote_size, remote_md5 = await self.file_exists(
+                    remote_dir, safe_filename
+                )
+
+                if exists and remote_size > 0:
+                    if remote_md5 and remote_md5.lower() == local_md5.lower():
+                        self.stats['skipped_exists'] += 1
+                        return UploadResult(
+                            success=True, status='skipped', remote_path=remote_path,
+                            local_path=local_path, filename=safe_filename,
+                            size=remote_size, md5=remote_md5, existed=True,
+                            duration_sec=time.time() - start
+                        )
+
+                    full_hash_candidate = PathSanitizer.sanitize(
+                        f"{stem[:45]}__{local_md5}{extension[:20]}", 100
+                    )
+                    safe_filename = full_hash_candidate
+                    remote_path = PathSanitizer.build_path(remote_dir, safe_filename)
+                    exists, remote_size, remote_md5 = await self.file_exists(
+                        remote_dir, safe_filename
+                    )
+                    if exists and remote_size > 0:
+                        if remote_md5 and remote_md5.lower() == local_md5.lower():
+                            self.stats['skipped_exists'] += 1
+                            return UploadResult(
+                                success=True, status='skipped', remote_path=remote_path,
+                                local_path=local_path, filename=safe_filename,
+                                size=remote_size, md5=remote_md5, existed=True,
+                                duration_sec=time.time() - start
+                            )
+                        raise RuntimeError(
+                            f"Hash-qualified remote filename is occupied: {safe_filename}"
+                        )
         
         if not await self.ensure_path(remote_dir):
             self.stats['failed_uploads'] += 1
@@ -434,7 +482,7 @@ class YandexUploader:
                 error=f"Failed to create directory: {remote_dir}", duration_sec=time.time() - start)
         
         try:
-            logger.info(f"📤 Загрузка {filename} ({file_size/1024/1024:.1f}MB)")
+            logger.info(f"📤 Загрузка {safe_filename} ({file_size/1024/1024:.1f}MB)")
             await self._do_upload(local_path, remote_path, progress_callback)
             
             exists, final_size, final_md5 = await self.file_exists(remote_dir, safe_filename)
@@ -447,21 +495,21 @@ class YandexUploader:
             
             self.stats['successful_uploads'] += 1
             self.stats['total_bytes'] += file_size
-            logger.info(f"✅ Загружено: {filename} ({file_size/1024/1024:.1f}MB)")
+            logger.info(f"✅ Загружено: {safe_filename} ({file_size/1024/1024:.1f}MB)")
             
             return UploadResult(
                 success=True, status='uploaded', remote_path=remote_path, local_path=local_path,
-                filename=filename, size=file_size, md5=local_md5, existed=False,
+                filename=safe_filename, size=file_size, md5=local_md5, existed=False,
                 duration_sec=time.time() - start)
                 
         except Exception as e:
             self.stats['failed_uploads'] += 1
             err_msg = str(e) if str(e) else type(e).__name__
-            logger.error(f"❌ Ошибка загрузки {filename}: {err_msg}")
+            logger.error(f"❌ Ошибка загрузки {safe_filename}: {err_msg}")
             # Проверяем — может файл всё-таки загрузился несмотря на ошибку
             exists, remote_size, remote_md5 = await self.file_exists(remote_dir, safe_filename)
             if exists and remote_size == file_size and (not remote_md5 or not local_md5 or remote_md5 == local_md5):
-                logger.info(f"✅ {filename} — файл на диске после ошибки, размер и MD5 совпадают")
+                logger.info(f"✅ {safe_filename} — файл на диске после ошибки, размер и MD5 совпадают")
                 self.stats['successful_uploads'] += 1
                 self.stats['total_bytes'] += file_size
                 return UploadResult(
