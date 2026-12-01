@@ -1,0 +1,42 @@
+import asyncio
+import signal
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+from compressor import FFmpegRunner
+
+
+class FFmpegRunnerLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_process_created_after_shutdown_is_killed_and_rejected(self):
+        runner = FFmpegRunner()
+        runner.request_shutdown()
+        process = SimpleNamespace(
+            pid=12345,
+            wait=AsyncMock(return_value=0),
+            kill=Mock(),
+        )
+
+        with patch("compressor.os.killpg") as kill_group:
+            with self.assertRaisesRegex(RuntimeError, "shutdown already requested"):
+                await runner.add_process(process)
+
+        if __import__("os").name == "posix":
+            kill_group.assert_called_once_with(12345, signal.SIGKILL)
+        else:
+            process.kill.assert_called_once()
+        process.wait.assert_awaited_once()
+        self.assertEqual(runner._active_processes, {})
+
+    async def test_run_does_not_spawn_process_after_shutdown(self):
+        runner = FFmpegRunner()
+        runner.request_shutdown()
+
+        with patch("compressor.asyncio.create_subprocess_exec", new=AsyncMock()) as spawn:
+            with self.assertRaisesRegex(RuntimeError, "shutdown already requested"):
+                await runner.run(["ffmpeg"], "video.mp4", 10.0)
+        spawn.assert_not_awaited()
+
+
+if __name__ == "__main__":
+    unittest.main()
