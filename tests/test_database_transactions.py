@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sqlite3
 import unittest
 from unittest.mock import AsyncMock
@@ -67,6 +68,37 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
             await manager._with_transaction(cancel_operation)
 
         self.assertIn("ROLLBACK", connection.calls)
+
+    async def test_chat_ids_refresh_after_external_web_panel_change(self):
+        class Cursor:
+            async def fetchone(self):
+                return {"value": json.dumps([101, 202])}
+
+        manager = DatabaseManager.__new__(DatabaseManager)
+        manager._loaded = True
+        manager._cache = {"chat_ids": [1, 2]}
+        manager.execute = AsyncMock(return_value=Cursor())
+        manager._save_key = AsyncMock()
+
+        chat_ids = await manager.get_chat_ids()
+
+        self.assertEqual(chat_ids, [101, 202])
+        self.assertEqual(manager._cache["chat_ids"], [101, 202])
+
+    async def test_windows_refresh_after_external_web_panel_change(self):
+        class Cursor:
+            async def fetchone(self):
+                return {"value": json.dumps([{"start": "10:00", "end": "18:00"}])}
+
+        manager = DatabaseManager.__new__(DatabaseManager)
+        manager._loaded = True
+        manager._cache = {"windows": [{"start": "01:00", "end": "02:00"}]}
+        manager.execute = AsyncMock(return_value=Cursor())
+
+        windows = await manager.get_windows()
+
+        self.assertEqual(windows, [{"start": "10:00", "end": "18:00"}])
+        self.assertEqual(manager._cache["windows"], windows)
 
 
 if __name__ == "__main__":
