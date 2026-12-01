@@ -53,8 +53,8 @@ from telegram_client import TelegramDownloader
 from yandex_uploader import YandexUploader
 from compressor import Compressor
 
-PID_FILE: str = str(Path(__file__).resolve().with_name("backup.pid"))
-LOCK_FILE: str = str(Path(__file__).resolve().with_name("backup.lock"))
+PID_FILE: str = os.getenv("TG2YA_PID_FILE", str(Path(__file__).resolve().with_name("backup.pid")))
+LOCK_FILE: str = os.getenv("TG2YA_LOCK_FILE", str(Path(__file__).resolve().with_name("backup.lock")))
 _instance_lock_fd: Optional[int] = None
 
 
