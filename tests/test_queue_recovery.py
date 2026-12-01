@@ -113,9 +113,9 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CrashRecoveryTests(unittest.IsolatedAsyncioTestCase):
-    async def test_stuck_item_recovery_uses_chat_and_message_ids(self):
+    async def test_stuck_item_recovery_uses_chat_and_message_ids_atomically(self):
         class Cursor:
-            rowcount = 0
+            rowcount = 1
 
             async def fetchall(self):
                 return [{
@@ -131,27 +131,20 @@ class CrashRecoveryTests(unittest.IsolatedAsyncioTestCase):
         class FakeDB:
             def __init__(self):
                 self.sql = []
-                self.status_updates = []
-                self.file_updates = []
+                self.params = []
                 self.committed = False
 
             async def execute(self, sql, params=()):
                 self.sql.append(sql)
+                self.params.append(params)
                 if sql.lstrip().startswith("SELECT qi.key"):
                     return Cursor()
-                return type("EmptyCursor", (), {"rowcount": 0})()
+                return type("EmptyCursor", (), {"rowcount": 1})()
 
-            async def update_queue_status(self, *args):
-                self.status_updates.append(args)
-
-            async def update_file_state(self, *args):
-                self.file_updates.append(args)
-
-            async def remove_processing(self, key):
-                self.sql.append("remove_processing:" + key)
-
-            async def commit(self):
+            async def _with_transaction(self, operation):
+                result = await operation(self)
                 self.committed = True
+                return result
 
         queue = QueueSystem.__new__(QueueSystem)
         queue.db = FakeDB()
@@ -159,7 +152,12 @@ class CrashRecoveryTests(unittest.IsolatedAsyncioTestCase):
         await queue._recover_from_crash()
 
         self.assertTrue(any("qi.chat_id" in sql and "qi.message_id" in sql for sql in queue.db.sql))
-        self.assertEqual(queue.db.file_updates, [(123, 456, 4)])
+        file_update = next(
+            params for sql, params in zip(queue.db.sql, queue.db.params)
+            if sql.startswith("UPDATE files SET state")
+        )
+        self.assertEqual(file_update, (4, 123, 456))
+        self.assertTrue(any("UPDATE queue_items" in sql and "status = ?" in sql for sql in queue.db.sql))
         self.assertTrue(queue.db.committed)
 
 
