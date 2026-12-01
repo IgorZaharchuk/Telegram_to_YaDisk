@@ -291,17 +291,20 @@ class DatabaseManager:
             await self._db.rollback()
     
     async def close(self) -> None:
-        """Закрывает подключение к БД."""
-        if self._db:
-            await self._db.close()
-            self._db = None
-            logger.info("🔌 База данных закрыта")
-    
+        """Закрывает подключение после завершения всех транзакций."""
+        async with self._write_lock:
+            if self._db:
+                connection = self._db
+                self._db = None
+                await connection.close()
+                logger.info("🔌 База данных закрыта")
+
     async def checkpoint(self) -> None:
-        """Выполняет WAL checkpoint."""
-        if self._db:
-            await self._db.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-            logger.debug("✅ Checkpoint выполнен")
+        """Выполняет WAL checkpoint под общим write lock."""
+        async with self._write_lock:
+            if self._db:
+                await self._db.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                logger.debug("✅ Checkpoint выполнен")
     
     async def get_topics(self, chat_id: int) -> List[dict]:
         """Возвращает список тем чата."""
