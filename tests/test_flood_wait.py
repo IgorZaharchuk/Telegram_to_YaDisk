@@ -13,7 +13,7 @@ os.environ.setdefault("ALLOWED_USERS", "1")
 import telegram_client as tg_module
 from telegram_client import TelegramDownloader
 from telegram_bot import FloodControl, _telegram_request
-from telegram.error import RetryAfter
+from telegram.error import NetworkError, RetryAfter, TimedOut
 
 
 class FakeFloodWait(Exception):
@@ -201,6 +201,62 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
         deadline = db.saved[control.STATE_KEY]
         self.assertGreaterEqual(deadline, before + 7201)
         self.assertEqual(control._wait_until, deadline)
+
+    async def test_uncertain_send_timeout_is_not_retried(self):
+        class FakeLimiter:
+            async def acquire(self):
+                return None
+
+        class FakeFlood:
+            async def wait(self):
+                return None
+
+        class FakeBot:
+            calls = 0
+
+            async def send_message(self, **kwargs):
+                self.calls += 1
+                raise TimedOut("response timed out")
+
+        bot = FakeBot()
+        with patch("telegram_bot._user_limiter", FakeLimiter()), patch(
+            "telegram_bot._flood", FakeFlood()
+        ):
+            result = await _telegram_request(
+                bot, 1, "send", "test", None, None, "HTML", 10.0, True
+            )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(bot.calls, 1)
+
+    async def test_uncertain_edit_network_error_can_be_retried(self):
+        class FakeLimiter:
+            async def acquire(self):
+                return None
+
+        class FakeFlood:
+            async def wait(self):
+                return None
+
+        class FakeBot:
+            calls = 0
+
+            async def edit_message_text(self, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    raise NetworkError("connection reset")
+                return SimpleNamespace(message_id=55)
+
+        bot = FakeBot()
+        with patch("telegram_bot._user_limiter", FakeLimiter()), patch(
+            "telegram_bot._flood", FakeFlood()
+        ), patch("telegram_bot.asyncio.sleep", new=AsyncMock()):
+            result = await _telegram_request(
+                bot, 1, "edit", "test", 55, None, "HTML", 10.0, True
+            )
+
+        self.assertEqual(result, 55)
+        self.assertEqual(bot.calls, 2)
 
     async def test_request_retries_after_retry_after_instead_of_dropping_long_wait(self):
         class FakeLimiter:
