@@ -794,9 +794,8 @@ def delete_chat(chat_id):
         # constraints disabled or were created by a legacy build.
         for table in ('queue_processing', 'queue_retry', 'active_progress'):
             conn.execute(
-                f"DELETE FROM {table} WHERE key IN "
-                "(SELECT key FROM queue_items WHERE chat_id=?)",
-                (chat_id,)
+                f"DELETE FROM {table} WHERE key LIKE ?",
+                (f"{chat_id}:%",)
             )
         for table in (
             'queue_items', 'files', 'topics', 'chat_names', 'chat_stats',
