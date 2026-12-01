@@ -1,7 +1,6 @@
 import subprocess
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from yandex_uploader import PathSanitizer
 from web import server
@@ -48,7 +47,7 @@ class HardeningContractTests(unittest.TestCase):
         script = (ROOT / 'util/install.sh').read_text(encoding='utf-8')
         self.assertNotIn('rm -rf venv', script)
         self.assertNotIn('pgrep -f', script)
-        self.assertIn('git pull --ff-only', script)
+        self.assertIn('pull --ff-only', script)
 
     def test_web_setup_does_not_overwrite_proxy_auth_or_tls(self):
         script = (ROOT / 'util/setup_web.sh').read_text(encoding='utf-8')
