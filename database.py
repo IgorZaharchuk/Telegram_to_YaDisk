@@ -1114,36 +1114,63 @@ class DatabaseManager:
         return False
     
     async def delete_chat_completely(self, chat_id: int) -> bool:
-        """Полностью удаляет чат и все связанные данные."""
+        """Атомарно удаляет чат и все связанные данные."""
         await self.ensure_loaded()
-        chat_ids: List[int] = self._cache.get('chat_ids', [])
-        if chat_id in chat_ids:
-            chat_ids.remove(chat_id)
-            self._cache['chat_ids'] = chat_ids
-            await self._save_key('chat_ids', chat_ids)
-        cursor: aiosqlite.Cursor = await self.execute("SELECT uploaded, compressed, saved_bytes, total_bytes FROM chat_stats WHERE chat_id = ?", (chat_id,))
-        row: Optional[aiosqlite.Row] = await cursor.fetchone()
-        chat_uploaded: int
-        chat_compressed: int
-        chat_saved_bytes: int
-        chat_total_bytes: int
-        chat_uploaded, chat_compressed, chat_saved_bytes, chat_total_bytes = (row['uploaded'], row['compressed'], row['saved_bytes'], row['total_bytes']) if row else (0, 0, 0, 0)
-        async with self._write_lock:
-            for table in ['queue_items', 'files', 'topics', 'chat_names', 'chat_stats', 'scan_progress', 'history', 'file_errors']:
-                try:
-                    await self.execute(f"DELETE FROM {table} WHERE chat_id = ?", (chat_id,))
-                except Exception as e:
-                    logger.error(f"❌ Ошибка удаления из {table}: {e}")
-            if chat_uploaded > 0:
-                await self.execute("UPDATE stage_stats SET processed = MAX(0, processed - ?), success = MAX(0, success - ?), updated_at = ? WHERE stage = 'upload'", (chat_uploaded, chat_uploaded, time.time()))
-            if chat_compressed > 0 or chat_saved_bytes > 0:
-                await self.execute("UPDATE stage_stats SET processed = MAX(0, processed - ?), saved_bytes = MAX(0, saved_bytes - ?), updated_at = ? WHERE stage = 'compress'", (chat_compressed, chat_saved_bytes, time.time()))
-            if chat_total_bytes > 0:
-                await self.execute("UPDATE stage_stats SET processed = MAX(0, processed - ?), updated_at = ? WHERE stage = 'download'", (chat_uploaded + chat_compressed, time.time()))
-            await self.commit()
-        cursor = await self.execute("SELECT COUNT(*) FROM chat_names")
-        if (await cursor.fetchone())[0] == 0:
-            await self.set_app_state('selected_snapshot', 0)
+        updated_chat_ids = [
+            value for value in self._cache.get('chat_ids', []) if value != chat_id
+        ]
+
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT uploaded, compressed, saved_bytes, total_bytes "
+                "FROM chat_stats WHERE chat_id = ?",
+                (chat_id,)
+            )
+            row = await cursor.fetchone()
+            uploaded, compressed, saved_bytes, total_bytes = (
+                (row['uploaded'], row['compressed'], row['saved_bytes'], row['total_bytes'])
+                if row else (0, 0, 0, 0)
+            )
+
+            for table in (
+                'queue_items', 'files', 'topics', 'chat_names', 'chat_stats',
+                'scan_progress', 'history', 'file_errors'
+            ):
+                await db_conn.execute(f"DELETE FROM {table} WHERE chat_id = ?", (chat_id,))
+
+            now = time.time()
+            if uploaded > 0:
+                await db_conn.execute(
+                    "UPDATE stage_stats SET processed = MAX(0, processed - ?), "
+                    "success = MAX(0, success - ?), updated_at = ? WHERE stage = 'upload'",
+                    (uploaded, uploaded, now)
+                )
+            if compressed > 0 or saved_bytes > 0:
+                await db_conn.execute(
+                    "UPDATE stage_stats SET processed = MAX(0, processed - ?), "
+                    "saved_bytes = MAX(0, saved_bytes - ?), updated_at = ? WHERE stage = 'compress'",
+                    (compressed, saved_bytes, now)
+                )
+            if total_bytes > 0:
+                await db_conn.execute(
+                    "UPDATE stage_stats SET processed = MAX(0, processed - ?), "
+                    "updated_at = ? WHERE stage = 'download'",
+                    (uploaded + compressed, now)
+                )
+
+            await db_conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                ('chat_ids', json.dumps(updated_chat_ids, ensure_ascii=False), now)
+            )
+            cursor = await db_conn.execute("SELECT COUNT(*) FROM chat_names")
+            if (await cursor.fetchone())[0] == 0:
+                await db_conn.execute(
+                    "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES (?, ?, ?)",
+                    ('selected_snapshot', json.dumps(0), now)
+                )
+
+        await self._with_transaction(op)
+        self._cache['chat_ids'] = updated_chat_ids
         logger.info(f"🗑️ Чат {chat_id} полностью удалён")
         return True
     
@@ -1360,32 +1387,51 @@ class DatabaseManager:
         return (row[0] or 0) > 0
     
     async def get_retry_items(self) -> List[dict]:
-        """Возвращает элементы для повторной попытки."""
-        cursor: aiosqlite.Cursor = await self.execute("SELECT key FROM queue_retry WHERE retry_at <= ?", (time.time(),))
-        keys: List[str] = [r['key'] for r in await cursor.fetchall()]
-        items: List[dict] = []
+        """Возвращает просроченные повторы и атомарно снимает их расписание."""
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT key FROM queue_retry WHERE retry_at <= ?", (time.time(),)
+            )
+            keys = [row['key'] for row in await cursor.fetchall()]
+            if keys:
+                await db_conn.executemany(
+                    "DELETE FROM queue_retry WHERE key = ?", [(key,) for key in keys]
+                )
+            return keys
+
+        keys = await self._with_transaction(op)
+        items = []
         for key in keys:
-            item: Optional[dict] = await self.get_queue_item(key)
+            item = await self.get_queue_item(key)
             if item:
                 items.append(item)
-            await self.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
-        if keys:
-            await self.commit()
         return items
     
     async def mark_file_failed(self, chat_id: int, message_id: int, error: str, max_attempts: int = 3) -> bool:
-        """Помечает файл как ошибочный."""
-        cursor: aiosqlite.Cursor = await self.execute("SELECT attempts FROM files WHERE chat_id = ? AND message_id = ?", (chat_id, message_id))
-        row: Optional[aiosqlite.Row] = await cursor.fetchone()
-        if not row:
-            return False
-        attempts: int = (row['attempts'] or 0) + 1
-        if attempts >= max_attempts:
-            await self.execute("UPDATE files SET state = ?, attempts = ?, last_error = ? WHERE chat_id = ? AND message_id = ?", (STATE_ERROR, attempts, error[:200], chat_id, message_id))
-        else:
-            await self.execute("UPDATE files SET attempts = ?, last_error = ? WHERE chat_id = ? AND message_id = ?", (attempts, error[:200], chat_id, message_id))
-        await self.commit()
-        return True
+        """Атомарно увеличивает счётчик ошибок файла."""
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT attempts FROM files WHERE chat_id = ? AND message_id = ?",
+                (chat_id, message_id)
+            )
+            row = await cursor.fetchone()
+            if not row:
+                return False
+            attempts = (row['attempts'] or 0) + 1
+            if attempts >= max_attempts:
+                await db_conn.execute(
+                    "UPDATE files SET state = ?, attempts = ?, last_error = ? "
+                    "WHERE chat_id = ? AND message_id = ?",
+                    (STATE_ERROR, attempts, error[:200], chat_id, message_id)
+                )
+            else:
+                await db_conn.execute(
+                    "UPDATE files SET attempts = ?, last_error = ? "
+                    "WHERE chat_id = ? AND message_id = ?",
+                    (attempts, error[:200], chat_id, message_id)
+                )
+            return True
+        return await self._with_transaction(op)
     
     async def get_selected_topics(self, chat_id: int) -> List[int]:
         """Возвращает ID выбранных тем."""
