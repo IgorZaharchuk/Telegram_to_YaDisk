@@ -729,16 +729,21 @@ class TelegramDownloader:
         """Выполняет полное сканирование чата."""
         logger.info(f"🔍 Начинаем полное сканирование чата {chat_id}")
         
-        try:
-            real_chat: Any = await self.get_chat(chat_id)
-            if real_chat:
-                real_name: Optional[str] = getattr(real_chat, 'title', None) or getattr(real_chat, 'first_name', None)
-                if real_name:
-                    await db.set_chat_name(chat_id, real_name)
-                    logger.info(f"📝 Обновлено имя чата: {real_name}")
-        except Exception as e:
-            logger.debug(f"Не удалось получить имя чата: {e}")
-        
+        # Never reconcile/delete a database snapshot if Telegram cannot resolve
+        # the configured chat. A stale dialog cache must not turn lookup failure
+        # into an apparently empty history scan.
+        real_chat: Any = await self.get_chat(chat_id)
+        if real_chat is None:
+            raise RuntimeError(
+                f"Не удалось подтвердить доступ к чату {chat_id}; полное сканирование отменено"
+            )
+        real_name: Optional[str] = (
+            getattr(real_chat, 'title', None) or getattr(real_chat, 'first_name', None)
+        )
+        if real_name:
+            await db.set_chat_name(chat_id, real_name)
+            logger.info(f"📝 Обновлено имя чата: {real_name}")
+
         topics_dict = await self.load_all_topics(chat_id, force_refresh=True)
 
         # Сначала получаем полный снимок сообщений. До успешного завершения
