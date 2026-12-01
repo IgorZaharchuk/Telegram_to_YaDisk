@@ -1087,14 +1087,27 @@ def add_window():
 @backup_bp.route('/settings/remove_window/<int:idx>', methods=['POST'])
 def remove_window(idx):
     conn = get_db()
-    row = conn.execute("SELECT value FROM settings WHERE key='windows'").fetchone()
-    if row:
-        windows = json.loads(row['value'])
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT value FROM settings WHERE key='windows'").fetchone()
+        try:
+            windows = json.loads(row['value']) if row else []
+        except (TypeError, ValueError):
+            windows = []
+        if not isinstance(windows, list):
+            windows = []
         if 0 <= idx < len(windows):
             windows.pop(idx)
-            conn.execute("UPDATE settings SET value=?, updated_at=? WHERE key='windows'", (json.dumps(windows), time.time()))
-            conn.commit()
-    conn.close()
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('windows', ?, ?)",
+                (json.dumps(windows), time.time())
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
     return redirect(url_for('backup.settings'))
 
 @backup_bp.route('/settings/clear_windows', methods=['POST'])
@@ -1108,11 +1121,25 @@ def clear_windows():
 @backup_bp.route('/settings/toggle_auto', methods=['POST'])
 def toggle_auto():
     conn = get_db()
-    row = conn.execute("SELECT value FROM settings WHERE key='auto_backup_enabled'").fetchone()
-    current = json.loads(row['value']) if row else False
-    conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('auto_backup_enabled', ?, ?)", (json.dumps(not current), time.time()))
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT value FROM settings WHERE key='auto_backup_enabled'").fetchone()
+        try:
+            current = json.loads(row['value']) if row else False
+        except (TypeError, ValueError):
+            current = False
+        if not isinstance(current, bool):
+            current = str(current).lower() in ('1', 'true', 'yes', 'on')
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('auto_backup_enabled', ?, ?)",
+            (json.dumps(not current), time.time())
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
     return redirect(url_for('backup.settings'))
 
 @backup_bp.route('/settings/add_chat', methods=['POST'])
