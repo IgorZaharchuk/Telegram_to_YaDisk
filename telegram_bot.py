@@ -296,23 +296,59 @@ _bot_state: BotState = BotState()
 
 
 class FloodControl:
-    """Простейший контроль флуда."""
+    """Общий Bot API cooldown с восстановлением после перезапуска."""
+    STATE_KEY = "bot_api_retry_after_until"
+
     def __init__(self) -> None:
         self._wait_until: float = 0
         self._lock: asyncio.Lock = asyncio.Lock()
-    
-    async def wait(self) -> None:
-        """Ожидает, если активен флуд-контроль."""
+        self._loaded: bool = False
+
+    async def _restore(self) -> None:
+        """Восстанавливает отдельный Bot API cooldown из SQLite."""
+        if self._loaded:
+            return
         async with self._lock:
-            now: float = time.time()
-            if self._wait_until > now:
-                await asyncio.sleep(self._wait_until - now)
-                self._wait_until = 0
-    
-    def handle_retry_after(self, e: RetryAfter) -> None:
-        """Обрабатывает RetryAfter."""
-        self._wait_until = time.time() + e.retry_after + 1
-        logger.warning(f"🌊 RetryAfter: ждём {e.retry_after}с")
+            if self._loaded:
+                return
+            try:
+                db = await get_db()
+                saved_until = await db.get_app_state(self.STATE_KEY, 0)
+                self._wait_until = max(0.0, float(saved_until or 0))
+            except Exception as error:
+                logger.warning("Не удалось восстановить Bot API FloodWait: %s", error)
+            finally:
+                self._loaded = True
+
+    async def wait(self) -> None:
+        """Ожидает завершения всего серверного RetryAfter без удержания lock."""
+        await self._restore()
+        while True:
+            async with self._lock:
+                remaining = self._wait_until - time.time()
+            if remaining <= 0:
+                return
+            await asyncio.sleep(remaining)
+
+    async def handle_retry_after(self, e: RetryAfter) -> None:
+        """Сохраняет полный RetryAfter; timedelta и числовые значения поддерживаются."""
+        raw_wait = e.retry_after
+        wait_seconds = (
+            raw_wait.total_seconds()
+            if hasattr(raw_wait, "total_seconds")
+            else float(raw_wait)
+        )
+        deadline = time.time() + max(0.0, wait_seconds) + 1
+        async with self._lock:
+            self._wait_until = max(self._wait_until, deadline)
+            deadline = self._wait_until
+        try:
+            db = await get_db()
+            await db.set_app_state(self.STATE_KEY, deadline)
+        except Exception as error:
+            # In-memory protection remains active if SQLite is temporarily unavailable.
+            logger.error("Не удалось сохранить Bot API RetryAfter: %s", error)
+        logger.warning(f"🌊 RetryAfter: ждём {wait_seconds:.1f}с")
 
 
 _flood: FloodControl = FloodControl()
@@ -321,58 +357,66 @@ _flood: FloodControl = FloodControl()
 async def _telegram_request(bot: Any, uid: int, action: str, text: str, msg_id: Optional[int],
                             kb: Optional[InlineKeyboardMarkup], parse_mode: str, timeout: float,
                             is_user_action: bool = False) -> Optional[int]:
-    """Выполняет запрос к Telegram API с контролем лимитов через aiolimiter."""
+    """Выполняет Bot API запрос с лимитами и полноценной обработкой RetryAfter."""
     limiter = _user_limiter if is_user_action else _watcher_limiter
-    
-    for attempt in range(3):
+    attempt = 0
+    while attempt < 3:
         try:
             await limiter.acquire()
             await _flood.wait()
-            
+
             if action == 'send':
                 msg: Any = await asyncio.wait_for(
                     bot.send_message(chat_id=uid, text=text, reply_markup=kb, parse_mode=parse_mode),
                     timeout=timeout)
                 return msg.message_id
-            else:
-                await asyncio.wait_for(
-                    bot.edit_message_text(chat_id=uid, message_id=msg_id, text=text,
-                                          reply_markup=kb, parse_mode=parse_mode),
-                    timeout=timeout)
-                return msg_id
-                
+
+            await asyncio.wait_for(
+                bot.edit_message_text(chat_id=uid, message_id=msg_id, text=text,
+                                      reply_markup=kb, parse_mode=parse_mode),
+                timeout=timeout)
+            return msg_id
+
         except asyncio.TimeoutError:
             # A timed-out send may already have reached Telegram. Retrying it can
-            # create duplicate menu/status messages, so send only once.
+            # create duplicate messages, so preserve the no-retry rule for sends.
             if action == 'send':
                 logger.warning("Telegram send timed out; not retrying to avoid duplicate messages")
                 return 0
-            if attempt < 2:
-                await asyncio.sleep(2 ** attempt)
+            attempt += 1
+            if attempt < 3:
+                await asyncio.sleep(2 ** (attempt - 1))
             else:
-                # An edit may have succeeded even if its response was lost.
-                # Keep the existing message ID instead of sending a duplicate.
+                # The edit may have succeeded even if its response was lost.
                 return msg_id or 0
+
         except RetryAfter as e:
-            _flood.handle_retry_after(e)
-            if e.retry_after < 60:
-                continue
-            return 0
+            # Telegram rejected the request with 429, so retrying after the
+            # requested delay cannot duplicate a successfully accepted send.
+            await _flood.handle_retry_after(e)
+            await _flood.wait()
+            continue
+
         except BadRequest as e:
             if "Message is not modified" in str(e):
                 return msg_id if action == 'edit' else 0
             if action == 'edit' and "message to edit not found" in str(e):
                 await _bot_state.pop_msg(uid)
-                return await _telegram_request(bot, uid, 'send', text, None, kb, parse_mode, timeout, is_user_action)
+                return await _telegram_request(
+                    bot, uid, 'send', text, None, kb, parse_mode, timeout, is_user_action
+                )
             logger.error(f"❌ BadRequest: {str(e)[:100]}")
             return 0
+
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            if attempt < 2:
-                await asyncio.sleep(2 ** attempt)
+            attempt += 1
+            if attempt < 3:
+                await asyncio.sleep(2 ** (attempt - 1))
             else:
                 logger.error(f"❌ Ошибка: {e}")
     return 0
-
 
 async def safe_edit_or_send(bot: Any, uid: int, edit_id: Optional[int], text: str,
                             kb: Optional[InlineKeyboardMarkup] = None, parse_mode: str = 'HTML',
