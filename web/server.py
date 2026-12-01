@@ -1107,47 +1107,96 @@ def yadisk_file():
 
 @backup_bp.route('/yadisk/links')
 def yadisk_links():
-    """Возвращает прямые ссылки для списка файлов."""
-    paths = request.args.get('paths', '').split(',')
-    if not paths or not YA_TOKEN:
+    """Возвращает ограниченное число прямых ссылок для файлов бэкапа."""
+    raw_paths = request.args.get('paths', '')
+    if not raw_paths or not YA_TOKEN:
         return jsonify({})
-    
+
+    # This endpoint is called for one paginated topic view (30 files).
+    # Bound request work and reject paths outside the configured backup root.
+    if len(raw_paths) > 50 * 1024:
+        abort(413)
+    paths = list(dict.fromkeys(path for path in raw_paths.split(',') if path))
+    if len(paths) > 50:
+        abort(413)
+
+    for path in paths:
+        parts = path.split('/')
+        if (
+            len(path) > 1024
+            or not path.startswith('/tg_backup/')
+            or any(part in ('', '.', '..') for part in parts[1:])
+            or any(ord(char) < 32 for char in path)
+        ):
+            abort(400)
+
     headers = {'Authorization': f'OAuth {YA_TOKEN}'}
     result = {}
     now = time.time()
-    
+
+    # Expire old entries and keep the in-process cache bounded.
+    for cached_path, cached_value in list(_disk_link_cache.items()):
+        if cached_value[1] <= now:
+            _disk_link_cache.pop(cached_path, None)
+    while len(_disk_link_cache) > 2000:
+        _disk_link_cache.pop(next(iter(_disk_link_cache)))
+
+    parent_cache = {}
     for path in paths:
-        if not path: continue
         cached = _disk_link_cache.get(path)
         if cached and cached[1] > now:
             result[path] = cached[0]
             continue
+
         try:
-            # Пробуем точный путь
-            r = requests.get(f'https://cloud-api.yandex.net/v1/disk/resources/download?path={path}', headers=headers, timeout=5)
-            if r.status_code == 200:
-                url = r.json().get('href', '')
+            response = requests.get(
+                'https://cloud-api.yandex.net/v1/disk/resources/download',
+                params={'path': path}, headers=headers, timeout=(3, 5)
+            )
+            if response.status_code == 200:
+                url = response.json().get('href', '')
                 if url:
                     _disk_link_cache[path] = (url, now + 600)
                     result[path] = url
                     continue
-            # Если не найден — ищем по имени в родительской папке
-            parent = '/'.join(path.split('/')[:-1])
-            fname = path.split('/')[-1]
-            r2 = requests.get(f'https://cloud-api.yandex.net/v1/disk/resources?path={parent}&limit=500', headers=headers, timeout=5)
-            if r2.status_code == 200:
-                for item in r2.json().get('_embedded', {}).get('items', []):
-                    if item['name'] == fname:
-                        r3 = requests.get(f'https://cloud-api.yandex.net/v1/disk/resources/download?path={item["path"]}', headers=headers, timeout=5)
-                        if r3.status_code == 200:
-                            url = r3.json().get('href', '')
-                            if url:
-                                _disk_link_cache[path] = (url, now + 600)
-                                result[path] = url
-                        break
-        except:
-            pass
-    
+
+            # Only a genuine missing-path response triggers the parent listing
+            # fallback. Rate limits and server errors must not multiply requests.
+            if response.status_code != 404:
+                continue
+
+            parent, filename = path.rsplit('/', 1)
+            if parent not in parent_cache:
+                listing = requests.get(
+                    'https://cloud-api.yandex.net/v1/disk/resources',
+                    params={'path': parent, 'limit': 500},
+                    headers=headers, timeout=(3, 5)
+                )
+                if listing.status_code == 200:
+                    parent_cache[parent] = listing.json().get('_embedded', {}).get('items', [])
+                else:
+                    parent_cache[parent] = []
+
+            match = next(
+                (item for item in parent_cache[parent] if item.get('name') == filename),
+                None
+            )
+            if match and match.get('path'):
+                link_response = requests.get(
+                    'https://cloud-api.yandex.net/v1/disk/resources/download',
+                    params={'path': match['path']},
+                    headers=headers, timeout=(3, 5)
+                )
+                if link_response.status_code == 200:
+                    url = link_response.json().get('href', '')
+                    if url:
+                        _disk_link_cache[path] = (url, now + 600)
+                        result[path] = url
+        except (requests.RequestException, ValueError, TypeError, KeyError) as error:
+            logger.warning("Не удалось получить ссылку Яндекс.Диска для %s: %s", path, error)
+
+    while len(_disk_link_cache) > 2000:
+        _disk_link_cache.pop(next(iter(_disk_link_cache)))
     return jsonify(result)
 
 @backup_bp.route('/dashboard/controls')
