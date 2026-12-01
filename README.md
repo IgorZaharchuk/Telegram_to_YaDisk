@@ -219,7 +219,6 @@ Telegram_to_YaDisk/
 │   ├── install.sh          # Универсальный скрипт установки
 │   ├── pyro_session_maker.py # Создание STRING_SESSION
 │   ├── check_project.py    # Проверка проекта
-│   └── check_project.py    # Проверка установки (systemd unit создаётся установщиком)
 ├── requirements.txt        # Python зависимости
 ├── env.example            # Шаблон переменных окружения
 ├── .env                    # Конфигурация (создаётся)
