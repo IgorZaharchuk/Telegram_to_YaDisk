@@ -96,6 +96,7 @@ td.size{text-align:right;white-space:nowrap}
 .event-meta{color:#a8b2d1;font-size:11px;overflow-wrap:anywhere}
 .event-chat{color:var(--blue)}
 .timeline{display:grid;gap:6px}
+.scan-item{margin:8px 0;padding:7px 9px;border-bottom:1px solid var(--border)}
 .pag{display:flex;justify-content:center;gap:6px;margin:12px 0}
 .pag a,.pag span{padding:5px 10px;border-radius:4px;font-size:12px;font-weight:700}
 .pag a{background:var(--accent);color:#fff}
