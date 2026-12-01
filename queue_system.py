@@ -343,6 +343,43 @@ class FileProcessor:
         topic_name = await self._get_topic_name(item.chat_id, item.topic_id) if item.topic_id else None
         return chat_name, topic_name
 
+    async def _ensure_message_scoped_paths(self, item: QueueItem) -> bool:
+        """Мигрирует незавершённые задания со старых общих локальных путей."""
+        local_parts = Path(item.local_path).parts if item.local_path else ()
+        has_chat_scope = (
+            len(local_parts) >= 3
+            and local_parts[-3].startswith(f"{item.chat_id}_")
+        )
+        has_message_scope = (
+            bool(local_parts)
+            and Path(item.local_path).name.startswith(f"{item.message_id}_")
+        )
+        if has_chat_scope and has_message_scope:
+            return False
+
+        chat_name, topic_name = await self._get_names(item)
+        item.local_path = build_local_path(
+            self.qs.download_dir, chat_name, topic_name or "",
+            item.filename, item.message_id, item.chat_id
+        )
+        item.compressed_path = build_compressed_path(
+            self.qs.download_dir, chat_name, topic_name or "",
+            item.filename, item.message_id, item.chat_id
+        )
+        original_size = await self.db.get_file_size(item.chat_id, item.message_id)
+        if original_size is not None:
+            item.file_size = original_size
+
+        # Old shared paths may contain another message's bytes. Force a fresh
+        # download rather than trusting an MD5 recorded for the colliding path.
+        await self.db.set_file_md5(item.chat_id, item.message_id, None)
+        await self.db.update_queue_item_paths(
+            item.key, local_path=item.local_path,
+            compressed_path=item.compressed_path, file_size=item.file_size
+        )
+        logger.info("♻️ Переведён на уникальный локальный путь: %s", item.filename)
+        return True
+
     async def _remote_file_matches(
         self, item: QueueItem, local_path: Optional[str] = None
     ) -> Tuple[bool, int, bool]:
@@ -569,6 +606,8 @@ class FileProcessor:
                 await self.qs._complete_item(item, worker_id)
                 logger.info(f"⏭️ Пропущен (уже загружен): {item.filename}")
                 return False
+
+            await self._ensure_message_scoped_paths(item)
             
             chat_name, topic_name = await self._get_names(item)
             candidate = (
