@@ -34,7 +34,8 @@ class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
         )
         processor.db = SimpleNamespace(
             get_file_md5=AsyncMock(return_value="local-md5"),
-            get_remote_filename=AsyncMock(return_value=None)
+            get_remote_filename=AsyncMock(return_value=None),
+            set_remote_filename=AsyncMock()
         )
         item = SimpleNamespace(
             remote_dir="/backup/chat", filename="same-name.zip",
