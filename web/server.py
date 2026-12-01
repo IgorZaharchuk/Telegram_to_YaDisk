@@ -652,7 +652,12 @@ def topic_files(chat_id, topic_id):
     sanitized_chat = chat_name.replace(' ', '_')
     sanitized_topic = topic['topic_name'].replace(' ', '_') if topic.get('topic_name') else ''
     disk_path = f'/tg_backup/{sanitized_chat}/{sanitized_topic}'
-    
+    disk_paths = [
+        f"{disk_path}/{file['filename']}"
+        for file in files
+        if file['state'] in (STATE_UPLOADED, STATE_SKIPPED)
+    ]
+
     return render_template('topic_files.html',
         chat_id=chat_id, topic_id=topic_id,
         chat_name=chat_name, topic=topic, files=files,
@@ -660,7 +665,7 @@ def topic_files(chat_id, topic_id):
         sort_by=sort_by, sort_order=sort_order,
         page=page, total_pages=total_pages,
         fmt_size=fmt_size, FILE_EMOJI=FILE_EMOJI,
-        disk_path=disk_path)
+        disk_path=disk_path, disk_paths=disk_paths)
 
 @backup_bp.route('/settings')
 def settings():
