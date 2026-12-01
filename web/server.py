@@ -785,7 +785,6 @@ def cleanup_temp():
                 protected_paths.add(row['compressed_path'])
     except Exception:
         logger.exception("Не удалось определить файлы активной очереди; очистка отменена")
-        conn.close()
         return redirect(url_for('backup.dashboard', msg='Очистка отменена: не удалось проверить очередь'))
     finally:
         try:
