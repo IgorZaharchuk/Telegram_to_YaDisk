@@ -346,11 +346,12 @@ class FileProcessor:
         self, item: QueueItem, local_path: Optional[str] = None
     ) -> Tuple[bool, int, bool]:
         """Проверяет совпадение содержимого, а не только имени файла."""
-        exists, remote_size, remote_md5 = await self.ya.file_exists(
-            item.remote_dir, item.filename
+        stored_remote_name = await self.db.get_remote_filename(
+            item.chat_id, item.message_id
         )
-        if not exists or remote_size <= 0:
-            return exists, remote_size, False
+        remote_names = [stored_remote_name] if stored_remote_name else []
+        if item.filename not in remote_names:
+            remote_names.append(item.filename)
 
         local_md5 = None
         if local_path and os.path.exists(local_path):
@@ -358,11 +359,22 @@ class FileProcessor:
         if not local_md5:
             local_md5 = await self.db.get_file_md5(item.chat_id, item.message_id)
 
-        matches = bool(
-            remote_md5 and local_md5
-            and remote_md5.lower() == local_md5.lower()
-        )
-        return exists, remote_size, matches
+        any_exists = False
+        last_size = 0
+        for remote_name in remote_names:
+            exists, remote_size, remote_md5 = await self.ya.file_exists(
+                item.remote_dir, remote_name
+            )
+            if not exists or remote_size <= 0:
+                continue
+            any_exists = True
+            last_size = remote_size
+            if (
+                remote_md5 and local_md5
+                and remote_md5.lower() == local_md5.lower()
+            ):
+                return True, remote_size, True
+        return any_exists, last_size, False
 
     # -------------------------------------------------------------------------
     # ПРОВЕРКА НЕОБХОДИМОСТИ СЖАТИЯ
