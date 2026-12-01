@@ -1366,6 +1366,26 @@ class DatabaseManager:
                 if row else (0, 0, 0, 0)
             )
 
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*) FROM history WHERE chat_id = ? AND status = 'downloaded'", (chat_id,)
+            )
+            downloaded = (await cursor.fetchone())[0]
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*) FROM history WHERE chat_id = ? AND status = 'downloaded' AND details LIKE '%\"from_cache\": true%'",
+                (chat_id,)
+            )
+            from_cache = (await cursor.fetchone())[0]
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*) FROM history WHERE chat_id = ? AND status = 'skipped'", (chat_id,)
+            )
+            skipped = (await cursor.fetchone())[0]
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*) FROM history WHERE chat_id = ? AND status = 'compressed' "
+                "AND (size <= 0 OR ((size - compressed_size) * 100.0 / size) < 5)",
+                (chat_id,)
+            )
+            compress_skipped = (await cursor.fetchone())[0]
+
             for table in ('queue_processing', 'queue_retry', 'active_progress'):
                 await db_conn.execute(
                     f"DELETE FROM {table} WHERE key LIKE ?",
@@ -1384,17 +1404,24 @@ class DatabaseManager:
                     "success = MAX(0, success - ?), updated_at = ? WHERE stage = 'upload'",
                     (uploaded, uploaded, now)
                 )
-            if compressed > 0 or saved_bytes > 0:
+            if compressed > 0 or saved_bytes > 0 or compress_skipped > 0:
                 await db_conn.execute(
                     "UPDATE stage_stats SET processed = MAX(0, processed - ?), "
-                    "saved_bytes = MAX(0, saved_bytes - ?), updated_at = ? WHERE stage = 'compress'",
-                    (compressed, saved_bytes, now)
+                    "saved_bytes = MAX(0, saved_bytes - ?), skipped = MAX(0, skipped - ?), "
+                    "updated_at = ? WHERE stage = 'compress'",
+                    (compressed, saved_bytes, compress_skipped, now)
                 )
-            if total_bytes > 0:
+            if downloaded > 0 or from_cache > 0:
                 await db_conn.execute(
                     "UPDATE stage_stats SET processed = MAX(0, processed - ?), "
-                    "updated_at = ? WHERE stage = 'download'",
-                    (uploaded + compressed, now)
+                    "from_cache = MAX(0, from_cache - ?), updated_at = ? WHERE stage = 'download'",
+                    (downloaded, from_cache, now)
+                )
+            if skipped > 0:
+                await db_conn.execute(
+                    "UPDATE stage_stats SET processed = MAX(0, processed - ?), "
+                    "skipped = MAX(0, skipped - ?), updated_at = ? WHERE stage = 'check'",
+                    (skipped, skipped, now)
                 )
 
             await db_conn.execute(
