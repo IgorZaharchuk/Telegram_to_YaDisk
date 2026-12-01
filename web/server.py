@@ -1178,27 +1178,31 @@ def add_chat():
 
 @backup_bp.route("/yadisk")
 def yadisk_browse():
-    path = request.args.get("path", YA_BASE_PATH)
+    root = _backup_root_path()
+    path = request.args.get("path", root)
+    if not _is_within_backup_disk_path(path):
+        abort(400)
     if not YA_TOKEN:
-        return render_template("yadisk.html", error="Токен Яндекс.Диска не настроен", files=[], path=path)
+        return render_template("yadisk.html", error="Токен Яндекс.Диска не настроен", files=[], path=path, backup_root=root)
     headers = {"Authorization": f"OAuth {YA_TOKEN}"}
-    api_url = f"https://cloud-api.yandex.net/v1/disk/resources?path={path}&limit=100"
     try:
-        r = requests.get(api_url, headers=headers, timeout=10)
+        r = requests.get(
+            "https://cloud-api.yandex.net/v1/disk/resources",
+            params={"path": path, "limit": 100}, headers=headers, timeout=10
+        )
         if r.status_code == 200:
             data = r.json()
             items = data.get("_embedded", {}).get("items", [])
             items.sort(key=lambda x: (x["type"] != "dir", x["name"].lower()))
-            return render_template("yadisk.html", files=items, path=path, error=None)
-        else:
-            error = f"Ошибка API: {r.status_code}"
-            if r.status_code == 401:
-                error = "Ошибка авторизации. Проверьте токен Яндекс.Диска"
-            elif r.status_code == 404:
-                error = f"Путь не найден: {path}"
-            return render_template("yadisk.html", error=error, files=[], path=path)
+            return render_template("yadisk.html", files=items, path=path, error=None, backup_root=root)
+        error = f"Ошибка API: {r.status_code}"
+        if r.status_code == 401:
+            error = "Ошибка авторизации. Проверьте токен Яндекс.Диска"
+        elif r.status_code == 404:
+            error = f"Путь не найден: {path}"
+        return render_template("yadisk.html", error=error, files=[], path=path, backup_root=root)
     except Exception as e:
-        return render_template("yadisk.html", error=f"Ошибка подключения: {str(e)}", files=[], path=path)
+        return render_template("yadisk.html", error=f"Ошибка подключения: {str(e)}", files=[], path=path, backup_root=root)
 
 # Кэш прямых ссылок (путь -> (url, expires))
 _disk_link_cache = {}
@@ -1209,6 +1213,16 @@ def _backup_root_path():
         root = '/' + root
     return root.rstrip('/') or '/tg_backup'
 
+
+def _is_within_backup_disk_path(path):
+    if not isinstance(path, str) or len(path) > 1024:
+        return False
+    root = _backup_root_path()
+    normalized = '/' + path.lstrip('/')
+    parts = normalized.split('/')
+    if any(part in ('.', '..') for part in parts) or any(ord(char) < 32 for char in normalized):
+        return False
+    return normalized == root or normalized.startswith(root + '/')
 
 def _is_safe_backup_disk_path(path):
     if not isinstance(path, str) or len(path) > 1024:
