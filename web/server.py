@@ -846,6 +846,15 @@ def toggle_file(chat_id, message_id):
     if row:
         if row['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_UPLOADED):
             conn.execute("UPDATE files SET state=? WHERE chat_id=? AND message_id=?", (STATE_SELECTED, chat_id, message_id))
+            if row['state'] == STATE_ERROR:
+                queue_key = f"{chat_id}:{message_id}"
+                conn.execute("DELETE FROM queue_retry WHERE key=? AND key IN (SELECT key FROM queue_items WHERE status=?)", (queue_key, STATUS_FAILED))
+                conn.execute(
+                    """UPDATE queue_items
+                       SET status=?, attempts=0, last_error=NULL, updated_at=?
+                       WHERE key=? AND status=?""",
+                    (STATUS_PENDING_CHECK, time.time(), queue_key, STATUS_FAILED)
+                )
         elif row['state'] == STATE_SELECTED:
             conn.execute("UPDATE files SET state=? WHERE chat_id=? AND message_id=?", (STATE_UNLOADED, chat_id, message_id))
         conn.commit()
@@ -885,6 +894,20 @@ def select_unuploaded_files(chat_id, topic_id):
     chat_id = int(chat_id)
     conn = get_db()
     conn.execute("UPDATE files SET state=? WHERE chat_id=? AND topic_id=? AND state IN (?,?,?)", (STATE_SELECTED, chat_id, topic_id, STATE_UNLOADED, STATE_NEW, STATE_ERROR))
+    conn.execute(
+        """DELETE FROM queue_retry
+           WHERE key IN (
+               SELECT key FROM queue_items
+               WHERE chat_id=? AND topic_id=? AND status=?
+           )""",
+        (chat_id, topic_id, STATUS_FAILED)
+    )
+    conn.execute(
+        """UPDATE queue_items
+           SET status=?, attempts=0, last_error=NULL, updated_at=?
+           WHERE chat_id=? AND topic_id=? AND status=?""",
+        (STATUS_PENDING_CHECK, time.time(), chat_id, topic_id, STATUS_FAILED)
+    )
     conn.commit()
     conn.close()
     type_filter = request.form.get('type', request.args.get('type', 'all'))
