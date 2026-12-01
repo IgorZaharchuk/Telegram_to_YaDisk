@@ -79,7 +79,7 @@
     <div class="cards" id="sys-cards">
         <div class="card"><div class="label">💾 Свободно</div><div class="num green" id="sys-disk">—</div></div>
         <div class="card"><div class="label">🧠 RAM</div><div class="num blue" id="sys-ram">—</div></div>
-        <div class="card"><div class="label">⚡ Load</div><div class="num" id="sys-load">—</div></div>
+        <div class="card"><div class="label">⚡ Load 1/5/15m</div><div class="num" id="sys-load">—</div></div>
         <div class="card"><div class="label">📥 Сеть RX</div><div class="num green" id="sys-rx">—</div></div>
         <div class="card"><div class="label">📤 Сеть TX</div><div class="num blue" id="sys-tx">—</div></div>
     </div>
@@ -232,7 +232,7 @@ async function refresh() {
         setText('saved-bytes', fmtSize(data.saved_bytes || 0));
         if (system.disk_free !== undefined) setText('sys-disk', fmtSize(system.disk_free));
         if (system.mem_avail !== undefined) setText('sys-ram', fmtSize(system.mem_avail));
-        if (system.load) setText('sys-load', ((Number(system.load[0]) || 0) * 50).toFixed(0) + '%');
+        if (system.load) setText('sys-load', system.load.slice(0, 3).map(function (value) { return (Number(value) || 0).toFixed(2); }).join(' / '));
         if (system.net_rx !== undefined) setText('sys-rx', fmtSize(system.net_rx));
         if (system.net_tx !== undefined) setText('sys-tx', fmtSize(system.net_tx));
 
