@@ -52,7 +52,7 @@
             <span>📁 Всего: <strong>{{ chat.stats.total or 0 }}</strong></span>
             <span>✅ Загружено: <strong>{{ chat.stats.uploaded or 0 }}</strong></span>
         </div>
-        <div><div></div></div>
+        <div class="progress-bar"><div class="progress-fill download" style="width:{{ chat.scan.percent }}%"></div></div>
         <span>{{ "%.0f"|format(chat.scan.percent) }}%</span>
     </div>
     {% endif %}
