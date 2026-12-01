@@ -181,3 +181,17 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
     .cards{grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
     .container{padding:12px 18px}
 }
+
+/* Стили элементов, используемых отдельными страницами */
+.btn-lg{padding:9px 16px;font-size:13px}
+.counter-tag{white-space:nowrap}
+.event-statuses{display:inline-flex;gap:4px;flex-wrap:wrap}
+.timeline{display:grid;gap:6px}
+.header{margin-bottom:10px}
+.log-header{margin:8px 0}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.tabs-btn{display:inline-block;padding:6px 12px;background:#1a2744;color:#a8b2d1;text-decoration:none;border-radius:4px;font-size:12px;font-weight:700}
+.tabs-btn.active{background:#0984e3;color:#fff}
+.dir-name{font-weight:700}
+td.size{text-align:right;white-space:nowrap}
+.error{padding:10px 12px;margin:8px 0;background:rgba(225,112,85,.16);border:1px solid #e17055;border-radius:6px;color:#ffb09f}
