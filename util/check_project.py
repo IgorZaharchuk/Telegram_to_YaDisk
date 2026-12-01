@@ -112,18 +112,32 @@ def main() -> None:
                     if file == '.env':
                         with open(path, 'r') as f:
                             content = f.read()
-                        has_api = 'API_ID' in content and 'API_HASH' in content
-                        has_token = 'YA_DISK_TOKEN' in content or 'BOT_TOKEN' in content
-                        if has_api and has_token:
+                        values = {}
+                        for line in content.splitlines():
+                            if '=' in line and not line.lstrip().startswith('#'):
+                                key, value = line.split('=', 1)
+                                values[key.strip()] = value.strip().strip('"').strip("'")
+                        required = ('API_ID', 'API_HASH', 'BOT_TOKEN', 'YA_DISK_TOKEN')
+                        configured = all(
+                            values.get(key) and not values[key].lower().startswith(('your_', 'your-', 'change_me', 'replace'))
+                            for key in required
+                        )
+                        try:
+                            int(values.get('API_ID', ''))
+                        except ValueError:
+                            configured = False
+                        if configured:
                             status = f"✅ {file:30} {description:20} ({size:6} bytes) - настроен"
                         else:
                             status = f"⚠️ {file:30} {description:20} ({size:6} bytes) - требует настройки"
+                            all_ok = False
                     else:
                         status = f"✅ {file:30} {description:20} ({size:6} bytes)"
                     print(f"  {status}")
                 else:
                     if file == '.env' and Path('env.example').exists():
-                        print(f"  ⚠️ {file:30} {description:20} - не найден (скопируйте env.example)")
+                        print(f"  ❌ {file:30} {description:20} - не найден (скопируйте env.example и заполните)")
+                        all_ok = False
                     else:
                         print(f"  ❌ {file:30} {description:20} - не найден")
                         all_ok = False
@@ -160,6 +174,9 @@ def main() -> None:
                 mod = importlib.import_module(module)
                 version = getattr(mod, '__version__', 'unknown')
                 print(f"  ✅ {module:20} {description:20} v{version}")
+            except SystemExit as e:
+                print(f"  ❌ {module:20} {description:20} - модуль завершил импорт (код {e.code})")
+                all_ok = False
             except ImportError as e:
                 print(f"  ❌ {module:20} {description:20} - {str(e)}")
                 all_ok = False
