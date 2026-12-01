@@ -23,7 +23,7 @@
 
 ## 📦 ТРЕБОВАНИЯ
 
-- Python 3.8+
+- Python 3.10+ (для `python-telegram-bot 22.8`)
 - FFmpeg (для сжатия видео)
 - cpulimit (опционально, для ограничения CPU при сжатии)
 - libheif-examples (для конвертации HEIC)
