@@ -6,6 +6,7 @@
 """
 
 import asyncio
+import getpass
 import sys
 from pyrogram import Client
 from pyrogram.errors import (
@@ -79,7 +80,7 @@ async def create_session():
             except SessionPasswordNeeded:
                 # Если включена двухфакторка
                 print("🔐 Требуется пароль двухфакторной аутентификации")
-                password = input("Введите пароль: ").strip()
+                password = getpass.getpass("Введите пароль: ").strip()
                 try:
                     await client.check_password(password)
                     break
