@@ -59,6 +59,7 @@ class WebTemplateTests(unittest.TestCase):
         source = (TEMPLATE_DIR / "topic_files.html").read_text(encoding="utf-8")
         self.assertIn("disk_paths|tojson", source)
         self.assertIn("data-disk-path", source)
+        self.assertIn("JSON.stringify(diskPaths)", source)
         self.assertNotIn('var fp=[{% for f in files %}', source)
 
     def test_dashboard_updates_dynamic_sections_without_reload(self):
