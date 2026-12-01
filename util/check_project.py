@@ -86,6 +86,7 @@ def main() -> None:
         # =========================================================
         print_colored("\n📄 ОСНОВНЫЕ ФАЙЛЫ:", YELLOW, bold=True)
         
+        all_ok = True
         required_files = [
             ('database.py', 'База данных'),
             ('queue_system.py', 'Система очередей'),
@@ -94,14 +95,13 @@ def main() -> None:
             ('compressor.py', 'Сжатие'),
             ('main.py', 'Основной скрипт'),
             ('telegram_bot.py', 'Telegram бот'),
+            ('process_control.py', 'Управление процессами'),
+            ('file_cleanup.py', 'Безопасная очистка'),
             ('requirements.txt', 'Зависимости'),
-            ('.env.example', 'Шаблон конфига'),
+            ('env.example', 'Шаблон конфига'),
             ('.env', 'Конфигурация'),
-            ('run_bot.sh', 'Скрипт запуска'),
-            ('util/check_id.py', 'Проверка ID (util)'),
             ('util/check_project.py', 'Проверка проекта (util)'),
-            ('util/pyro_session_maker.py', 'Создание сессии (util)'),
-            ('util/run_bot.sh', 'Скрипт запуска (util)')
+            ('util/pyro_session_maker.py', 'Создание сессии (util)')
         ]
         
         for file, description in required_files:
@@ -122,16 +122,11 @@ def main() -> None:
                         status = f"✅ {file:30} {description:20} ({size:6} bytes)"
                     print(f"  {status}")
                 else:
-                    if file == '.env' and Path('.env.example').exists():
-                        print(f"  ⚠️ {file:30} {description:20} - не найден (скопируйте .env.example)")
-                    elif file == 'run_bot.sh' and Path('util/run_bot.sh').exists():
-                        try:
-                            os.symlink('util/run_bot.sh', 'run_bot.sh')
-                            print(f"  ✅ {file:30} {description:20} (симлинк создан)")
-                        except Exception:
-                            print(f"  ⚠️ {file:30} {description:20} - не удалось создать симлинк")
+                    if file == '.env' and Path('env.example').exists():
+                        print(f"  ⚠️ {file:30} {description:20} - не найден (скопируйте env.example)")
                     else:
                         print(f"  ❌ {file:30} {description:20} - не найден")
+                        all_ok = False
             except Exception as e:
                 print(f"  ⚠️ {file:30} - ошибка проверки: {e}")
         
@@ -157,7 +152,9 @@ def main() -> None:
             ('aiosqlite', 'AioSQLite')
         ]
         
-        all_ok = True
+        if sys.version_info < (3, 10):
+            print(f"  ❌ Требуется Python 3.10+, текущая версия {sys.version.split()[0]}")
+            all_ok = False
         for module, description in modules:
             try:
                 mod = importlib.import_module(module)
