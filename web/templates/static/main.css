@@ -102,7 +102,7 @@ td.size{text-align:right;white-space:nowrap}
 .pag a{background:var(--accent);color:#fff}
 .pag span{color:var(--muted)}
 .pag-block{display:inline-flex;align-items:center;overflow:hidden;border-radius:4px;background:var(--accent)}
-.pag-block a,.pag-block .pag-num{padding:4px 8px;color:#fff;font-weight:700}
+.pag-block a,.pag-block .pag-num{padding:4px 12px;color:#fff;font-weight:700}
 .pag-block a:hover{text-decoration:none;background:#0876c9}
 .pag-num{border-right:1px solid rgba(255,255,255,.3);border-left:1px solid rgba(255,255,255,.3)}
 .tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
