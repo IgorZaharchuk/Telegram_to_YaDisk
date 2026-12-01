@@ -14,8 +14,8 @@ import argparse
 import logging
 import logging.handlers
 import random
-import subprocess
 import time
+import psutil
 import atexit
 from pathlib import Path
 from typing import Optional, Dict, List, Any, Set, Tuple
@@ -57,18 +57,34 @@ PID_FILE: str = "backup.pid"
 
 
 def is_process_healthy(pid: int) -> bool:
-    """Проверяет, жив ли процесс и активна ли БД."""
+    """Проверяет существование процесса, не используя mtime SQLite как heartbeat."""
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    try:
-        db_path: Path = Path("backup.db")
-        if db_path.exists() and time.time() - db_path.stat().st_mtime > 300:
+        process = psutil.Process(pid)
+        if not process.is_running() or process.status() == psutil.STATUS_ZOMBIE:
             return False
-    except Exception:
-        pass
-    return True
+
+        # PID мог быть повторно использован другим процессом. В таком случае
+        # PID-файл устарел, но чужой процесс трогать нельзя.
+        expected_script = Path(__file__).resolve()
+        try:
+            process_cwd = Path(process.cwd())
+            for argument in process.cmdline():
+                if Path(argument).name != "main.py":
+                    continue
+                candidate = Path(argument)
+                if not candidate.is_absolute():
+                    candidate = process_cwd / candidate
+                if candidate.resolve() == expected_script:
+                    return True
+            return False
+        except psutil.AccessDenied:
+            # При недостатке прав безопаснее считать процесс активным,
+            # чем случайно удалить его PID или послать ему сигнал.
+            return True
+    except (psutil.NoSuchProcess, ProcessLookupError):
+        return False
+    except psutil.AccessDenied:
+        return True
 
 
 def cleanup_stale_process() -> None:
@@ -91,16 +107,10 @@ def cleanup_stale_process() -> None:
             return
         
         if not is_process_healthy(old_pid):
-            logger.warning(f"🔄 Обнаружен зависший процесс (PID {old_pid})")
-            os.kill(old_pid, signal.SIGTERM)
-            time.sleep(2)
-            try:
-                os.kill(old_pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            logger.warning(f"🔄 PID-файл устарел (PID {old_pid} не относится к активному main.py)")
             pid_file.unlink()
         else:
-            logger.warning(f"⚠️ Обнаружен работающий процесс с PID {old_pid}")
+            logger.warning(f"⚠️ Обнаружен работающий процесс бэкапа (PID {old_pid})")
             sys.exit(1)
     except (ValueError, OSError):
         pid_file.unlink()
@@ -126,16 +136,6 @@ def remove_pid() -> None:
         pass
 
 
-def kill_orphan_ffmpeg() -> None:
-    """Убивает осиротевшие процессы ffmpeg."""
-    try:
-        subprocess.run(['pkill', '-9', '-f', 'ffmpeg.*compressed'], timeout=5, capture_output=True)
-        subprocess.run(['pkill', '-9', '-f', 'cpulimit.*ffmpeg'], timeout=5, capture_output=True)
-    except Exception:
-        pass
-
-
-atexit.register(kill_orphan_ffmpeg)
 atexit.register(remove_pid)
 
 
