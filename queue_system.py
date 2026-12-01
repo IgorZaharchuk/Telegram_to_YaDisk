@@ -1414,7 +1414,7 @@ class QueueSystem:
                           qi.status, qi.attempts, qi.max_attempts
                    FROM queue_items qi
                    JOIN queue_processing qp ON qi.key = qp.key
-                   WHERE qp.started_at < ?""",
+                   WHERE qp.updated_at < ?""",
                 (time.time() - STUCK_TASK_TIMEOUT,)
             )
             stuck_rows = await cursor.fetchall()
