@@ -27,6 +27,31 @@ class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(first_compressed, second_compressed)
         self.assertNotEqual(first, other_chat)
 
+    async def test_pending_item_migrates_legacy_shared_local_paths(self):
+        processor = FileProcessor.__new__(FileProcessor)
+        processor.qs = SimpleNamespace(download_dir="downloads")
+        processor._get_names = AsyncMock(return_value=("Chat", "Topic"))
+        processor.db = SimpleNamespace(
+            get_file_size=AsyncMock(return_value=1234),
+            set_file_md5=AsyncMock(),
+            update_queue_item_paths=AsyncMock()
+        )
+        item = SimpleNamespace(
+            local_path="downloads/Chat/Topic/same.zip",
+            compressed_path="downloads/Chat/Topic/same_compressed.zip",
+            filename="same.zip", chat_id=100, message_id=200,
+            file_size=999, key="100:200"
+        )
+
+        migrated = await processor._ensure_message_scoped_paths(item)
+
+        self.assertTrue(migrated)
+        self.assertIn("100_Chat", item.local_path)
+        self.assertTrue(item.local_path.endswith("200_same.zip"))
+        self.assertEqual(item.file_size, 1234)
+        processor.db.set_file_md5.assert_awaited_once_with(100, 200, None)
+        processor.db.update_queue_item_paths.assert_awaited_once()
+
     async def test_same_name_remote_file_is_not_a_match_when_md5_differs(self):
         processor = FileProcessor.__new__(FileProcessor)
         processor.ya = SimpleNamespace(
