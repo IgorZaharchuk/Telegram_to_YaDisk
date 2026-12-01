@@ -523,13 +523,22 @@ class TelegramDownloader:
                 if not result.topics:
                     break
 
+                page_ids = {str(topic.id) for topic in result.topics}
+                if not (page_ids - topics_dict.keys()):
+                    raise RuntimeError(
+                        "Raw GetForumTopics pagination repeated a page without new topic IDs"
+                    )
+
                 for topic in result.topics:
                     topics_dict[str(topic.id)] = topic.title
                     topic_count += 1
 
                 if len(result.topics) < 100:
                     break
-                offset_topic = result.topics[-1].id
+                next_offset = result.topics[-1].id
+                if next_offset == offset_topic:
+                    raise RuntimeError("Raw GetForumTopics pagination offset did not advance")
+                offset_topic = next_offset
                 await asyncio.sleep(0.5)
 
             # Только полностью завершённая пагинация может обновлять БД/кэш
@@ -614,6 +623,12 @@ class TelegramDownloader:
 
                 if not messages:
                     break
+
+                if last_id and messages[-1].id >= last_id:
+                    raise RuntimeError(
+                        f"Telegram history pagination did not advance for chat {chat_id}: "
+                        f"offset={last_id}, last_message={messages[-1].id}"
+                    )
 
                 if max_id == 0 and messages:
                     max_id = messages[0].id
