@@ -1153,68 +1153,103 @@ def yadisk_browse():
 # Кэш прямых ссылок (путь -> (url, expires))
 _disk_link_cache = {}
 
+def _is_safe_backup_disk_path(path):
+    if not isinstance(path, str) or len(path) > 1024:
+        return False
+    if not path.startswith('/tg_backup/'):
+        return False
+    parts = path.split('/')
+    return (
+        len(parts) >= 4
+        and not any(part in ('', '.', '..') for part in parts[1:])
+        and not any(ord(char) < 32 for char in path)
+    )
+
+
 @backup_bp.route('/yadisk/file')
 def yadisk_file():
     """Потоковое проксирование файла с Яндекс.Диска."""
     path = request.args.get('path', '')
-    if not path or not YA_TOKEN:
-        return "No path or token", 400
-    
+    if not _is_safe_backup_disk_path(path) or not YA_TOKEN:
+        return "Invalid path or missing token", 400
+
     headers = {'Authorization': f'OAuth {YA_TOKEN}'}
     try:
-        # Получаем ссылку (с кэшем)
         now = time.time()
         cached = _disk_link_cache.get(path)
         if cached and cached[1] > now:
             download_url = cached[0]
         else:
-            r = requests.get(f'https://cloud-api.yandex.net/v1/disk/resources/download?path={path}', headers=headers, timeout=10)
-            if r.status_code != 200:
-                return f"Файл не найден: {path}", 404
-            download_url = r.json().get('href', '')
+            link_response = requests.get(
+                'https://cloud-api.yandex.net/v1/disk/resources/download',
+                params={'path': path}, headers=headers, timeout=(3, 10)
+            )
+            if link_response.status_code != 200:
+                return "Файл не найден", 404
+            download_url = link_response.json().get('href', '')
             if not download_url:
-                return "Ссылка не получена", 400
+                return "Ссылка не получена", 502
+
+            for cached_path, cached_value in list(_disk_link_cache.items()):
+                if cached_value[1] <= now:
+                    _disk_link_cache.pop(cached_path, None)
+            while len(_disk_link_cache) >= 2000:
+                _disk_link_cache.pop(next(iter(_disk_link_cache)))
             _disk_link_cache[path] = (download_url, now + 600)
-        
-        # Проксируем потоково
+
+        # Forward the browser's single Range header directly to Yandex. The
+        # upstream response determines the real status and Content-Range.
+        upstream_headers = {}
+        range_header = request.headers.get('Range')
+        if range_header:
+            upstream_headers['Range'] = range_header
+        file_response = requests.get(
+            download_url, headers=upstream_headers, stream=True, timeout=(5, 120)
+        )
+        if file_response.status_code not in (200, 206, 416):
+            file_response.close()
+            return "Не удалось получить файл с Яндекс.Диска", 502
+
         from flask import Response
-        file_r = requests.get(download_url, stream=True, timeout=120)
-        filename = path.split('/')[-1]
-        content_type = file_r.headers.get('Content-Type', 'application/octet-stream')
-        # Определяем MIME по расширению если Яндекс не дал правильный
+        from urllib.parse import quote
+
+        filename = os.path.basename(path)
+        content_type = file_response.headers.get(
+            'Content-Type', 'application/octet-stream'
+        )
         ext = os.path.splitext(filename)[1].lower()
-        mime_map = {'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.gif':'image/gif','.webp':'image/webp',
-                    '.mp4':'video/mp4','.avi':'video/x-msvideo','.mkv':'video/x-matroska','.mov':'video/quicktime',
-                    '.mp3':'audio/mpeg','.pdf':'application/pdf'}
+        mime_map = {
+            '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
+            '.gif': 'image/gif', '.webp': 'image/webp',
+            '.mp4': 'video/mp4', '.avi': 'video/x-msvideo',
+            '.mkv': 'video/x-matroska', '.mov': 'video/quicktime',
+            '.mp3': 'audio/mpeg', '.pdf': 'application/pdf'
+        }
         if ext in mime_map:
             content_type = mime_map[ext]
-        content_length = file_r.headers.get('Content-Length', '')
-        
-        headers_out = {'Content-Disposition': f'inline; filename="{filename}"'}
-        if content_length:
-            headers_out['Content-Length'] = content_length
-        
-        # Поддержка Range для видео
-        range_header = request.headers.get('Range', '')
-        if range_header and content_length:
-            from flask import Response as FResponse
-            size = int(content_length)
-            byte_range = range_header.replace('bytes=', '').split('-')
-            start = int(byte_range[0]) if byte_range[0] else 0
-            end = int(byte_range[1]) if len(byte_range) > 1 and byte_range[1] else size - 1
-            length = end - start + 1
-            file_r = requests.get(download_url, headers={'Range': f'bytes={start}-{end}', **headers}, stream=True)
-            return FResponse(file_r.iter_content(chunk_size=131072), 206, content_type=content_type,
-                           headers={'Content-Range': f'bytes {start}-{end}/{size}', 'Content-Length': str(length), 'Accept-Ranges': 'bytes'},
-                           direct_passthrough=True)
-        return Response(
-            file_r.iter_content(chunk_size=131072),
+
+        response = Response(
+            file_response.iter_content(chunk_size=131072),
+            status=file_response.status_code,
             content_type=content_type,
-            headers=headers_out,
             direct_passthrough=True
         )
-    except Exception as e:
-        return f"Ошибка: {str(e)}", 500
+        response.headers['Content-Disposition'] = (
+            f"inline; filename*=UTF-8''{quote(filename)}"
+        )
+        response.headers['Accept-Ranges'] = 'bytes'
+        for header in ('Content-Length', 'Content-Range'):
+            value = file_response.headers.get(header)
+            if value:
+                response.headers[header] = value
+        response.call_on_close(file_response.close)
+        return response
+    except requests.RequestException:
+        logger.exception("Ошибка потоковой загрузки файла с Яндекс.Диска")
+        return "Ошибка соединения с Яндекс.Диском", 502
+    except Exception:
+        logger.exception("Ошибка обработки файла с Яндекс.Диска")
+        return "Ошибка обработки файла", 500
 
 
 @backup_bp.route('/yadisk/links')
