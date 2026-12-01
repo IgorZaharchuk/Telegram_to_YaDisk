@@ -622,13 +622,9 @@ class FileProcessor:
             # Быстрая проверка — если уже загружен, не ходим в Яндекс
             current_state = await self.db.get_file_state(item.chat_id, item.message_id)
             if current_state == STATE_UPLOADED:
-                await self.db.record_skipped(
-                    chat_id=item.chat_id, message_id=item.message_id,
-                    filename=item.filename, size=item.file_size, reason="already_uploaded",
-                    topic_id=item.topic_id, chat_name=await self._get_chat_name(item.chat_id),
-                    topic_name=await self._get_topic_name(item.chat_id, item.topic_id) if item.topic_id else None)
+                # A stale queue row must not create another skipped history event.
                 await self.qs._complete_item(item, worker_id)
-                logger.info(f"⏭️ Пропущен (уже загружен): {item.filename}")
+                logger.info(f"⏭️ Удалено устаревшее задание уже загруженного файла: {item.filename}")
                 return False
 
             await self._ensure_message_scoped_paths(item)
