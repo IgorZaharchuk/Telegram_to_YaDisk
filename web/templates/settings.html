@@ -14,14 +14,13 @@
     <div class="section">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
             <h3 style="margin:0;flex:1">🕐 Окна работы</h3>
-            <form method="POST" action="{{ url_for('backup.add_window') }}">
-                <button class="btn btn-green">➕ Добавить окно</button>
-            </form>
         </div>
         <form method="POST" action="{{ url_for('backup.add_window') }}" class="form-row">
-            <input type="text" name="start" placeholder="Начало (9:00)">
-            <input type="text" name="end" placeholder="Конец (18:00)">
-            <button class="btn btn-green"></button>
+            <label for="window-start">Начало</label>
+            <input id="window-start" type="text" name="start" placeholder="9:00" required>
+            <label for="window-end">Конец</label>
+            <input id="window-end" type="text" name="end" placeholder="18:00" required>
+            <button type="submit" class="btn btn-green">➕ Добавить окно</button>
         </form>
         {% if windows %}
         <table>
