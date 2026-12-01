@@ -475,19 +475,19 @@ class DatabaseManager:
             # Явный сброс ошибок должен вернуть и связанные queue_items
             # в очередь; иначе add_queue_item будет блокироваться старым FAILED.
             await db.execute(
-                """UPDATE queue_items
-                   SET status = ?, attempts = 0, last_error = NULL,
-                       updated_at = ?
-                   WHERE chat_id = ? AND status = ?""",
-                (STATUS_PENDING_CHECK, time.time(), chat_id, STATUS_FAILED)
-            )
-            await db.execute(
                 """DELETE FROM queue_retry
                    WHERE key IN (
                        SELECT key FROM queue_items
                        WHERE chat_id = ? AND status = ?
                    )""",
-                (chat_id, STATUS_PENDING_CHECK)
+                (chat_id, STATUS_FAILED)
+            )
+            await db.execute(
+                """UPDATE queue_items
+                   SET status = ?, attempts = 0, last_error = NULL,
+                       updated_at = ?
+                   WHERE chat_id = ? AND status = ?""",
+                (STATUS_PENDING_CHECK, time.time(), chat_id, STATUS_FAILED)
             )
             await db.execute("UPDATE chat_stats SET errors = 0 WHERE chat_id = ?", (chat_id,))
             return count
