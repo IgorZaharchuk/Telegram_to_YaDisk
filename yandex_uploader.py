@@ -393,7 +393,7 @@ class YandexUploader:
         if not filename:
             filename = os.path.basename(local_path)
         
-        safe_filename: str = PathSanitizer.sanitize(filename, 200)
+        safe_filename: str = PathSanitizer.sanitize(filename, 100)
         remote_path: str = PathSanitizer.build_path(remote_dir, safe_filename)
         
         self.stats['total_uploads'] += 1
