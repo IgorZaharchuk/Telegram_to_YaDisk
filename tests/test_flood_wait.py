@@ -164,7 +164,7 @@ class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
                 return await operation(Connection())
 
         downloader = TelegramDownloader.__new__(TelegramDownloader)
-        downloader.get_chat = AsyncMock(return_value=None)
+        downloader.get_chat = AsyncMock(return_value=SimpleNamespace(title='Test chat'))
         downloader.load_all_topics = AsyncMock(return_value={})
         downloader._topics_load_complete = {42: False}
         downloader._scan_chat = AsyncMock(return_value=[SimpleNamespace(id=456)])
