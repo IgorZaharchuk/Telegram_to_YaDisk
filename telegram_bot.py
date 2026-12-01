@@ -2343,7 +2343,9 @@ async def post_init(app: Application) -> None:
     except Exception:
         logger.exception("Не удалось настроить меню команд Telegram")
 
-    app.bot_data['schedule_task'] = app.create_task(
+    # Keep the long-running scheduler outside Application.create_task():
+    # Application.stop() waits for tracked tasks before post_shutdown is called.
+    app.bot_data['schedule_task'] = asyncio.create_task(
         schedule_manager(app),
         name="backup-schedule-manager",
     )
