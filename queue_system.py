@@ -1567,8 +1567,12 @@ class QueueSystem:
 
         chat_name = await self.processor._get_chat_name(chat_id)
         topic_name = await self.processor._get_topic_name(chat_id, topic_id) if topic_id else "general"
-        local_path = build_local_path(self.download_dir, chat_name, topic_name, filename)
-        compressed_path = build_compressed_path(self.download_dir, chat_name, topic_name, filename)
+        local_path = build_local_path(
+            self.download_dir, chat_name, topic_name, filename, message_id
+        )
+        compressed_path = build_compressed_path(
+            self.download_dir, chat_name, topic_name, filename, message_id
+        )
 
         file_size = 0
         if file_info:
