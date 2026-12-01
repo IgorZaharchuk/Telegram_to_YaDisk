@@ -1054,58 +1054,85 @@ class DatabaseManager:
         for key, value in self._cache.items():
             await self._save_key(key, value)
     
-    async def get_chat_ids(self) -> List[int]:
-        """Возвращает список ID чатов."""
+    async def _get_setting_value(self, key: str, default: Any) -> Any:
+        """Читает актуальное значение настройки, включая изменения из web-панели."""
         await self.ensure_loaded()
-        chat_ids: List[int] = self._cache.get('chat_ids', [])
+        cursor = await self.execute(
+            "SELECT value FROM settings WHERE key = ?", (key,)
+        )
+        row = await cursor.fetchone()
+        if row:
+            try:
+                value = json.loads(row['value'])
+            except (TypeError, ValueError):
+                logger.warning("Некорректное значение настройки %s; используется default", key)
+                value = default
+            self._cache[key] = value
+            return value
+        return self._cache.get(key, default)
+
+    async def get_chat_ids(self) -> List[int]:
+        """Возвращает актуальный список ID чатов."""
+        chat_ids = await self._get_setting_value('chat_ids', [])
         seen: Set[int] = set()
-        unique_ids: List[int] = [x for x in chat_ids if not (x in seen or seen.add(x))]
+        unique_ids: List[int] = []
+        for value in chat_ids if isinstance(chat_ids, list) else []:
+            try:
+                chat_id = int(value)
+            except (TypeError, ValueError):
+                continue
+            if chat_id not in seen:
+                seen.add(chat_id)
+                unique_ids.append(chat_id)
         if len(unique_ids) != len(chat_ids):
-            logger.warning(f"⚠️ Обнаружены дубликаты chat_ids: {chat_ids}")
+            logger.warning("Обнаружены некорректные или повторяющиеся chat_ids: %s", chat_ids)
             self._cache['chat_ids'] = unique_ids
             await self._save_key('chat_ids', unique_ids)
         return unique_ids
-    
+
     async def get_windows(self) -> List[dict]:
-        """Возвращает список окон работы."""
-        await self.ensure_loaded()
-        return self._cache.get('windows', [])
-    
+        """Возвращает актуальные окна работы."""
+        value = await self._get_setting_value('windows', [])
+        return value if isinstance(value, list) else []
+
     async def is_auto_enabled(self) -> bool:
-        """Проверяет, включён ли автозапуск."""
-        await self.ensure_loaded()
-        return self._cache.get('auto_backup_enabled', False)
-    
+        """Проверяет актуальное состояние автозапуска."""
+        return bool(await self._get_setting_value('auto_backup_enabled', False))
+
     async def get_download_dir(self) -> str:
-        """Возвращает директорию для скачивания."""
-        await self.ensure_loaded()
-        return self._cache.get('paths', {}).get('download_dir', 'downloads')
-    
+        """Возвращает актуальную директорию для скачивания."""
+        paths = await self._get_setting_value('paths', {})
+        if not isinstance(paths, dict):
+            return 'downloads'
+        return paths.get('download_dir', 'downloads')
+
     async def get_compression_settings(self) -> dict:
-        """Возвращает настройки сжатия."""
-        await self.ensure_loaded()
-        return self._cache.get('compression', self.DEFAULT_COMPRESSION.copy())
-    
+        """Возвращает актуальные настройки сжатия."""
+        value = await self._get_setting_value('compression', self.DEFAULT_COMPRESSION.copy())
+        return value if isinstance(value, dict) else self.DEFAULT_COMPRESSION.copy()
+
     async def get_queue_settings(self) -> dict:
-        """Возвращает настройки очереди."""
-        await self.ensure_loaded()
-        return self._cache.get('queue', self.DEFAULT_QUEUE.copy())
-    
+        """Возвращает актуальные настройки очереди."""
+        value = await self._get_setting_value('queue', self.DEFAULT_QUEUE.copy())
+        return value if isinstance(value, dict) else self.DEFAULT_QUEUE.copy()
+
     async def get_telegram_client_settings(self) -> dict:
-        """Возвращает настройки Telegram клиента."""
-        await self.ensure_loaded()
-        return self._cache.get('telegram_client', self.DEFAULT_TELEGRAM_CLIENT.copy())
-    
+        """Возвращает актуальные настройки Telegram клиента."""
+        value = await self._get_setting_value(
+            'telegram_client', self.DEFAULT_TELEGRAM_CLIENT.copy()
+        )
+        return value if isinstance(value, dict) else self.DEFAULT_TELEGRAM_CLIENT.copy()
+
     async def get_upload_settings(self) -> dict:
-        """Возвращает настройки загрузки."""
-        await self.ensure_loaded()
-        return self._cache.get('upload', self.DEFAULT_UPLOAD.copy())
-    
+        """Возвращает актуальные настройки загрузки."""
+        value = await self._get_setting_value('upload', self.DEFAULT_UPLOAD.copy())
+        return value if isinstance(value, dict) else self.DEFAULT_UPLOAD.copy()
+
     async def get_file_types(self) -> dict:
-        """Возвращает типы файлов."""
-        await self.ensure_loaded()
-        return self._cache.get('file_types', self.DEFAULT_FILE_TYPES.copy())
-    
+        """Возвращает актуальные типы файлов."""
+        value = await self._get_setting_value('file_types', self.DEFAULT_FILE_TYPES.copy())
+        return value if isinstance(value, dict) else self.DEFAULT_FILE_TYPES.copy()
+
     async def is_photo(self, filename: str) -> bool:
         """Проверяет, является ли файл фото."""
         await self.ensure_loaded()
