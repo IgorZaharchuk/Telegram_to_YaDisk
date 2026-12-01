@@ -1160,7 +1160,7 @@ def _is_safe_backup_disk_path(path):
         return False
     parts = path.split('/')
     return (
-        len(parts) >= 4
+        len(parts) >= 5
         and not any(part in ('', '.', '..') for part in parts[1:])
         and not any(ord(char) < 32 for char in path)
     )
@@ -1281,13 +1281,7 @@ def yadisk_links():
         abort(413)
 
     for path in paths:
-        parts = path.split('/')
-        if (
-            len(path) > 1024
-            or not path.startswith('/tg_backup/')
-            or any(part in ('', '.', '..') for part in parts[1:])
-            or any(ord(char) < 32 for char in path)
-        ):
+        if not _is_safe_backup_disk_path(path):
             abort(400)
 
     headers = {'Authorization': f'OAuth {YA_TOKEN}'}
