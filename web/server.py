@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import psutil
 import requests
 from dotenv import load_dotenv
 
@@ -142,13 +143,41 @@ def fmt_bar(p, width=13):
     filled = int(width * p / 100)
     return '▰' * filled + '▱' * (width - filled), p
 
-def is_running():
-    if not os.path.exists(PID_FILE): return False
+def get_backup_pid():
+    """Возвращает PID только если он действительно принадлежит этому main.py."""
+    if not os.path.exists(PID_FILE):
+        return None
+
     try:
-        with open(PID_FILE) as f:
-            os.kill(int(f.read().strip()), 0)
-        return True
-    except: return False
+        with open(PID_FILE, encoding="utf-8") as pid_file:
+            pid = int(pid_file.read().strip())
+        if pid <= 1:
+            return None
+
+        process = psutil.Process(pid)
+        if not process.is_running() or process.status() == psutil.STATUS_ZOMBIE:
+            return None
+
+        expected_script = Path(MAIN_PY).resolve()
+        process_cwd = Path(process.cwd())
+        for argument in process.cmdline():
+            if Path(argument).name != "main.py":
+                continue
+            candidate = Path(argument)
+            if not candidate.is_absolute():
+                candidate = process_cwd / candidate
+            if candidate.resolve() == expected_script:
+                return pid
+        return None
+    except (ValueError, OSError, psutil.NoSuchProcess, psutil.ZombieProcess):
+        return None
+    except psutil.AccessDenied:
+        # Не отправляем сигналы процессу, принадлежность которого не удалось проверить.
+        return None
+
+
+def is_running():
+    return get_backup_pid() is not None
 
 def get_heartbeat_age():
     """Возраст последнего heartbeat из active_progress/queue_processing."""
@@ -658,29 +687,33 @@ def settings():
 @backup_bp.route('/start', methods=['POST'])
 def start_backup():
     if not is_running():
-        time.sleep(60)
-        subprocess.Popen([PYTHON, MAIN_PY], cwd=PROJECT_DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        subprocess.Popen(
+            [PYTHON, MAIN_PY],
+            cwd=PROJECT_DIR,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
     return redirect(url_for('backup.dashboard'))
 
 @backup_bp.route('/stop', methods=['POST'])
 def stop_backup():
-    if os.path.exists(PID_FILE):
-        time.sleep(60)
-        with open(PID_FILE) as f:
-            try: os.kill(int(f.read().strip()), signal.SIGTERM)
-            except: pass
+    pid = get_backup_pid()
+    if pid is not None:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
     return redirect(url_for('backup.dashboard'))
 
 @backup_bp.route('/force_kill', methods=['POST'])
 def force_kill():
-    if os.path.exists(PID_FILE):
-        with open(PID_FILE) as f:
-            try:
-                pid = int(f.read().strip())
-                os.kill(pid, signal.SIGKILL)
-            except: pass
-        try: os.remove(PID_FILE)
-        except: pass
+    pid = get_backup_pid()
+    if pid is not None:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
     return redirect(url_for('backup.dashboard'))
 
 @backup_bp.route('/clear_queue', methods=['POST'])
