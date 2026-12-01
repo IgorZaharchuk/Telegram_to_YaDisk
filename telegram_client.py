@@ -20,7 +20,7 @@ from collections import defaultdict
 from database import (
     DatabaseManager, get_db,
     STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
-    fmt_size
+    fmt_size, build_local_path
 )
 
 logger = logging.getLogger(__name__)
@@ -1028,10 +1028,13 @@ class TelegramDownloader:
         topic_id: Optional[int] = self.get_topic_id_from_message(message)
         topic_name: Optional[str] = await self.get_topic_name(message.chat.id, topic_id) if topic_id else None
         chat_title: str = getattr(message.chat, 'title', f"chat_{message.chat.id}")
-        chat_folder: str = self._sanitize_name(chat_title)
-        topic_folder: str = self._sanitize_name(topic_name) if topic_name else "general"
-        relative_path: str = os.path.join(chat_folder, topic_folder, filename)
-        full_path: str = os.path.join(self.download_dir, relative_path)
+        full_path: str = build_local_path(
+            self.download_dir, chat_title, topic_name or "", filename, message.id
+        )
+        relative_path: str = os.path.relpath(full_path, self.download_dir)
+        path_parts = Path(relative_path).parts
+        chat_folder: str = path_parts[0] if path_parts else f"chat_{message.chat.id}"
+        topic_folder: str = path_parts[1] if len(path_parts) > 1 else "general"
 
         logger.debug(f"📥 Скачивание {filename} из чата {chat_title}" + (f", тема {topic_name}" if topic_name else ""))
 
