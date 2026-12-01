@@ -1,0 +1,161 @@
+import asyncio
+import sqlite3
+import time
+import unittest
+
+from queue_system import FileStatus, QueueSystem
+
+
+class AsyncCursor:
+    def __init__(self, cursor=None, rows=None):
+        self.cursor = cursor
+        self.rows = rows
+
+    async def fetchone(self):
+        return self.cursor.fetchone() if self.cursor is not None else None
+
+    async def fetchall(self):
+        return self.rows if self.rows is not None else (
+            self.cursor.fetchall() if self.cursor is not None else []
+        )
+
+
+class AsyncConnection:
+    def __init__(self, connection):
+        self.connection = connection
+
+    async def execute(self, sql, params=()):
+        return AsyncCursor(self.connection.execute(sql, params))
+
+
+class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.connection = sqlite3.connect(":memory:")
+        self.connection.row_factory = sqlite3.Row
+        self.connection.executescript(
+            """
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                file_type TEXT,
+                created_at REAL
+            );
+            CREATE TABLE queue_processing (
+                key TEXT PRIMARY KEY,
+                worker_id TEXT,
+                worker_type TEXT,
+                started_at REAL,
+                updated_at REAL
+            );
+            CREATE TABLE queue_retry (
+                key TEXT PRIMARY KEY,
+                retry_at REAL
+            );
+            """
+        )
+        self.db = type("FakeDB", (), {})()
+        self.db.get_connection = self.get_connection
+        self.queue = QueueSystem.__new__(QueueSystem)
+        self.queue.db = self.db
+
+        async def load_item(key):
+            return key
+
+        self.queue._load_item = load_item
+
+    async def asyncTearDown(self):
+        self.connection.close()
+
+    async def get_connection(self):
+        return AsyncConnection(self.connection)
+
+    async def test_delayed_retry_is_not_claimed_early(self):
+        now = time.time()
+        self.connection.execute(
+            "INSERT INTO queue_items VALUES (?, ?, ?, ?)",
+            ("delayed", FileStatus.PENDING_CHECK.value, "video", now - 20),
+        )
+        self.connection.execute(
+            "INSERT INTO queue_items VALUES (?, ?, ?, ?)",
+            ("ready", FileStatus.PENDING_CHECK.value, "video", now - 10),
+        )
+        self.connection.execute(
+            "INSERT INTO queue_retry VALUES (?, ?)", ("delayed", now + 300)
+        )
+
+        selected = await self.queue._get_next_atomic(
+            FileStatus.PENDING_CHECK, "worker-1", "check"
+        )
+
+        self.assertEqual(selected, "ready")
+
+    async def test_queue_returns_empty_when_only_delayed_retry_exists(self):
+        now = time.time()
+        self.connection.execute(
+            "INSERT INTO queue_items VALUES (?, ?, ?, ?)",
+            ("delayed", FileStatus.PENDING_CHECK.value, "video", now - 20),
+        )
+        self.connection.execute(
+            "INSERT INTO queue_retry VALUES (?, ?)", ("delayed", now + 300)
+        )
+
+        selected = await self.queue._get_next_atomic(
+            FileStatus.PENDING_CHECK, "worker-1", "check"
+        )
+
+        self.assertIsNone(selected)
+
+
+class CrashRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stuck_item_recovery_uses_chat_and_message_ids(self):
+        class Cursor:
+            rowcount = 0
+
+            async def fetchall(self):
+                return [{
+                    "key": "123:456",
+                    "chat_id": 123,
+                    "message_id": 456,
+                    "filename": "file.mp4",
+                    "status": FileStatus.PENDING_UPLOAD.value,
+                    "attempts": 3,
+                    "max_attempts": 3,
+                }]
+
+        class FakeDB:
+            def __init__(self):
+                self.sql = []
+                self.status_updates = []
+                self.file_updates = []
+                self.committed = False
+
+            async def execute(self, sql, params=()):
+                self.sql.append(sql)
+                if sql.lstrip().startswith("SELECT qi.key"):
+                    return Cursor()
+                return type("EmptyCursor", (), {"rowcount": 0})()
+
+            async def update_queue_status(self, *args):
+                self.status_updates.append(args)
+
+            async def update_file_state(self, *args):
+                self.file_updates.append(args)
+
+            async def remove_processing(self, key):
+                self.sql.append("remove_processing:" + key)
+
+            async def commit(self):
+                self.committed = True
+
+        queue = QueueSystem.__new__(QueueSystem)
+        queue.db = FakeDB()
+
+        await queue._recover_from_crash()
+
+        self.assertTrue(any("qi.chat_id" in sql and "qi.message_id" in sql for sql in queue.db.sql))
+        self.assertEqual(queue.db.file_updates, [(123, 456, 4)])
+        self.assertTrue(queue.db.committed)
+
+
+if __name__ == "__main__":
+    unittest.main()
