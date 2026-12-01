@@ -135,8 +135,14 @@ class ProgressReader:
                     if inspect.isawaitable(result):
                         task = asyncio.ensure_future(result)
                         self._progress_tasks.add(task)
-                        task.add_done_callback(self._progress_tasks.discard)
+                        task.add_done_callback(self._progress_task_done)
         return chunk
+
+    def _progress_task_done(self, task: asyncio.Future) -> None:
+        self._progress_tasks.discard(task)
+        if not task.cancelled():
+            # Retrieve callback exceptions so they do not become unhandled task warnings.
+            task.exception()
 
     async def drain(self) -> None:
         """Дожидается всех запущенных асинхронных progress callbacks."""
