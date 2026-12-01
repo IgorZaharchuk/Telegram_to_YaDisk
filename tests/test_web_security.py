@@ -1,5 +1,10 @@
+import os
+import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
+import psutil
+import web.server as web_server
 from web.server import PROJECT_DIR, app
 
 
@@ -24,6 +29,22 @@ class WebSecurityTests(unittest.TestCase):
             headers={"Origin": "http://localhost"},
         )
         self.assertEqual(response.status_code, 404)
+
+    def test_pid_reuse_does_not_target_an_unrelated_process(self):
+        with tempfile.NamedTemporaryFile(mode="w", delete=False) as pid_file:
+            pid_file.write("12345")
+            pid_path = pid_file.name
+        try:
+            process = Mock()
+            process.is_running.return_value = True
+            process.status.return_value = psutil.STATUS_RUNNING
+            process.cwd.return_value = "/tmp/unrelated-project"
+            process.cmdline.return_value = ["python", "main.py"]
+            with patch.object(web_server, "PID_FILE", pid_path):
+                with patch.object(web_server.psutil, "Process", return_value=process):
+                    self.assertIsNone(web_server.get_backup_pid())
+        finally:
+            os.unlink(pid_path)
 
     def test_project_paths_are_relative_to_source_tree(self):
         self.assertTrue(PROJECT_DIR.endswith("Telegram_to_YaDisk"))
