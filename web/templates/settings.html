@@ -17,9 +17,9 @@
         </div>
         <form method="POST" action="{{ url_for('backup.add_window') }}" class="form-row">
             <label for="window-start">Начало</label>
-            <input id="window-start" type="text" name="start" placeholder="9:00" required>
+            <input id="window-start" type="text" name="start" placeholder="9:00" pattern="([01]?[0-9]|2[0-3]):[0-5][0-9]" title="Введите время от 0:00 до 23:59" required>
             <label for="window-end">Конец</label>
-            <input id="window-end" type="text" name="end" placeholder="18:00" required>
+            <input id="window-end" type="text" name="end" placeholder="18:00" pattern="([01]?[0-9]|2[0-3]):[0-5][0-9]" title="Введите время от 0:00 до 23:59" required>
             <button type="submit" class="btn btn-green">➕ Добавить окно</button>
         </form>
         {% if windows %}
