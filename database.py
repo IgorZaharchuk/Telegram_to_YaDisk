@@ -1221,6 +1221,11 @@ class DatabaseManager:
                 if row else (0, 0, 0, 0)
             )
 
+            for table in ('queue_processing', 'queue_retry', 'active_progress'):
+                await db_conn.execute(
+                    f"DELETE FROM {table} WHERE key LIKE ?",
+                    (f"{chat_id}:%",)
+                )
             for table in (
                 'queue_items', 'files', 'topics', 'chat_names', 'chat_stats',
                 'scan_progress', 'history', 'file_errors'
