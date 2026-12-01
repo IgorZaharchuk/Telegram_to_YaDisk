@@ -374,14 +374,25 @@ class TelegramDownloader:
         return self._dialogs_cache if self._dialogs_cache else {}
 
     async def find_chat(self, chat_id: int) -> Any:
-        """Находит чат по ID."""
+        """Находит чат по ID, соблюдая полный Telegram FloodWait."""
         dialogs: Dict[int, Any] = await self._get_dialogs()
         if chat_id in dialogs:
             return dialogs[chat_id]
-        await self.rate_limiter.acquire()
-        chat: Any = await _call_with_timeout(self.client.get_chat, 15.0, str(chat_id))
-        self._dialogs_cache[chat_id] = chat
-        return chat
+
+        while True:
+            try:
+                await self.rate_limiter.acquire()
+                chat: Any = await _call_with_timeout(
+                    self.client.get_chat, 15.0, str(chat_id)
+                )
+                self._dialogs_cache[chat_id] = chat
+                return chat
+            except FloodWait as e:
+                wait_time = max(1, float(e.value) + 1)
+                logger.warning(f"🌊 FloodWait find_chat: ждём полные {wait_time:.0f}с")
+                await asyncio.sleep(wait_time)
+            except asyncio.CancelledError:
+                raise
 
     async def invalidate_dialogs_cache(self) -> None:
         """Инвалидирует кэш диалогов."""
@@ -395,6 +406,16 @@ class TelegramDownloader:
                 return False
             await asyncio.wait_for(self.client.get_me(), timeout=5.0)
             return True
+        except FloodWait as e:
+            # A rate limit does not mean the session is disconnected.
+            logger.warning(
+                "🌊 FloodWait в health-check: сессию считаем подключённой, "
+                "повторный запрос не отправляем (ожидание %sс)",
+                e.value
+            )
+            return bool(self.client and self.client.is_connected)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             return False
 
@@ -866,12 +887,22 @@ class TelegramDownloader:
         return self._generate_filename_by_type(message)
 
     async def get_chat(self, identifier: Union[int, str]) -> Any:
-        """Возвращает чат по идентификатору."""
+        """Возвращает чат по идентификатору с полным ожиданием FloodWait."""
         try:
             if isinstance(identifier, int):
                 return await self.find_chat(identifier)
-            await self.rate_limiter.acquire()
-            return await _call_with_timeout(self.client.get_chat, 15.0, str(identifier))
+            while True:
+                try:
+                    await self.rate_limiter.acquire()
+                    return await _call_with_timeout(
+                        self.client.get_chat, 15.0, str(identifier)
+                    )
+                except FloodWait as e:
+                    wait_time = max(1, float(e.value) + 1)
+                    logger.warning(f"🌊 FloodWait get_chat: ждём полные {wait_time:.0f}с")
+                    await asyncio.sleep(wait_time)
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.error(f"❌ Ошибка получения чата {identifier}: {e}")
             return None
