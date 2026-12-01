@@ -418,6 +418,39 @@ async def _telegram_request(bot: Any, uid: int, action: str, text: str, msg_id: 
                 logger.error(f"❌ Ошибка: {e}")
     return 0
 
+
+async def _telegram_api_call(method: Callable, *args, **kwargs) -> Any:
+    """Выполняет вспомогательный Bot API вызов с общим RetryAfter cooldown."""
+    while True:
+        await _flood.wait()
+        try:
+            return await method(*args, **kwargs)
+        except RetryAfter as e:
+            await _flood.handle_retry_after(e)
+        except asyncio.CancelledError:
+            raise
+
+
+async def safe_callback_answer(callback: Any, text: Optional[str] = None,
+                               show_alert: bool = False) -> None:
+    """Отвечает на callback без ожидания истечения срока callback query."""
+    await _flood._restore()
+    if _flood._wait_until > time.time():
+        logger.debug("Пропускаю callback answer: действует Bot API RetryAfter")
+        return
+    try:
+        await callback.answer(text, show_alert=show_alert)
+    except RetryAfter as e:
+        await _flood.handle_retry_after(e)
+        logger.warning("Telegram ограничил callback answer; cooldown сохранён")
+    except BadRequest as e:
+        logger.debug("Callback answer отклонён Telegram: %s", e)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.debug("Не удалось ответить на callback: %s", e)
+
+
 async def safe_edit_or_send(bot: Any, uid: int, edit_id: Optional[int], text: str,
                             kb: Optional[InlineKeyboardMarkup] = None, parse_mode: str = 'HTML',
                             is_user_action: bool = False) -> Optional[int]:
@@ -449,7 +482,7 @@ async def _delete_later(bot: Any, uid: int, msg_id: int, delay: int) -> None:
     """Удаляет сообщение через задержку."""
     await asyncio.sleep(delay)
     try:
-        await bot.delete_message(chat_id=uid, message_id=msg_id)
+        await _telegram_api_call(bot.delete_message, chat_id=uid, message_id=msg_id)
     except Exception:
         pass
 
@@ -1827,7 +1860,7 @@ async def handle_topic_select(uid: int, bot: Any, chat_id: int, topic_id: Option
                 await db.select_topic(chat_id, tid)
                 msg = "✅ Тема выбрана"
         if callback:
-            await callback.answer(msg, show_alert=False)
+            await safe_callback_answer(callback, msg, show_alert=False)
     else:
         topics: List[dict] = await db.get_topics(chat_id)
         for t in topics:
@@ -1837,7 +1870,7 @@ async def handle_topic_select(uid: int, bot: Any, chat_id: int, topic_id: Option
                 await db.deselect_topic(chat_id, t['topic_id'])
         msg = "✅ Выбраны все темы" if action == 'select' else "⬜ Выбор снят со всех тем"
         if callback:
-            await callback.answer(msg, show_alert=False)
+            await safe_callback_answer(callback, msg, show_alert=False)
     
     invalidate_bot_status_cache()
     await show_files_topics(uid, bot, chat_id, edit_id, page=current_page)
@@ -1981,7 +2014,7 @@ async def handle_add_chat_input(update: Update, context: ContextTypes.DEFAULT_TY
         return
     text: str = update.message.text.strip()
     try:
-        await update.message.delete()
+        await _telegram_api_call(update.message.delete)
     except Exception:
         pass
     if not text.lstrip('-').isdigit():
@@ -2318,15 +2351,14 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     uid = q.from_user.id
     if uid not in ALLOWED_USERS:
-        await q.answer("⛔ Доступ запрещён", show_alert=True)
+        await safe_callback_answer(q, "⛔ Доступ запрещён", show_alert=True)
         return
 
     # Inline-mode callbacks do not contain a normal chat message. This bot's
     # navigation is intentionally limited to its private control-panel messages.
     if q.message is None:
-        await q.answer(
-            "Эта кнопка доступна в личной панели управления бота.",
-            show_alert=True,
+        await safe_callback_answer(
+            q, "Эта кнопка доступна в личной панели управления бота.", show_alert=True
         )
         return
 
@@ -2336,10 +2368,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     _bot_state._last_user_action = time.time()
 
     try:
-        await q.answer()
-    except RetryAfter as e:
-        _flood.handle_retry_after(e)
-        logger.warning("Telegram ограничил callback answer на %sс", e.retry_after)
+        await safe_callback_answer(q)
     except BadRequest as e:
         if "message not found" in str(e).lower():
             await _bot_state.cancel_watcher_task(f"menu_{uid}")
@@ -2380,10 +2409,13 @@ async def post_init(app: Application) -> None:
 
     # Telegram clients render this command menu themselves.
     try:
-        await app.bot.set_my_commands([
-            BotCommand("start", "Открыть панель управления"),
-        ])
-        await app.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+        await _telegram_api_call(
+            app.bot.set_my_commands,
+            [BotCommand("start", "Открыть панель управления")]
+        )
+        await _telegram_api_call(
+            app.bot.set_chat_menu_button, menu_button=MenuButtonCommands()
+        )
     except Exception:
         logger.exception("Не удалось настроить меню команд Telegram")
 
