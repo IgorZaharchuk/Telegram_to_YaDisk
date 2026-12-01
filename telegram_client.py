@@ -727,7 +727,10 @@ class TelegramDownloader:
                     })
             
             if files_info:
-                stale_paths = await db.add_files(chat_id, tid, files_info, topic_name)
+                chat_name = await db.get_chat_name(chat_id)
+                base_path = os.getenv('YA_DISK_PATH', '/tg_backup')
+                remote_dir = PathSanitizer.build_path(base_path, chat_name, topic_name or '')
+                stale_paths = await db.add_files(chat_id, tid, files_info, topic_name, remote_dir=remote_dir)
                 root = Path(self.download_dir).resolve()
                 for stale_path in stale_paths:
                     try:
