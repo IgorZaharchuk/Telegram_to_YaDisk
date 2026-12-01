@@ -377,7 +377,7 @@ class DatabaseManager:
         """Возвращает выбранные файлы темы."""
         return await self.get_files(chat_id, topic_id, STATE_SELECTED)
     
-    async def add_files(self, chat_id: int, topic_id: int, files_info: List[dict], topic_name: Optional[str] = None) -> List[str]:
+    async def add_files(self, chat_id: int, topic_id: int, files_info: List[dict], topic_name: Optional[str] = None, remote_dir: Optional[str] = None) -> List[str]:
         """Обновляет метаданные заменённых вложений, сохраняя статус неизменившихся."""
         async def op(db_conn):
             if topic_name:
@@ -411,6 +411,8 @@ class DatabaseManager:
                 old_values = (old["topic_id"], old["filename"], old["file_type"], old["size"], old["file_id"],
                               old["dc_id"], old["timestamp"], old["md5"])
                 if old_values == values:
+                    if remote_dir is not None:
+                        await db_conn.execute("UPDATE queue_items SET remote_dir = ? WHERE key = ?", (remote_dir, f"{chat_id}:{message_id}"))
                     continue
                 new_state = STATE_SELECTED if old["state"] == STATE_SELECTED or topic_selected else STATE_UNLOADED
                 await db_conn.execute(
@@ -427,10 +429,10 @@ class DatabaseManager:
                     metadata = json.loads(queued["metadata"]) if queued["metadata"] else {}
                     metadata["topic_id"] = topic_id
                     await db_conn.execute(
-                        """UPDATE queue_items SET topic_id=?, filename=?, file_type=?, file_size=?, file_info=?, metadata=?,
+                        """UPDATE queue_items SET topic_id=?, remote_dir=?, filename=?, file_type=?, file_size=?, file_info=?, metadata=?,
                            local_path='', compressed_path='', status=?, attempts=0, last_error=NULL,
                            last_attempt_time=NULL, updated_at=? WHERE key=?""",
-                        (topic_id, values[1], values[2], values[3], json.dumps(info, ensure_ascii=False),
+                        (topic_id, remote_dir, values[1], values[2], values[3], json.dumps(info, ensure_ascii=False),
                          json.dumps(metadata, ensure_ascii=False), STATUS_PENDING_CHECK, now, key)
                     )
                     for table in ("queue_retry", "queue_processing", "active_progress"):
