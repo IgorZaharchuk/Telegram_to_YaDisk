@@ -4,6 +4,8 @@ import sqlite3
 import unittest
 from unittest.mock import AsyncMock
 
+import aiosqlite
+
 from database import DatabaseManager
 
 
@@ -26,6 +28,42 @@ class FakeConnection:
 
     async def rollback(self):
         self.calls.append("ROLLBACK")
+
+
+class DatabaseMigrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_v4_database_migrates_remote_filename_column(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.execute(
+            "CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT, updated_at REAL)"
+        )
+        await connection.execute(
+            """CREATE TABLE files (
+                chat_id INTEGER, topic_id INTEGER, message_id INTEGER,
+                filename TEXT, file_type TEXT, size INTEGER, state INTEGER,
+                attempts INTEGER, last_error TEXT, file_id TEXT, dc_id INTEGER,
+                timestamp REAL, md5 TEXT, PRIMARY KEY(chat_id, message_id)
+            )"""
+        )
+        await connection.execute(
+            "INSERT INTO app_state (key, value, updated_at) VALUES ('schema_version', '4', 0)"
+        )
+        await connection.commit()
+
+        manager = DatabaseManager.__new__(DatabaseManager)
+        manager._db = connection
+        await manager._migrate_schema()
+
+        cursor = await connection.execute("PRAGMA table_info(files)")
+        columns = {row["name"] for row in await cursor.fetchall()}
+        version = await connection.execute(
+            "SELECT value FROM app_state WHERE key='schema_version'"
+        )
+        version_row = await version.fetchone()
+
+        self.assertIn("remote_filename", columns)
+        self.assertEqual(json.loads(version_row["value"]), 5)
+        await connection.close()
 
 
 class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
