@@ -546,6 +546,9 @@ class FileProcessor:
                 _, _, same_content = await self._remote_file_matches(item, item.local_path)
 
             if exists and size > 0 and same_content:
+                await self.db.set_remote_filename(
+                    item.chat_id, item.message_id, item.filename
+                )
                 await self.db.record_skipped(
                     chat_id=item.chat_id, message_id=item.message_id,
                     filename=item.filename, size=size, reason="same_content_on_yandex",
@@ -600,6 +603,9 @@ class FileProcessor:
             ):
                 _, _, same_content = await self._remote_file_matches(item, item.local_path)
             if exists and size > 0 and same_content:
+                await self.db.set_remote_filename(
+                    item.chat_id, item.message_id, item.filename
+                )
                 logger.info(f"⏭️ Содержимое уже на диске, пропускаем скачивание: {item.filename}")
                 await self.db.update_file_state(item.chat_id, item.message_id, STATE_SKIPPED)
                 self.qs.session_skipped += 1
@@ -682,6 +688,9 @@ class FileProcessor:
             )
             exists, size, same_content = await self._remote_file_matches(item, local_candidate)
             if exists and size > 0 and same_content:
+                await self.db.set_remote_filename(
+                    item.chat_id, item.message_id, item.filename
+                )
                 logger.info(f"⏭️ Содержимое уже на диске, пропускаем сжатие: {item.filename}")
                 await self.db.update_file_state(item.chat_id, item.message_id, STATE_SKIPPED)
                 self.qs.session_skipped += 1
@@ -882,6 +891,10 @@ class FileProcessor:
             )
 
             if result.success:
+                # Store the actual Yandex name (may contain a content-hash suffix).
+                await self.db.set_remote_filename(
+                    item.chat_id, item.message_id, result.filename
+                )
                 # Яндекс сам проверил MD5 и размер внутри upload().
                 if result.status == 'skipped':
                     await self.db.update_file_state(
