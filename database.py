@@ -383,22 +383,16 @@ class DatabaseManager:
             try:
                 async with self._write_lock:
                     db: aiosqlite.Connection = await self.get_connection()
-                    try:
-                        await db.execute("BEGIN IMMEDIATE")
-                    except Exception:
-                        pass
+                    await db.execute("BEGIN IMMEDIATE")
                     try:
                         result: Any = await operation(db)
-                        try:
-                            await db.commit()
-                        except Exception:
-                            pass
+                        await db.commit()
                         return result
-                    except Exception as e:
+                    except BaseException:
                         try:
                             await db.rollback()
-                        except Exception:
-                            pass
+                        except Exception as rollback_error:
+                            logger.error("❌ Не удалось откатить транзакцию SQLite: %s", rollback_error)
                         raise
             except (sqlite3.OperationalError, aiosqlite.OperationalError) as e:
                 last_error = e
@@ -1114,15 +1108,29 @@ class DatabaseManager:
         return True
     
     async def reset_all_stats(self) -> bool:
-        """Сбрасывает всю статистику."""
+        """Атомарно сбрасывает всю статистику и связанные настройки."""
         await self.ensure_loaded()
+        tables = [
+            'chat_names', 'topics', 'files', 'chat_stats', 'scan_progress',
+            'history', 'file_errors', 'system_errors', 'stage_stats',
+            'queue_items', 'queue_processing', 'queue_retry', 'active_progress'
+        ]
+
+        async def op(db_conn):
+            for table in tables:
+                await db_conn.execute(f"DELETE FROM {table}")
+            now = time.time()
+            await db_conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                ('chat_ids', json.dumps([], ensure_ascii=False), now)
+            )
+            await db_conn.execute(
+                "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES (?, ?, ?)",
+                ('selected_snapshot', json.dumps(0), now)
+            )
+
+        await self._with_transaction(op)
         self._cache['chat_ids'] = []
-        await self._save_key('chat_ids', [])
-        async with self._write_lock:
-            for table in ['chat_names', 'topics', 'files', 'chat_stats', 'scan_progress', 'history', 'file_errors', 'system_errors', 'stage_stats', 'queue_items', 'queue_processing', 'queue_retry', 'active_progress']:
-                await self.execute(f"DELETE FROM {table}")
-            await self.set_app_state('selected_snapshot', 0)
-            await self.commit()
         logger.info("🗑️ Вся статистика сброшена")
         return True
     
