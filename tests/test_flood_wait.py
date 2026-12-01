@@ -22,6 +22,25 @@ class FakeFloodWait(Exception):
         self.value = value
 
 
+class RateLimiterConcurrencyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fallback_limiter_rechecks_slots_after_concurrent_wakeups(self):
+        with patch("telegram_client.HAS_AIO_LIMITER", False):
+            limiter = tg_module.RateLimiter(max_calls=2, period=0.05)
+            acquired = []
+
+            async def acquire_one():
+                await limiter.acquire()
+                acquired.append(time.monotonic())
+
+            started = time.monotonic()
+            await asyncio.gather(*(acquire_one() for _ in range(5)))
+            elapsed = time.monotonic() - started
+
+        self.assertEqual(len(acquired), 5)
+        self.assertGreaterEqual(elapsed, 0.09)
+        self.assertGreaterEqual(acquired[4] - acquired[2], 0.045)
+
+
 class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.flood_patch = patch.object(tg_module, "FloodWait", FakeFloodWait)
