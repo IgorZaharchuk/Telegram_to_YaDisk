@@ -2046,7 +2046,7 @@ async def handle_add_window_input(update: Update, context: ContextTypes.DEFAULT_
         return
     text: str = update.message.text.strip()
     try:
-        await update.message.delete()
+        await _telegram_api_call(update.message.delete)
     except Exception:
         pass
     t: str = re.sub(r'[^\d:.]', '', text)
@@ -2316,12 +2316,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _bot_state.pop_msg(user.id)
         await show_main(user.id, context.bot)
     except RetryAfter as e:
-        _flood.handle_retry_after(e)
-        message = update.effective_message
-        if message is not None:
-            await message.reply_text(
-                f"⏳ Telegram пауза {e.retry_after}с. Попробуйте позже."
-            )
+        await _flood.handle_retry_after(e)
+        logger.warning(
+            "Команда /start ограничена Telegram RetryAfter на %sс; "
+            "пауза сохранена для следующих Bot API запросов",
+            e.retry_after
+        )
 
 
 async def handle_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2389,8 +2389,8 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
         return
 
     if isinstance(error, RetryAfter):
-        _flood.handle_retry_after(error)
-        logger.warning("Telegram flood control: повтор через %sс", error.retry_after)
+        await _flood.handle_retry_after(error)
+        logger.warning("Telegram flood control: пауза сохранена на %sс", error.retry_after)
         return
 
     if "Unauthorized" in str(error) or "invalid token" in str(error).lower():
