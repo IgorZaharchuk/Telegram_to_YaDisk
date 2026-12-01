@@ -420,11 +420,15 @@ class YandexUploader:
                 duration_sec=time.time() - start
             )
 
+        overwrite_existing = force
         if check_exists and not force:
             exists: bool
             remote_size: int
             remote_md5: Optional[str]
             exists, remote_size, remote_md5 = await self.file_exists(remote_dir, safe_filename)
+            if exists and remote_size == 0:
+                # A zero-byte remote object cannot be a valid backup of this file.
+                overwrite_existing = True
             if exists and remote_size > 0:
                 if remote_md5 and local_md5 and remote_md5.lower() == local_md5.lower():
                     self.stats['skipped_exists'] += 1
@@ -493,7 +497,7 @@ class YandexUploader:
         try:
             logger.info(f"📤 Загрузка {safe_filename} ({file_size/1024/1024:.1f}MB)")
             await self._do_upload(
-                local_path, remote_path, progress_callback, overwrite=force
+                local_path, remote_path, progress_callback, overwrite=overwrite_existing
             )
             
             exists, final_size, final_md5 = await self.file_exists(remote_dir, safe_filename)
