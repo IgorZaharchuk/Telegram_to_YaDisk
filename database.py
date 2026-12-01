@@ -1172,20 +1172,19 @@ class DatabaseManager:
 
     async def is_photo(self, filename: str) -> bool:
         """Проверяет, является ли файл фото."""
-        await self.ensure_loaded()
+        file_types = await self.get_file_types()
         ext: str = os.path.splitext(filename)[1].lower()
-        return ext in self._cache.get('file_types', {}).get('photo', [])
+        return ext in file_types.get('photo', [])
     
     async def is_video(self, filename: str) -> bool:
         """Проверяет, является ли файл видео."""
-        await self.ensure_loaded()
+        file_types = await self.get_file_types()
         ext: str = os.path.splitext(filename)[1].lower()
-        return ext in self._cache.get('file_types', {}).get('video', [])
+        return ext in file_types.get('video', [])
     
     async def add_chat_id(self, chat_id: int) -> bool:
         """Добавляет ID чата."""
-        await self.ensure_loaded()
-        chat_ids: List[int] = self._cache.get('chat_ids', [])
+        chat_ids = await self.get_chat_ids()
         if chat_id not in chat_ids:
             chat_ids.append(chat_id)
             self._cache['chat_ids'] = chat_ids
@@ -1195,8 +1194,7 @@ class DatabaseManager:
     
     async def remove_chat_id(self, chat_id: int) -> bool:
         """Удаляет ID чата."""
-        await self.ensure_loaded()
-        chat_ids: List[int] = self._cache.get('chat_ids', [])
+        chat_ids = await self.get_chat_ids()
         if chat_id in chat_ids:
             chat_ids.remove(chat_id)
             self._cache['chat_ids'] = chat_ids
