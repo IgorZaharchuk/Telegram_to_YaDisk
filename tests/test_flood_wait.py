@@ -111,6 +111,71 @@ class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(downloader._topics_load_complete[42])
         db.update_topics.assert_not_awaited()
 
+    async def test_history_pagination_rejects_repeated_pages(self):
+        messages = [
+            SimpleNamespace(
+                id=message_id, photo=None, video=None, audio=None, voice=None,
+                sticker=None, animation=None, video_note=None, document=None
+            )
+            for message_id in range(100, 0, -1)
+        ]
+
+        async def history(*args, **kwargs):
+            for message in messages:
+                yield message
+
+        downloader = TelegramDownloader.__new__(TelegramDownloader)
+        downloader.find_chat = AsyncMock(return_value=SimpleNamespace(title="Test chat"))
+        downloader.rate_limiter = SimpleNamespace(acquire=AsyncMock())
+        downloader.client = SimpleNamespace(get_chat_history=history)
+
+        with self.assertRaisesRegex(RuntimeError, "pagination did not advance"):
+            await downloader._scan_chat(42, mode="full")
+
+    async def test_failed_topic_snapshot_does_not_delete_saved_topics_or_files(self):
+        class Cursor:
+            rowcount = 0
+
+            def __init__(self, rows=None, single=None):
+                self.rows = rows or []
+                self.single = single
+
+            async def fetchall(self):
+                return self.rows
+
+            async def fetchone(self):
+                return self.single
+
+        class FakeDB:
+            def __init__(self):
+                self.sql = []
+
+            async def _with_transaction(self, operation):
+                class Connection:
+                    async def execute(inner, sql, params=()):
+                        self.sql.append(sql)
+                        if sql.startswith("SELECT topic_id"):
+                            return Cursor(rows=[{"topic_id": 777, "topic_name": "Saved"}])
+                        if sql.startswith("SELECT message_id"):
+                            return Cursor(rows=[{"message_id": 456}])
+                        if sql.startswith("SELECT COUNT"):
+                            return Cursor(single=(1, 100))
+                        return Cursor()
+                return await operation(Connection())
+
+        downloader = TelegramDownloader.__new__(TelegramDownloader)
+        downloader.get_chat = AsyncMock(return_value=None)
+        downloader.load_all_topics = AsyncMock(return_value={})
+        downloader._topics_load_complete = {42: False}
+        downloader._scan_chat = AsyncMock(return_value=[])
+        downloader._save_files_to_db = AsyncMock(return_value=0)
+        db = FakeDB()
+
+        await downloader.full_scan_chat(42, db)
+
+        self.assertFalse(any(sql.startswith("DELETE FROM topics") for sql in db.sql))
+        self.assertFalse(any(sql.startswith("DELETE FROM files") for sql in db.sql))
+
 
 class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
     async def test_long_retry_after_is_persisted_without_truncation(self):
