@@ -879,7 +879,21 @@ class FileProcessor:
             )
 
             if result.success:
-                # Яндекс сам проверил MD5 и размер внутри upload()
+                # Яндекс сам проверил MD5 и размер внутри upload().
+                if result.status == 'skipped':
+                    await self.db.update_file_state(
+                        item.chat_id, item.message_id, STATE_SKIPPED
+                    )
+                    await self.db.record_skipped(
+                        chat_id=item.chat_id, message_id=item.message_id,
+                        filename=result.filename, size=result.size,
+                        reason="same_content_on_yandex", topic_id=item.topic_id,
+                        chat_name=chat_name, topic_name=topic_name
+                    )
+                    self.qs.session_skipped += 1
+                    logger.info(f"⏭️ Уже сохранён на диске: {result.filename}")
+                    return True
+
                 await self.db.update_file_state(
                     item.chat_id, item.message_id, STATE_UPLOADED
                 )
@@ -889,7 +903,7 @@ class FileProcessor:
                     compressed_size=os.path.getsize(path) if path != item.local_path else 0,
                     topic_id=item.topic_id, chat_name=chat_name, topic_name=topic_name)
                 self.qs.session_uploaded += 1
-                logger.info(f"📤 Загружен: {item.filename}")
+                logger.info(f"📤 Загружен: {result.filename}")
                 return True
 
             raise Exception(result.error)
