@@ -1027,13 +1027,53 @@ def reset_topic_errors(chat_id, topic_id):
 def add_window():
     start = request.form.get('start', '').strip()
     end = request.form.get('end', '').strip()
-    if start and end:
-        conn = get_db()
+
+    def parse_minutes(value):
+        parts = value.split(':')
+        if (
+            len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit()
+            or not 0 <= int(parts[0]) <= 23 or not 0 <= int(parts[1]) <= 59
+        ):
+            return None
+        return int(parts[0]) * 60 + int(parts[1])
+
+    start_minutes = parse_minutes(start)
+    end_minutes = parse_minutes(end)
+    if start_minutes is None or end_minutes is None or start_minutes == end_minutes:
+        return redirect(url_for('backup.settings'))
+
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT value FROM settings WHERE key='windows'").fetchone()
-        windows = json.loads(row['value']) if row else []
-        windows.append({'start': start, 'end': end})
-        conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('windows', ?, ?)", (json.dumps(windows), time.time()))
+        try:
+            windows = json.loads(row['value']) if row else []
+        except (TypeError, ValueError):
+            windows = []
+        if not isinstance(windows, list):
+            windows = []
+
+        duplicate = False
+        for window in windows:
+            if not isinstance(window, dict):
+                continue
+            existing_start = parse_minutes(str(window.get('start', '')))
+            existing_end = parse_minutes(str(window.get('end', '')))
+            if existing_start == start_minutes and existing_end == end_minutes:
+                duplicate = True
+                break
+
+        if not duplicate:
+            windows.append({'start': start, 'end': end})
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('windows', ?, ?)",
+                (json.dumps(windows), time.time())
+            )
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
         conn.close()
     return redirect(url_for('backup.settings'))
 
