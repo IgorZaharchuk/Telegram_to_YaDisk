@@ -150,6 +150,9 @@ class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self):
                 self.sql = []
 
+            async def set_chat_name(self, chat_id, name):
+                return None
+
             async def _with_transaction(self, operation):
                 class Connection:
                     async def execute(inner, sql, params=()):
