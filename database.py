@@ -805,8 +805,8 @@ class DatabaseManager:
         try:
             async def op(db_conn):
                 now: float = time.time()
-                await db_conn.execute("INSERT OR IGNORE INTO queue_processing (key, worker_id, worker_type, started_at, updated_at) VALUES (?, ?, ?, ?, ?)", (key, worker_id, worker_type, now, now))
-                return True
+                cursor = await db_conn.execute("INSERT OR IGNORE INTO queue_processing (key, worker_id, worker_type, started_at, updated_at) VALUES (?, ?, ?, ?, ?)", (key, worker_id, worker_type, now, now))
+                return cursor.rowcount == 1
             return await self._with_transaction(op)
         except Exception:
             return False
