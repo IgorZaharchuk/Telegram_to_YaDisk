@@ -150,6 +150,7 @@ class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.remote_path.endswith("/" + expected_name))
         uploader._do_upload.assert_awaited_once()
         self.assertTrue(uploader._do_upload.await_args.args[1].endswith("/" + expected_name))
+        self.assertFalse(uploader._do_upload.await_args.kwargs["overwrite"])
 
     async def test_upload_skips_only_when_remote_md5_matches(self):
         uploader = YandexUploader.__new__(YandexUploader)
