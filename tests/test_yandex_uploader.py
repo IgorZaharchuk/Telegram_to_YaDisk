@@ -14,14 +14,18 @@ class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
         first = build_local_path("downloads", "Chat", "Topic", "same.zip", 100)
         second = build_local_path("downloads", "Chat", "Topic", "same.zip", 200)
         first_compressed = build_compressed_path(
-            "downloads", "Chat", "Topic", "same.zip", 100
+            "downloads", "Chat", "Topic", "same.zip", 100, 1
         )
         second_compressed = build_compressed_path(
-            "downloads", "Chat", "Topic", "same.zip", 200
+            "downloads", "Chat", "Topic", "same.zip", 200, 1
+        )
+        other_chat = build_local_path(
+            "downloads", "Chat", "Topic", "same.zip", 100, 2
         )
 
         self.assertNotEqual(first, second)
         self.assertNotEqual(first_compressed, second_compressed)
+        self.assertNotEqual(first, other_chat)
 
     async def test_same_name_remote_file_is_not_a_match_when_md5_differs(self):
         processor = FileProcessor.__new__(FileProcessor)
