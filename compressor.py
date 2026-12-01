@@ -581,9 +581,39 @@ class Compressor:
         
         try:
             cmd: List[str] = ['ffprobe', '-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', file_path]
-            process: asyncio.subprocess.Process = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-            stdout, _ = await process.communicate()
-            
+            process_kwargs = {
+                "stdout": asyncio.subprocess.PIPE,
+                "stderr": asyncio.subprocess.PIPE,
+            }
+            if os.name == 'posix':
+                process_kwargs["start_new_session"] = True
+            process: asyncio.subprocess.Process = await asyncio.create_subprocess_exec(
+                *cmd, **process_kwargs
+            )
+            try:
+                stdout, _ = await asyncio.wait_for(process.communicate(), timeout=30)
+            except asyncio.TimeoutError:
+                try:
+                    if os.name == 'posix':
+                        os.killpg(process.pid, signal.SIGKILL)
+                    else:
+                        process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.communicate()
+                logger.warning("ffprobe timeout for %s", file_path)
+                return None
+            except asyncio.CancelledError:
+                try:
+                    if os.name == 'posix':
+                        os.killpg(process.pid, signal.SIGKILL)
+                    else:
+                        process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.communicate()
+                raise
+
             if process.returncode != 0:
                 return None
             
