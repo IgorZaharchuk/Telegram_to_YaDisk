@@ -136,3 +136,48 @@ a:hover{text-decoration:underline}
 .pag-block{display:inline-flex;align-items:center;background:#0984e3;border-radius:4px;overflow:hidden}
 .pag-block a{color:#fff;padding:4px 8px;text-decoration:none;font-weight:700}
 .pag-num{color:#fff;padding:4px 8px;border-left:1px solid rgba(255,255,255,.3);border-right:1px solid rgba(255,255,255,.3);font-weight:700}
+
+
+/* === Структура страниц и адаптивность === */
+.container{width:100%;max-width:1100px;margin:10px auto;padding:8px 12px}
+nav{position:relative;z-index:2;gap:4px;padding:4px 8px}
+nav a{font-size:12px;padding:7px 8px;border-radius:4px}
+.section{min-width:0}
+.table-wrap{width:100%;overflow-x:auto;border-radius:8px}
+.table-wrap table{min-width:620px}
+table{max-width:100%}
+.form-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.form-row input{min-width:110px;flex:1}
+.form-inline{display:inline-flex;align-items:center;margin:0}
+.form-inline .btn{margin:2px}
+.breadcrumbs{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;margin:8px 0 14px;background:#16213e;border:1px solid #0f3460;border-radius:8px}
+.error-list{display:grid;gap:5px;margin-top:8px}
+.error-item{padding:7px 9px;background:#1a2744;border-left:3px solid #e17055;border-radius:4px;overflow-wrap:anywhere}
+.error-stage{color:#fdcb6e;font-weight:700}
+.active-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px}
+.file-info{min-width:0;flex:1}
+.chat-actions form{margin:0}
+.progress-bar{width:100%;min-width:80px}
+button,input,select{max-width:100%}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #74b9ff;outline-offset:2px}
+@media(max-width:600px){
+    .container{padding:6px 8px;margin:4px auto}
+    nav{gap:2px;padding:3px 4px}
+    nav a{font-size:11px;padding:6px 5px}
+    .cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+    .card{padding:6px 3px}
+    .card .label{font-size:9px}
+    .card .num{font-size:15px}
+    .section{padding:8px}
+    .filters{gap:4px;padding:6px}
+    .filters a{font-size:10px;padding:4px 5px}
+    .form-row{align-items:stretch}
+    .form-row label{width:100%}
+    .form-row input,.form-row button{width:100%}
+    .file-card{align-items:flex-start}
+    .file-actions{gap:8px}
+}
+@media(min-width:768px){
+    .cards{grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+    .container{padding:12px 18px}
+}
