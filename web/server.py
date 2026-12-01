@@ -832,7 +832,14 @@ def delete_chat(chat_id):
                 chat_ids = json.loads(row['value'])
             except (TypeError, ValueError):
                 chat_ids = []
-            chat_ids = [value for value in chat_ids if int(value) != chat_id]
+            filtered_chat_ids = []
+            for value in chat_ids if isinstance(chat_ids, list) else []:
+                try:
+                    if int(value) != chat_id:
+                        filtered_chat_ids.append(int(value))
+                except (TypeError, ValueError):
+                    continue
+            chat_ids = filtered_chat_ids
             conn.execute(
                 "UPDATE settings SET value=?, updated_at=? WHERE key='chat_ids'",
                 (json.dumps(chat_ids), now)
