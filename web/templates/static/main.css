@@ -161,6 +161,7 @@ a .btn,a.btn{text-decoration:none}
     th{font-size:12px}
 }
 /* Standalone controls view; scoped to avoid changing the main panel. */
+.controls-page *{margin:0;padding:0;box-sizing:border-box}
 .controls-page{background:#1a1a2e;color:#eee;font-size:18px;font-weight:600;padding:10px}
 .controls-page .controls-toolbar{display:flex;gap:8px;align-items:center;margin-bottom:8px}
 .controls-page .inline-form{display:inline}
