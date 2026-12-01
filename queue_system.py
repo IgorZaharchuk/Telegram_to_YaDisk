@@ -1127,14 +1127,20 @@ class QueueSystem:
         # Migrate legacy pending jobs before dispatching them to a stage worker.
         # This also handles jobs recovered directly into download/compress/upload.
         processor = getattr(self, 'processor', None)
-        if (
-            isinstance(item, QueueItem) and processor is not None
-            and await processor._ensure_message_scoped_paths(item)
-        ):
-            await self._update_item(
-                item, FileStatus.PENDING_CHECK, release=True, worker_id=worker_id
-            )
-            return None
+        if isinstance(item, QueueItem) and processor is not None:
+            try:
+                if await processor._ensure_message_scoped_paths(item):
+                    await self._update_item(
+                        item, FileStatus.PENDING_CHECK, release=True, worker_id=worker_id
+                    )
+                    return None
+            except asyncio.CancelledError:
+                await self.db.remove_processing(key)
+                raise
+            except Exception as error:
+                logger.exception("Не удалось мигрировать локальные пути задания %s", key)
+                await self._fail_item(item, f"legacy path migration: {error}", worker_id)
+                return None
         return item
 
     async def _load_item(self, key: str) -> Optional[QueueItem]:
