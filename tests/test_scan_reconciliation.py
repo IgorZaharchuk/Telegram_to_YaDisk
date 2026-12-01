@@ -35,7 +35,7 @@ class ScanReconciliationTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
             CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, total INTEGER DEFAULT 0, total_bytes INTEGER DEFAULT 0, updated_at REAL);
         ''')
-        self.db = DatabaseManager.__new__(DatabaseManager)
+        self.db = object.__new__(DatabaseManager)
         async def transaction(operation):
             result = await operation(Connection(self.connection))
             self.connection.commit()
