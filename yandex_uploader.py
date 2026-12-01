@@ -410,8 +410,16 @@ class YandexUploader:
                 filename=safe_filename, size=file_size, md5=None, existed=False,
                 error="Недостаточно места на Яндекс.Диске", duration_sec=time.time() - start)
         
-        local_md5: str = calculate_file_hash(local_path) if check_exists else ""
-        
+        local_md5: str = calculate_file_hash(local_path)
+        if not local_md5:
+            self.stats['failed_uploads'] += 1
+            return UploadResult(
+                success=False, status='error', remote_path=remote_path, local_path=local_path,
+                filename=safe_filename, size=file_size, md5=None, existed=False,
+                error="Не удалось вычислить MD5 локального файла",
+                duration_sec=time.time() - start
+            )
+
         if check_exists and not force:
             exists: bool
             remote_size: int
@@ -506,23 +514,45 @@ class YandexUploader:
                 duration_sec=time.time() - start)
                 
         except Exception as e:
-            self.stats['failed_uploads'] += 1
             err_msg = str(e) if str(e) else type(e).__name__
             logger.error(f"❌ Ошибка загрузки {safe_filename}: {err_msg}")
-            # Проверяем — может файл всё-таки загрузился несмотря на ошибку
-            exists, remote_size, remote_md5 = await self.file_exists(remote_dir, safe_filename)
-            if exists and remote_size == file_size and (not remote_md5 or not local_md5 or remote_md5 == local_md5):
-                logger.info(f"✅ {safe_filename} — файл на диске после ошибки, размер и MD5 совпадают")
-                self.stats['successful_uploads'] += 1
-                self.stats['total_bytes'] += file_size
+            # The upload may have completed before its response was lost.
+            # Accept it only when both size and checksum can be verified.
+            try:
+                exists, remote_size, remote_md5 = await self.file_exists(
+                    remote_dir, safe_filename
+                )
+            except Exception as verify_error:
+                self.stats['failed_uploads'] += 1
                 return UploadResult(
-                    success=True, status='skipped', remote_path=remote_path, local_path=local_path,
-                    filename=safe_filename, size=file_size, md5=local_md5, existed=True,
-                    duration_sec=time.time() - start)
+                    success=False, status='error', remote_path=remote_path,
+                    local_path=local_path, filename=safe_filename, size=file_size,
+                    md5=local_md5, existed=False,
+                    error=f"{err_msg}; verification unavailable: {verify_error}",
+                    duration_sec=time.time() - start
+                )
+
+            if (
+                exists and remote_size == file_size and remote_md5
+                and remote_md5.lower() == local_md5.lower()
+            ):
+                logger.info(
+                    f"✅ {safe_filename} — загрузка подтверждена после потери ответа"
+                )
+                self.stats['skipped_exists'] += 1
+                return UploadResult(
+                    success=True, status='skipped', remote_path=remote_path,
+                    local_path=local_path, filename=safe_filename, size=file_size,
+                    md5=local_md5, existed=True, duration_sec=time.time() - start
+                )
+
+            self.stats['failed_uploads'] += 1
             return UploadResult(
-                success=False, status='error', remote_path=remote_path, local_path=local_path,
-                filename=safe_filename, size=file_size, md5=local_md5, existed=False,
-                error=str(e), duration_sec=time.time() - start)
+                success=False, status='error', remote_path=remote_path,
+                local_path=local_path, filename=safe_filename, size=file_size,
+                md5=local_md5, existed=False, error=err_msg,
+                duration_sec=time.time() - start
+            )
     
     def get_stats(self) -> dict:
         """Возвращает статистику загрузчика."""
