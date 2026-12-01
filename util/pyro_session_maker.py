@@ -125,11 +125,20 @@ async def create_session():
         print(f"📱 Номер: {phone}")
         
         # Спрашиваем, сохранить ли в файл
-        save = input("\n💾 Сохранить сессию в файл session.txt? (y/N): ").strip().lower()
+        save = input("\n💾 Сохранить сессию в защищённый файл sessions/telegram_string_session.txt? (y/N): ").strip().lower()
         if save == 'y':
-            with open('session.txt', 'w') as f:
-                f.write(session_string)
-            print("✅ Сессия сохранена в session.txt")
+            import os
+            from pathlib import Path
+
+            session_dir = Path("sessions")
+            session_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.chmod(session_dir, 0o700)
+            session_path = session_dir / "telegram_string_session.txt"
+            fd = os.open(session_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as session_file:
+                session_file.write(session_string)
+            os.chmod(session_path, 0o600)
+            print(f"✅ Сессия сохранена: {session_path} (права 600)")
         
     except KeyboardInterrupt:
         print("\n\n👋 Работа прервана пользователем")
