@@ -111,7 +111,7 @@
 <script>
 const diskPaths = {{ disk_paths|tojson }};
 if (diskPaths.length) {
-    fetch("/backup/yadisk/links?paths=" + encodeURIComponent(diskPaths.join(",")))
+    fetch("/backup/yadisk/links?paths=" + encodeURIComponent(JSON.stringify(diskPaths)))
         .then(function (response) {
             if (!response.ok) throw new Error("Не удалось получить ссылки Яндекс.Диска");
             return response.json();
