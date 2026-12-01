@@ -69,8 +69,7 @@ downloads/
 *~
 .DS_Store
 
-# GitHub Actions
-.github/
+# GitHub Actions configuration is source and must remain trackable.
 
 # Временные файлы
 *.tmp
