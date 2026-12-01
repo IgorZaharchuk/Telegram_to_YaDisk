@@ -2081,7 +2081,7 @@ async def handle_add_window_end(update: Update, context: ContextTypes.DEFAULT_TY
         return
     text: str = update.message.text.strip()
     try:
-        await update.message.delete()
+        await _telegram_api_call(update.message.delete)
     except Exception:
         pass
     t: str = re.sub(r'[^\d:.]', '', text)
