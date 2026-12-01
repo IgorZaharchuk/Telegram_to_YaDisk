@@ -15,9 +15,9 @@
     {% endif %}
     
     <div class="breadcrumbs">
-        <a href="{{ url_for('backup.yadisk_browse') }}">📂 /tg_backup</a>
-        {% set parts = path.replace('/tg_backup', '').strip('/').split('/') %}
-        {% set current = '/tg_backup' %}
+        <a href="{{ url_for('backup.yadisk_browse') }}">📂 {{ backup_root }}</a>
+        {% set parts = path.replace(backup_root, '').strip('/').split('/') %}
+        {% set current = backup_root %}
         {% for part in parts %}
             {% if part %}
                 {% set current = current + '/' + part %}
