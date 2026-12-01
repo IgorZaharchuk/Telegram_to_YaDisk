@@ -12,6 +12,7 @@ import hashlib
 import time
 import re
 import logging
+import inspect
 from dataclasses import dataclass
 from typing import Optional, Tuple, Set, Callable, Dict, Any
 
@@ -95,40 +96,64 @@ class PathSanitizer:
 
 class ProgressReader:
     """Обёртка для файла с отслеживанием прогресса."""
-    
-    def __init__(self, file_path: str, callback: Optional[Callable[[int, int], None]], total_size: int) -> None:
-        """Инициализирует ридер с прогрессом."""
+
+    def __init__(self, file_path: str, callback: Optional[Callable[[int, int], Any]], total_size: int) -> None:
+        """Инициализирует ридер."""
         self.file: Any = open(file_path, 'rb')
-        self.callback: Optional[Callable[[int, int], None]] = callback
+        self.callback: Optional[Callable[[int, int], Any]] = callback
         self.total_size: int = total_size
         self._position: int = 0
-        
-    def __enter__(self) -> 'ProgressReader':
-        """Вход в контекстный менеджер."""
-        return self
-        
-    def __exit__(self, *args: Any) -> None:
-        """Выход из контекстного менеджера."""
-        self.file.close()
-    
-    def read(self, size: int = -1) -> bytes:
-        """Читает чанк данных и вызывает колбэк прогресса."""
-        chunk: bytes = self.file.read(size)
-        if chunk and self.callback:
-            self._position += len(chunk)
-            self.callback(self._position, self.total_size)
-        return chunk
-    
-    def seek(self, offset: int, whence: int = 0) -> int:
-        """Перемещает указатель в файле."""
-        result: int = self.file.seek(offset, whence)
-        self._position = offset if whence == 0 else (self._position + offset if whence == 1 else self.total_size + offset)
-        return result
-    
-    def tell(self) -> int:
-        """Возвращает текущую позицию."""
-        return self._position
+        self._last_callback_percent: float = -1.0
+        self._last_callback_time: float = 0.0
+        self._progress_tasks: Set[asyncio.Future] = set()
 
+    def __enter__(self) -> 'ProgressReader':
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        self.file.close()
+
+    def read(self, size: int = -1) -> bytes:
+        """Читает чанк и безопасно вызывает sync/async progress callback."""
+        chunk: bytes = self.file.read(size)
+        if chunk:
+            self._position += len(chunk)
+            if self.callback:
+                percent = (
+                    100.0 if self.total_size <= 0
+                    else min(100.0, self._position / self.total_size * 100)
+                )
+                now = time.monotonic()
+                if (
+                    percent >= 100.0
+                    or percent - self._last_callback_percent >= 1.0
+                    or now - self._last_callback_time >= 0.5
+                ):
+                    self._last_callback_percent = percent
+                    self._last_callback_time = now
+                    result = self.callback(self._position, self.total_size)
+                    if inspect.isawaitable(result):
+                        task = asyncio.ensure_future(result)
+                        self._progress_tasks.add(task)
+                        task.add_done_callback(self._progress_tasks.discard)
+        return chunk
+
+    async def drain(self) -> None:
+        """Дожидается всех запущенных асинхронных progress callbacks."""
+        while self._progress_tasks:
+            await asyncio.gather(*tuple(self._progress_tasks), return_exceptions=True)
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        result: int = self.file.seek(offset, whence)
+        self._position = (
+            offset if whence == 0
+            else self._position + offset if whence == 1
+            else self.total_size + offset
+        )
+        return result
+
+    def tell(self) -> int:
+        return self._position
 
 def calculate_file_hash(file_path: str) -> str:
     """Вычисляет MD5 хеш файла."""
@@ -332,10 +357,13 @@ class YandexUploader:
             await self.rate_limiter.acquire()
             with ProgressReader(local_path, progress_callback, file_size) as reader:
                 timeout: int = max(self.upload_timeout, int(file_size / (1024 * 1024) * 2))
-                await asyncio.wait_for(
-                    self.client.upload(reader, remote_path, overwrite=True),
-                    timeout=timeout
-                )
+                try:
+                    await asyncio.wait_for(
+                        self.client.upload(reader, remote_path, overwrite=True),
+                        timeout=timeout
+                    )
+                finally:
+                    await reader.drain()
     
     async def upload(self, local_path: str, remote_dir: str, filename: Optional[str] = None,
                      check_exists: bool = True, force: bool = False,
