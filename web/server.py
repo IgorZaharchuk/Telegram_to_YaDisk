@@ -657,7 +657,7 @@ def topic_files(chat_id, topic_id):
     sanitized_topic = topic['topic_name'].replace(' ', '_') if topic.get('topic_name') else ''
     disk_path = f'/tg_backup/{sanitized_chat}/{sanitized_topic}'
     disk_paths = [
-        f"{disk_path}/{file['filename']}"
+        f"{disk_path}/{file.get('remote_filename') or file['filename']}"
         for file in files
         if file['state'] in (STATE_UPLOADED, STATE_SKIPPED)
     ]
