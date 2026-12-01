@@ -899,6 +899,14 @@ class FileProcessor:
                                 "сохраняем исходный файл без дополнительной обработки"
                             )
 
+            if not os.path.exists(path):
+                raise Exception(f"Validated upload source disappeared: {path}")
+            item.compressed_path = path
+            item.file_size = os.path.getsize(path)
+            await self.db.update_queue_item_paths(
+                item.key, compressed_path=path, file_size=item.file_size
+            )
+
             last_update = [0.0]  # mutable для замыкания
             
             async def up_progress(current, total):
