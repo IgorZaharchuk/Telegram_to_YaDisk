@@ -28,7 +28,7 @@ def cleanup_temp_files(
     for current_root, dirs, filenames in os.walk(root, followlinks=False):
         dirs[:] = [name for name in dirs if not (Path(current_root) / name).is_symlink()]
         for filename in filenames:
-            if not (filename.endswith(".tmp") or ".compressed." in filename or "_compressed." in filename):
+            if not (filename.endswith(".tmp") or ".compressed." in filename or "_compressed." in filename or ".converted." in filename):
                 continue
             candidate = Path(current_root) / filename
             try:
