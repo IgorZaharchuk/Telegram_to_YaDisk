@@ -1,12 +1,42 @@
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from yandex_uploader import YandexUploader
 
 
 class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_connection_closes_entered_client_context(self):
+        class FakeClient:
+            def __init__(self):
+                self.closed = False
+
+            async def __aenter__(self):
+                return self
+
+            async def get_disk_info(self):
+                raise RuntimeError("temporary API failure")
+
+            async def __aexit__(self, *args):
+                self.closed = True
+
+        client = FakeClient()
+        uploader = YandexUploader.__new__(YandexUploader)
+        uploader.token = "test-token"
+        uploader.base_path = "/backup"
+        uploader._folder_cache = set()
+        uploader._in_context = False
+        uploader.client = None
+
+        with patch("yandex_uploader.yadisk.AsyncClient", return_value=client):
+            result = await uploader.connect()
+
+        self.assertFalse(result)
+        self.assertTrue(client.closed)
+        self.assertIsNone(uploader.client)
+        self.assertFalse(uploader._in_context)
+
     async def test_transient_metadata_error_is_not_reported_as_missing(self):
         uploader = YandexUploader.__new__(YandexUploader)
         uploader.rate_limiter = SimpleNamespace(acquire=AsyncMock())
