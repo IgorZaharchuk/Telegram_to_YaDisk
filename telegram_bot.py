@@ -1805,7 +1805,6 @@ async def handle_reset_errors(uid: int, bot: Any, chat_id: int, edit_id: Optiona
     """Сбрасывает ошибки чата."""
     db: DatabaseManager = await get_db()
     count: int = await db.reset_chat_errors(chat_id)
-    await db.commit()
     invalidate_bot_status_cache()
     if count > 0:
         await send_temp_message(bot, uid, f"✅ Сброшено {count} ошибок")
