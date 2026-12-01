@@ -30,6 +30,17 @@ class FakeConnection:
         self.calls.append("ROLLBACK")
 
 
+class ScheduleTimeValidationTests(unittest.TestCase):
+    def test_valid_single_digit_hour_is_supported(self):
+        self.assertEqual(DatabaseManager._time_to_minutes("9:05"), 545)
+
+    def test_out_of_range_or_malformed_time_is_rejected(self):
+        for value in ("24:00", "12:60", "abc", "12", "1:2:3"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    DatabaseManager._time_to_minutes(value)
+
+
 class DatabaseMigrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_v4_database_migrates_remote_filename_column(self):
         connection = await aiosqlite.connect(":memory:")
