@@ -284,10 +284,18 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
 
     if scan_only:
         mode: str = 'full' if full_scan else ('incremental' if incremental else 'full')
-        await tg.scan_all_chats(db, full=(mode == 'full'), chat_id=chat_id)
-        await shutdown.request("scan_complete")
-        remove_pid()
-        return 0
+        try:
+            await tg.scan_all_chats(db, full=(mode == 'full'), chat_id=chat_id)
+            return 0
+        finally:
+            if not shutdown.is_requested():
+                await shutdown.request("scan_complete_or_failed")
+            try:
+                await db.checkpoint()
+            except Exception:
+                logger.debug("Не удалось выполнить checkpoint после scan-only", exc_info=True)
+            await db.close()
+            remove_pid()
 
 
     try:
