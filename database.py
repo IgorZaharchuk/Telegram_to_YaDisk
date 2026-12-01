@@ -374,59 +374,73 @@ class DatabaseManager:
         """Возвращает выбранные файлы темы."""
         return await self.get_files(chat_id, topic_id, STATE_SELECTED)
     
-    async def add_files(self, chat_id: int, topic_id: int, files_info: List[dict], topic_name: Optional[str] = None) -> None:
-        """Атомарно добавляет новые файлы и пересчитывает статистику чата."""
+    async def add_files(self, chat_id: int, topic_id: int, files_info: List[dict], topic_name: Optional[str] = None) -> List[str]:
+        """Обновляет метаданные заменённых вложений, сохраняя статус неизменившихся."""
         async def op(db_conn):
             if topic_name:
                 await db_conn.execute(
-                    "INSERT OR IGNORE INTO topics (chat_id, topic_id, topic_name) VALUES (?, ?, ?)",
+                    """INSERT INTO topics (chat_id, topic_id, topic_name) VALUES (?, ?, ?)
+                       ON CONFLICT(chat_id, topic_id) DO UPDATE SET topic_name = excluded.topic_name""",
                     (chat_id, topic_id, topic_name)
                 )
-
-            msg_ids = [f['message_id'] for f in files_info]
-            if msg_ids:
-                placeholders = ','.join('?' * len(msg_ids))
-                cursor = await db_conn.execute(
-                    f"SELECT message_id FROM files WHERE chat_id = ? AND message_id IN ({placeholders})",
-                    [chat_id] + msg_ids
-                )
-                existing_ids = {row['message_id'] for row in await cursor.fetchall()}
-            else:
-                existing_ids = set()
-
-            data = [
-                (
-                    chat_id, topic_id, f['message_id'], f['filename'],
-                    f.get('type', 'document'), f.get('size', 0),
-                    f.get('state', STATE_UNLOADED), 0, "", f.get('file_id'),
-                    f.get('dc_id'), f.get('timestamp', time.time()), f.get('md5')
-                )
-                for f in files_info if f['message_id'] not in existing_ids
-            ]
-            if data:
-                await db_conn.executemany(
-                    "INSERT OR IGNORE INTO files (chat_id, topic_id, message_id, filename, file_type, size, state, attempts, last_error, file_id, dc_id, timestamp, md5) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    data
-                )
-
-            cursor = await db_conn.execute(
-                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE chat_id = ?",
-                (chat_id,)
-            )
-            row = await cursor.fetchone()
-            actual_total, actual_bytes = row[0], row[1] or 0
+            cursor = await db_conn.execute("SELECT * FROM files WHERE chat_id = ?", (chat_id,))
+            existing = {row["message_id"]: dict(row) for row in await cursor.fetchall()}
+            cursor = await db_conn.execute("SELECT is_selected FROM topics WHERE chat_id = ? AND topic_id = ?", (chat_id, topic_id))
+            topic_row = await cursor.fetchone()
+            new_state = STATE_SELECTED if topic_row and topic_row["is_selected"] else STATE_UNLOADED
+            stale_paths = []
             now = time.time()
+            for info in files_info:
+                message_id = int(info["message_id"])
+                values = (topic_id, info["filename"], info.get("type", "document"), info.get("size", 0),
+                          info.get("file_id"), info.get("dc_id"), info.get("timestamp", now), info.get("md5"))
+                old = existing.get(message_id)
+                if old is None:
+                    await db_conn.execute(
+                        """INSERT INTO files (chat_id, topic_id, message_id, filename, file_type, size, state,
+                           attempts, last_error, file_id, dc_id, timestamp, md5)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?)""",
+                        (chat_id, message_id, values[0], values[1], values[2], values[3], info.get("state", STATE_UNLOADED),
+                         values[4], values[5], values[6], values[7])
+                    )
+                    continue
+                old_values = (old["topic_id"], old["filename"], old["file_type"], old["size"], old["file_id"],
+                              old["dc_id"], old["timestamp"], old["md5"])
+                if old_values == values:
+                    continue
+                await db_conn.execute(
+                    """UPDATE files SET topic_id=?, filename=?, file_type=?, size=?, state=?, attempts=0,
+                       last_error=NULL, file_id=?, dc_id=?, timestamp=?, md5=NULL, remote_filename=NULL
+                       WHERE chat_id=? AND message_id=?""",
+                    (topic_id, values[1], values[2], values[3], new_state, values[4], values[5], values[6], chat_id, message_id)
+                )
+                key = f"{chat_id}:{message_id}"
+                cursor = await db_conn.execute("SELECT local_path, compressed_path, metadata FROM queue_items WHERE key=?", (key,))
+                queued = await cursor.fetchone()
+                if queued:
+                    stale_paths.extend(path for path in (queued["local_path"], queued["compressed_path"]) if path)
+                    metadata = json.loads(queued["metadata"]) if queued["metadata"] else {}
+                    metadata["topic_id"] = topic_id
+                    await db_conn.execute(
+                        """UPDATE queue_items SET topic_id=?, filename=?, file_size=?, file_info=?, metadata=?,
+                           local_path='', compressed_path='', status=?, attempts=0, last_error=NULL,
+                           last_attempt_time=NULL, updated_at=? WHERE key=?""",
+                        (topic_id, values[1], values[3], json.dumps(info, ensure_ascii=False),
+                         json.dumps(metadata, ensure_ascii=False), STATUS_PENDING_CHECK, now, key)
+                    )
+                    for table in ("queue_retry", "queue_processing", "active_progress"):
+                        await db_conn.execute(f"DELETE FROM {table} WHERE key=?", (key,))
+            cursor = await db_conn.execute("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE chat_id=?", (chat_id,))
+            total, total_bytes = await cursor.fetchone()
             await db_conn.execute(
-                "UPDATE chat_stats SET total = ?, total_bytes = ?, updated_at = ? WHERE chat_id = ?",
-                (actual_total, actual_bytes, now, chat_id)
+                """INSERT INTO chat_stats (chat_id, total, total_bytes, updated_at) VALUES (?, ?, ?, ?)
+                   ON CONFLICT(chat_id) DO UPDATE SET total=excluded.total, total_bytes=excluded.total_bytes,
+                   updated_at=excluded.updated_at""",
+                (chat_id, total, total_bytes, now)
             )
-            await db_conn.execute(
-                "INSERT OR IGNORE INTO chat_stats (chat_id, total, total_bytes, updated_at) VALUES (?, ?, ?, ?)",
-                (chat_id, actual_total, actual_bytes, now)
-            )
+            return stale_paths
+        return await self._with_transaction(op)
 
-        await self._with_transaction(op)
-    
     async def update_file_state(self, chat_id: int, message_id: int, state: int) -> bool:
         """Обновляет статус файла."""
         async def op(db_conn):
