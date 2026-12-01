@@ -1725,6 +1725,9 @@ async def handle_errors_clear(uid: int, bot: Any, edit_id: Optional[int] = None,
 
 async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Обновляет кэш чата."""
+    if is_backup_running():
+        await send_temp_message(bot, uid, "⚠️ Сначала остановите backup или текущее сканирование")
+        return
     db: DatabaseManager = await get_db()
     status: dict = await get_cached_bot_status(db)
     name: str = status.get('chat_names', {}).get(str(chat_id), f"Chat {chat_id}")
@@ -1756,6 +1759,9 @@ async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Option
 
 async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Обновляет кэш всех чатов."""
+    if is_backup_running():
+        await send_temp_message(bot, uid, "⚠️ Сначала остановите backup или текущее сканирование")
+        return
     subprocess.Popen([sys.executable, "main.py", "--scan-only", "--full-scan"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     await asyncio.sleep(1)
     await show_chats(uid, bot, edit_id)
@@ -2277,22 +2283,11 @@ async def schedule_manager(app: Application) -> None:
                 _launched_this_window = False
                 if was_launched and is_backup_running():
                     logger.info("🕐 Остановка бэкапа (выход из окна)")
-                    pid_file: Path = Path(PID_FILE)
-                    if pid_file.exists():
-                        try:
-                            with open(pid_file, 'r') as f:
-                                pid: int = int(f.read().strip())
-                            os.kill(pid, signal.SIGTERM)
-                            await asyncio.sleep(2)
-                            try:
-                                os.kill(pid, 0)
-                                os.kill(pid, signal.SIGKILL)
-                            except ProcessLookupError:
-                                pass
-                            pid_file.unlink(missing_ok=True)
-                            invalidate_bot_status_cache()
-                        except Exception:
-                            pass
+                    script = Path(__file__).with_name("main.py")
+                    if signal_owned_main(PID_FILE, script, signal.SIGTERM):
+                        await asyncio.sleep(2)
+                        signal_owned_main(PID_FILE, script, signal.SIGKILL)
+                        invalidate_bot_status_cache()
             await asyncio.sleep(check_interval)
         except asyncio.CancelledError:
             break
