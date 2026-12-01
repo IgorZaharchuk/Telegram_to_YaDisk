@@ -184,10 +184,11 @@ class WorkerPool:
                     timeout=30.0
                 )
             except asyncio.TimeoutError:
-                logger.warning(f"   ⚠️ Не все воркеры завершились за 30с")
-                for t in active:
-                    if not t.done():
-                        t.cancel()
+                logger.warning("   ⚠️ Воркеры не завершились за 30с; отправляю отмену")
+                for task in active:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*active, return_exceptions=True)
 
         logger.info(f"🛑 {self.name}: остановлен, обработано {self._processed_count} файлов")
 
@@ -1591,9 +1592,17 @@ class QueueSystem:
                 timeout=60.0
             )
         except asyncio.TimeoutError:
-            logger.warning("⚠️ Не все воркеры остановились за 15 секунд")
+            logger.warning("⚠️ Пулы не остановились за 60 секунд; отменяю оставшиеся задачи")
+            remaining = [
+                task for pool in self.pools.values()
+                for task in pool.tasks if not task.done()
+            ]
+            for task in remaining:
+                task.cancel()
+            if remaining:
+                await asyncio.gather(*remaining, return_exceptions=True)
 
-        await asyncio.sleep(5)
+        await asyncio.sleep(1)
 
         # Останавливаем ffmpeg
         if self.comp:
