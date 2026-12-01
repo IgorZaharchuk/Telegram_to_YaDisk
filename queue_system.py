@@ -373,6 +373,9 @@ class FileProcessor:
                 remote_md5 and local_md5
                 and remote_md5.lower() == local_md5.lower()
             ):
+                await self.db.set_remote_filename(
+                    item.chat_id, item.message_id, remote_name
+                )
                 return True, remote_size, True
         return any_exists, last_size, False
 
@@ -558,9 +561,6 @@ class FileProcessor:
                 _, _, same_content = await self._remote_file_matches(item, item.local_path)
 
             if exists and size > 0 and same_content:
-                await self.db.set_remote_filename(
-                    item.chat_id, item.message_id, item.filename
-                )
                 await self.db.record_skipped(
                     chat_id=item.chat_id, message_id=item.message_id,
                     filename=item.filename, size=size, reason="same_content_on_yandex",
