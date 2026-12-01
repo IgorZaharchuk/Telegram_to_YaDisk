@@ -1298,6 +1298,13 @@ class DatabaseManager:
                 "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES (?, ?, ?)",
                 ('selected_snapshot', json.dumps(0), now)
             )
+            await db_conn.execute(
+                "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES (?, ?, ?)",
+                ('session_stats', json.dumps({
+                    'uploaded': 0, 'downloaded': 0, 'compressed': 0,
+                    'checked': 0, 'skipped': 0
+                }), now)
+            )
 
         await self._with_transaction(op)
         self._cache['chat_ids'] = []

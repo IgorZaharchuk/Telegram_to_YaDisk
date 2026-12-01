@@ -41,6 +41,9 @@ from telegram.ext import (
 from aiolimiter import AsyncLimiter
 from dotenv import load_dotenv
 
+from process_control import get_owned_main_pid, is_instance_locked, signal_owned_main
+from file_cleanup import cleanup_temp_files
+
 from database import (
     DatabaseManager, get_db,
     STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
@@ -59,7 +62,8 @@ if not ALLOWED_USERS or not BOT_TOKEN:
     print("❌ Ошибка: ALLOWED_USERS или BOT_TOKEN не заданы")
     sys.exit(1)
 
-PID_FILE: str = "backup.pid"
+PID_FILE: str = str(Path(__file__).resolve().with_name("backup.pid"))
+LOCK_FILE: str = str(Path(__file__).resolve().with_name("backup.lock"))
 
 os.makedirs("logs", exist_ok=True)
 file_handler: logging.handlers.RotatingFileHandler = logging.handlers.RotatingFileHandler(
@@ -138,18 +142,8 @@ def invalidate_bot_status_cache() -> None:
 
 
 def is_backup_running() -> bool:
-    """Проверяет, запущен ли процесс бэкапа."""
-    pid_file: Path = Path(PID_FILE)
-    if not pid_file.exists():
-        return False
-    try:
-        with open(pid_file, 'r') as f:
-            os.kill(int(f.read().strip()), 0)
-        return True
-    except (OSError, ValueError, ProcessLookupError):
-        pid_file.unlink(missing_ok=True)
-        return False
-
+    """Проверяет lock процесса и его PID, не доверяя одному PID-файлу."""
+    return is_instance_locked(LOCK_FILE) or get_owned_main_pid(PID_FILE, Path(__file__).with_name("main.py")) is not None
 
 def get_heartbeat_age() -> float:
     """Возвращает возраст последнего heartbeat (кэш 2 секунды)."""
@@ -1640,22 +1634,11 @@ async def handle_backup_start(uid: int, bot: Any, edit_id: Optional[int] = None,
 async def handle_backup_stop(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Останавливает процесс бэкапа."""
     try:
-        pid_file: Path = Path(PID_FILE)
-        if pid_file.exists():
-            with open(pid_file, 'r') as f:
-                pid: int = int(f.read().strip())
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                pid_file.unlink(missing_ok=True)
-                await send_temp_message(bot, uid, "⚠️ Процесс уже завершён")
-                await show_main(uid, bot, edit_id)
-                return
-            os.kill(pid, signal.SIGTERM)
-            await send_temp_message(bot, uid, "🛑 Отправлен сигнал остановки")
-            asyncio.create_task(_wait_for_shutdown(uid, bot, edit_id))
-        else:
-            await send_temp_message(bot, uid, "⚠️ Процесс main.py не найден")
+        if not signal_owned_main(PID_FILE, Path(__file__).with_name("main.py"), signal.SIGTERM):
+            await send_temp_message(bot, uid, "⚠️ Не найден принадлежащий этому проекту процесс main.py")
+            return
+        await send_temp_message(bot, uid, "🛑 Отправлен сигнал остановки")
+        asyncio.create_task(_wait_for_shutdown(uid, bot, edit_id))
     except Exception as e:
         await send_temp_message(bot, uid, f"❌ Ошибка: {e}")
 
@@ -1684,36 +1667,19 @@ async def handle_force_kill(uid: int, bot: Any, edit_id: Optional[int] = None, c
 
 
 async def handle_force_kill_confirm(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Подтверждает принудительное завершение."""
-    pid_file: Path = Path(PID_FILE)
-    if not pid_file.exists():
-        await send_temp_message(bot, uid, "⚠️ PID-файл не найден")
+    """Подтверждает принудительное завершение только проверенного main.py."""
+    script = Path(__file__).with_name("main.py")
+    if not signal_owned_main(PID_FILE, script, signal.SIGTERM):
+        await send_temp_message(bot, uid, "⚠️ Процесс main.py уже завершён или не принадлежит проекту")
         await show_main(uid, bot, edit_id)
         return
-    try:
-        with open(pid_file, 'r') as f:
-            pid: int = int(f.read().strip())
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            pid_file.unlink(missing_ok=True)
-            await send_temp_message(bot, uid, "⚠️ Процесс уже завершён")
-            await show_main(uid, bot, edit_id)
-            return
-        os.kill(pid, signal.SIGTERM)
-        logger.info(f"📤 SIGTERM отправлен процессу {pid}")
-        await asyncio.sleep(3)
-        try:
-            os.kill(pid, 0)
-            os.kill(pid, signal.SIGKILL)
-            logger.warning(f"💀 SIGKILL отправлен процессу {pid}")
-            await send_temp_message(bot, uid, "💀 Процесс принудительно завершён (SIGKILL)")
-        except ProcessLookupError:
-            await send_temp_message(bot, uid, "✅ Процесс завершён (SIGTERM)")
-        pid_file.unlink(missing_ok=True)
-        invalidate_bot_status_cache()
-    except Exception as e:
-        await send_temp_message(bot, uid, f"❌ Ошибка: {e}")
+    await send_temp_message(bot, uid, "🛑 Отправлен SIGTERM, ожидаю завершения")
+    await asyncio.sleep(3)
+    if signal_owned_main(PID_FILE, script, signal.SIGKILL):
+        await send_temp_message(bot, uid, "💀 SIGKILL отправлен проверенному процессу")
+    else:
+        await send_temp_message(bot, uid, "✅ Процесс завершён штатно")
+    invalidate_bot_status_cache()
     await show_main(uid, bot, edit_id)
 
 
@@ -1729,19 +1695,23 @@ async def handle_clear_queue(uid: int, bot: Any, edit_id: Optional[int] = None, 
 
 
 async def handle_cleanup_temp(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Очищает временные файлы."""
+    """Очищает временные файлы, не используемые заданиями очереди."""
     db: DatabaseManager = await get_db()
     download_dir: str = await db.get_download_dir()
-    deleted: int = 0
-    for root, _, files in os.walk(download_dir):
-        for f in files:
-            if any(p in f for p in ('.tmp', '.compressed.', '_compressed.')):
-                try:
-                    os.unlink(os.path.join(root, f))
-                    deleted += 1
-                except Exception:
-                    pass
-    await safe_edit_or_send(bot, uid, edit_id, f"🧹 Удалено {deleted} временных файлов", Keyboard.back("admin"), is_user_action=True)
+    cursor = await db.execute("SELECT local_path, compressed_path FROM queue_items")
+    rows = await cursor.fetchall()
+    protected_paths = {
+        path
+        for row in rows
+        for path in (row["local_path"], row["compressed_path"])
+        if path
+    }
+    deleted = cleanup_temp_files(download_dir, protected_paths)
+    await safe_edit_or_send(
+        bot, uid, edit_id,
+        f"🧹 Удалено {deleted} временных файлов",
+        Keyboard.back("admin"), is_user_action=True
+    )
 
 
 async def handle_errors_clear(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
@@ -1850,7 +1820,10 @@ async def handle_reset_all_stats(uid: int, bot: Any, edit_id: Optional[int] = No
 
 
 async def handle_reset_all_stats_confirm(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Подтверждает сброс статистики."""
+    """Подтверждает сброс статистики после повторной проверки процесса."""
+    if is_backup_running():
+        await send_temp_message(bot, uid, "⚠️ Процесс запущен. Сброс отменён")
+        return
     db: DatabaseManager = await get_db()
     await db.reset_all_stats()
     invalidate_bot_status_cache()

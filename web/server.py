@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 import psutil
 import requests
 from dotenv import load_dotenv
+from process_control import get_owned_main_pid, is_instance_locked, signal_owned_main
+from file_cleanup import cleanup_temp_files
 
 PROJECT_DIR = str(Path(__file__).resolve().parent.parent)
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
@@ -148,40 +150,13 @@ def fmt_bar(p, width=13):
     return '▰' * filled + '▱' * (width - filled), p
 
 def get_backup_pid():
-    """Возвращает PID только если он действительно принадлежит этому main.py."""
-    if not os.path.exists(PID_FILE):
-        return None
-
-    try:
-        with open(PID_FILE, encoding="utf-8") as pid_file:
-            pid = int(pid_file.read().strip())
-        if pid <= 1:
-            return None
-
-        process = psutil.Process(pid)
-        if not process.is_running() or process.status() == psutil.STATUS_ZOMBIE:
-            return None
-
-        expected_script = Path(MAIN_PY).resolve()
-        process_cwd = Path(process.cwd())
-        for argument in process.cmdline():
-            if Path(argument).name != "main.py":
-                continue
-            candidate = Path(argument)
-            if not candidate.is_absolute():
-                candidate = process_cwd / candidate
-            if candidate.resolve() == expected_script:
-                return pid
-        return None
-    except (ValueError, OSError, psutil.NoSuchProcess, psutil.ZombieProcess):
-        return None
-    except psutil.AccessDenied:
-        # Не отправляем сигналы процессу, принадлежность которого не удалось проверить.
-        return None
+    """Возвращает PID только проверенного процесса main.py."""
+    return get_owned_main_pid(PID_FILE, MAIN_PY)
 
 
 def is_running():
-    return get_backup_pid() is not None
+    lock_file = os.path.join(PROJECT_DIR, "backup.lock")
+    return is_instance_locked(lock_file) or get_backup_pid() is not None
 
 def get_heartbeat_age():
     """Возраст последнего heartbeat из active_progress/queue_processing."""
@@ -714,22 +689,12 @@ def start_backup():
 
 @backup_bp.route('/stop', methods=['POST'])
 def stop_backup():
-    pid = get_backup_pid()
-    if pid is not None:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+    signal_owned_main(PID_FILE, MAIN_PY, signal.SIGTERM)
     return redirect(url_for('backup.dashboard'))
 
 @backup_bp.route('/force_kill', methods=['POST'])
 def force_kill():
-    pid = get_backup_pid()
-    if pid is not None:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    signal_owned_main(PID_FILE, MAIN_PY, signal.SIGKILL)
     return redirect(url_for('backup.dashboard'))
 
 @backup_bp.route('/clear_queue', methods=['POST'])
@@ -775,52 +740,27 @@ def _is_protected_cleanup_path(candidate, protected_paths):
 
 @backup_bp.route('/cleanup_temp', methods=['POST'])
 def cleanup_temp():
-    """Удаляет только временные/сжатые файлы, не используемые очередью."""
-    deleted = 0
+    """Удаляет только временные файлы, не используемые очередью."""
     download_dir = os.path.join(PROJECT_DIR, DOWNLOAD_DIR)
     conn = get_db()
     try:
-        protected_paths = set()
-        for row in conn.execute(
+        rows = conn.execute(
             "SELECT local_path, compressed_path FROM queue_items"
-        ).fetchall():
-            if row['local_path']:
-                protected_paths.add(row['local_path'])
-            if row['compressed_path']:
-                protected_paths.add(row['compressed_path'])
+        ).fetchall()
+        protected_paths = {
+            path for row in rows
+            for path in (row["local_path"], row["compressed_path"])
+            if path
+        }
     except Exception:
-        logger.exception("Не удалось определить файлы активной очереди; очистка отменена")
+        logger.exception("Не удалось определить файлы очереди; очистка отменена")
         return redirect(url_for('backup.dashboard', msg='Очистка отменена: не удалось проверить очередь'))
     finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
+        conn.close()
 
-    if os.path.isdir(download_dir):
-        cutoff = time.time() - 3600
-        for root, dirs, files in os.walk(download_dir):
-            for filename in files:
-                is_partial = filename.endswith('.tmp')
-                is_compressed = '_compressed.' in filename or '.compressed.' in filename
-                if not is_partial and not is_compressed:
-                    continue
-                candidate = os.path.join(root, filename)
-                if _is_protected_cleanup_path(candidate, protected_paths):
-                    continue
-                if is_partial:
-                    try:
-                        if os.path.getmtime(candidate) > cutoff:
-                            continue
-                    except OSError:
-                        continue
-                try:
-                    os.unlink(candidate)
-                    deleted += 1
-                except OSError:
-                    logger.debug("Не удалось удалить временный файл %s", candidate, exc_info=True)
-
+    deleted = cleanup_temp_files(download_dir, protected_paths)
     return redirect(url_for('backup.dashboard', msg=f'Удалено {deleted} временных файлов'))
+
 
 @backup_bp.route('/clear_errors', methods=['POST'])
 def clear_errors():
@@ -845,6 +785,10 @@ def reset_all_stats():
         conn.execute(f"DELETE FROM {t}")
     conn.execute("UPDATE settings SET value='[]', updated_at=? WHERE key='chat_ids'", (time.time(),))
     conn.execute("INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('selected_snapshot', '0', ?)", (time.time(),))
+    conn.execute(
+        "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('session_stats', ?, ?)",
+        (json.dumps({'uploaded': 0, 'downloaded': 0, 'compressed': 0, 'checked': 0, 'skipped': 0}), time.time())
+    )
     conn.commit()
     conn.close()
     return redirect(url_for('backup.dashboard'))

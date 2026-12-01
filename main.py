@@ -53,7 +53,9 @@ from telegram_client import TelegramDownloader
 from yandex_uploader import YandexUploader
 from compressor import Compressor
 
-PID_FILE: str = "backup.pid"
+PID_FILE: str = str(Path(__file__).resolve().with_name("backup.pid"))
+LOCK_FILE: str = str(Path(__file__).resolve().with_name("backup.lock"))
+_instance_lock_fd: Optional[int] = None
 
 
 def is_process_healthy(pid: int) -> bool:
@@ -87,54 +89,41 @@ def is_process_healthy(pid: int) -> bool:
         return True
 
 
-def cleanup_stale_process() -> None:
-    """Удаляет PID-файл зависшего процесса."""
-    pid_file: Path = Path(PID_FILE)
-    if not pid_file.exists():
-        return
-    
-    current_pid: int = os.getpid()
-    try:
-        with open(pid_file, 'r') as f:
-            old_pid: int = int(f.read().strip())
-        if old_pid == current_pid:
-            return
-        
-        try:
-            os.kill(old_pid, 0)
-        except ProcessLookupError:
-            pid_file.unlink()
-            return
-        
-        if not is_process_healthy(old_pid):
-            logger.warning(f"🔄 PID-файл устарел (PID {old_pid} не относится к активному main.py)")
-            pid_file.unlink()
-        else:
-            logger.warning(f"⚠️ Обнаружен работающий процесс бэкапа (PID {old_pid})")
-            sys.exit(1)
-    except (ValueError, OSError):
-        pid_file.unlink()
-
-
 def write_pid() -> None:
-    """Записывает PID текущего процесса."""
-    cleanup_stale_process()
-    with open(PID_FILE, 'w') as f:
-        f.write(str(os.getpid()))
-    logger.debug(f"📝 PID {os.getpid()} записан в {PID_FILE}")
+    """Захватывает единый межпроцессный lock и атомарно регистрирует процесс."""
+    global _instance_lock_fd
+    if _instance_lock_fd is not None:
+        return
+    from process_control import acquire_instance_lock, get_owned_main_pid, write_pid_file
+
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        raise RuntimeError("Другой процесс main.py или --scan-only уже выполняется")
+
+    try:
+        existing_pid = get_owned_main_pid(PID_FILE, __file__)
+        if existing_pid is not None and existing_pid != os.getpid():
+            raise RuntimeError(f"Обнаружен уже работающий main.py (PID {existing_pid})")
+        write_pid_file(PID_FILE, os.getpid(), __file__)
+        _instance_lock_fd = lock_fd
+        logger.debug("📝 PID %s записан в %s", os.getpid(), PID_FILE)
+    except BaseException:
+        from process_control import release_instance_lock
+        release_instance_lock(lock_fd)
+        raise
 
 
 def remove_pid() -> None:
-    """Удаляет PID-файл."""
-    try:
-        pid_file: Path = Path(PID_FILE)
-        if pid_file.exists():
-            with open(pid_file, 'r') as f:
-                if int(f.read().strip()) == os.getpid():
-                    pid_file.unlink()
-    except Exception:
-        pass
+    """Удаляет только собственную регистрацию и освобождает lock."""
+    global _instance_lock_fd
+    from process_control import remove_pid_file, release_instance_lock
 
+    try:
+        remove_pid_file(PID_FILE, os.getpid())
+    finally:
+        if _instance_lock_fd is not None:
+            release_instance_lock(_instance_lock_fd)
+            _instance_lock_fd = None
 
 atexit.register(remove_pid)
 
