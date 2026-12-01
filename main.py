@@ -273,7 +273,10 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
     db, tg, ya, comp = components
     
     if not await _connect_services(tg, ya):
-        remove_pid()
+        try:
+            await db.close()
+        finally:
+            remove_pid()
         return 1
 
 
@@ -288,14 +291,18 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
             await tg.scan_all_chats(db, full=(mode == 'full'), chat_id=chat_id)
             return 0
         finally:
-            if not shutdown.is_requested():
-                await shutdown.request("scan_complete_or_failed")
             try:
-                await db.checkpoint()
-            except Exception:
-                logger.debug("Не удалось выполнить checkpoint после scan-only", exc_info=True)
-            await db.close()
-            remove_pid()
+                if not shutdown.is_requested():
+                    await shutdown.request("scan_complete_or_failed")
+            finally:
+                try:
+                    await db.checkpoint()
+                except Exception:
+                    logger.debug("Не удалось выполнить checkpoint после scan-only", exc_info=True)
+                try:
+                    await db.close()
+                finally:
+                    remove_pid()
 
 
     try:
@@ -306,14 +313,18 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
         logger.error(f"❌ Критическая ошибка: {e}", exc_info=True)
         await db.record_system_error("critical", str(e))
     finally:
-        if not shutdown.is_requested():
-            await shutdown.request("cleanup")
         try:
-            await db.checkpoint()
-        except Exception:
-            pass
-        await db.close()
-        remove_pid()
+            if not shutdown.is_requested():
+                await shutdown.request("cleanup")
+        finally:
+            try:
+                await db.checkpoint()
+            except Exception:
+                logger.debug("Не удалось выполнить checkpoint при завершении", exc_info=True)
+            try:
+                await db.close()
+            finally:
+                remove_pid()
 
     logger.info("🏁 Работа завершена")
     return 0
