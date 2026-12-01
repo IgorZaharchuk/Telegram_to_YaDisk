@@ -899,7 +899,15 @@ class Compressor:
                 was_compressed=False, should_compress=True)
         except asyncio.CancelledError:
             logger.info(f"🎬 [{filename}] Сжатие отменено")
-            await self._ffmpeg_runner.stop_all()
+            try:
+                await self._ffmpeg_runner.stop_all()
+            finally:
+                try:
+                    os.unlink(temp_path)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    logger.warning("Не удалось удалить временный файл %s", temp_path)
             raise
         except Exception as e:
             self.stats['failed'] += 1
