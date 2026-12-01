@@ -1126,7 +1126,11 @@ class QueueSystem:
 
         # Migrate legacy pending jobs before dispatching them to a stage worker.
         # This also handles jobs recovered directly into download/compress/upload.
-        if await self.processor._ensure_message_scoped_paths(item):
+        processor = getattr(self, 'processor', None)
+        if (
+            isinstance(item, QueueItem) and processor is not None
+            and await processor._ensure_message_scoped_paths(item)
+        ):
             await self._update_item(
                 item, FileStatus.PENDING_CHECK, release=True, worker_id=worker_id
             )
