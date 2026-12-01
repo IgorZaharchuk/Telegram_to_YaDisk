@@ -9,6 +9,9 @@
 <body>
 {% include "_nav.html" %}
 <div class="container">
+    {% if request.args.get('msg') %}
+    <div class="error">{{ request.args.get('msg') }}</div>
+    {% endif %}
     {% if request.args.get('scanning') == '1' %}<p>🔄 Идёт сканирование... Страница обновляется автоматически.</p>{% endif %}
 <h1>💬 Управление чатами</h1>
 <div class="section">
