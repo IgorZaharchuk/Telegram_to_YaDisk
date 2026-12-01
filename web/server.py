@@ -525,17 +525,6 @@ def chats():
         name = name_row['name'] if name_row else f"Chat {cid}"
         stats = dict(c.execute("SELECT * FROM chat_stats WHERE chat_id=?", (cid,)).fetchone() or {})
         
-        topic_rows = list(c.execute("SELECT * FROM topics WHERE chat_id=? ORDER BY topic_name", (cid,)))
-        topics = []
-        for t in topic_rows:
-            t = dict(t)
-            tid = t['topic_id']
-            t['files_count'] = c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=?", (cid, tid)).fetchone()[0]
-            t['uploaded_count'] = c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?", (cid, tid, STATE_UPLOADED)).fetchone()[0]
-            t['selected_count'] = c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?", (cid, tid, STATE_SELECTED)).fetchone()[0]
-            t['error_count'] = c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?", (cid, tid, STATE_ERROR)).fetchone()[0]
-            topics.append(t)
-        
         scan = dict(c.execute("SELECT * FROM scan_progress WHERE chat_id=?", (cid,)).fetchone() or {})
         
         chat_data.append({
@@ -1173,7 +1162,7 @@ def add_chat():
                 conn.commit()
             conn.close()
         except ValueError: pass
-    return redirect(url_for('backup.settings'))
+    return redirect(url_for('backup.chats'))
 
 
 @backup_bp.route("/yadisk")
