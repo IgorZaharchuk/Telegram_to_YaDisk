@@ -355,8 +355,9 @@ class YandexUploader:
             return False
     
     @retry(max_attempts=3, base_delay=1.0)
-    async def _do_upload(self, local_path: str, remote_path: str, 
-                         progress_callback: Optional[Callable[[int, int], None]] = None) -> None:
+    async def _do_upload(self, local_path: str, remote_path: str,
+                         progress_callback: Optional[Callable[[int, int], None]] = None,
+                         overwrite: bool = False) -> None:
         """Выполняет загрузку файла с повторными попытками."""
         file_size: int = os.path.getsize(local_path)
         async with self.semaphore:
@@ -365,7 +366,7 @@ class YandexUploader:
                 timeout: int = max(self.upload_timeout, int(file_size / (1024 * 1024) * 2))
                 try:
                     await asyncio.wait_for(
-                        self.client.upload(reader, remote_path, overwrite=True),
+                        self.client.upload(reader, remote_path, overwrite=overwrite),
                         timeout=timeout
                     )
                 finally:
@@ -478,12 +479,14 @@ class YandexUploader:
             self.stats['failed_uploads'] += 1
             return UploadResult(
                 success=False, status='error', remote_path=remote_path, local_path=local_path,
-                filename=filename, size=file_size, md5=None, existed=False,
+                filename=safe_filename, size=file_size, md5=None, existed=False,
                 error=f"Failed to create directory: {remote_dir}", duration_sec=time.time() - start)
         
         try:
             logger.info(f"📤 Загрузка {safe_filename} ({file_size/1024/1024:.1f}MB)")
-            await self._do_upload(local_path, remote_path, progress_callback)
+            await self._do_upload(
+                local_path, remote_path, progress_callback, overwrite=force
+            )
             
             exists, final_size, final_md5 = await self.file_exists(remote_dir, safe_filename)
             if not exists or final_size == 0:
@@ -513,12 +516,12 @@ class YandexUploader:
                 self.stats['successful_uploads'] += 1
                 self.stats['total_bytes'] += file_size
                 return UploadResult(
-                    success=True, status='uploaded', remote_path=remote_path, local_path=local_path,
-                    filename=filename, size=file_size, md5=local_md5, existed=False,
+                    success=True, status='skipped', remote_path=remote_path, local_path=local_path,
+                    filename=safe_filename, size=file_size, md5=local_md5, existed=True,
                     duration_sec=time.time() - start)
             return UploadResult(
                 success=False, status='error', remote_path=remote_path, local_path=local_path,
-                filename=filename, size=file_size, md5=local_md5, existed=False,
+                filename=safe_filename, size=file_size, md5=local_md5, existed=False,
                 error=str(e), duration_sec=time.time() - start)
     
     def get_stats(self) -> dict:
