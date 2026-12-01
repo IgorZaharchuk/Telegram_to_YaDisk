@@ -167,7 +167,8 @@ class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
         downloader.get_chat = AsyncMock(return_value=None)
         downloader.load_all_topics = AsyncMock(return_value={})
         downloader._topics_load_complete = {42: False}
-        downloader._scan_chat = AsyncMock(return_value=[])
+        downloader._scan_chat = AsyncMock(return_value=[SimpleNamespace(id=456)])
+        downloader._has_file = lambda message: True
         downloader._save_files_to_db = AsyncMock(return_value=0)
         db = FakeDB()
 
