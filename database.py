@@ -100,17 +100,27 @@ def _sanitize_filename(filename: str) -> str:
     return filename
 
 
-def build_local_path(download_dir: str, chat_name: str, topic_name: str, filename: str) -> str:
-    """Строит локальный путь для сохранения файла."""
+def build_local_path(
+    download_dir: str, chat_name: str, topic_name: str,
+    filename: str, message_id: Optional[int] = None
+) -> str:
+    """Строит уникальный локальный путь для конкретного Telegram-сообщения."""
     safe_chat: str = _sanitize_name(chat_name)
     safe_topic: str = _sanitize_name(topic_name) if topic_name else "general"
     safe_filename: str = _sanitize_filename(filename)
+    if message_id is not None:
+        safe_filename = f"{message_id}_{safe_filename}"
     return os.path.join(download_dir, safe_chat, safe_topic, safe_filename)
 
 
-def build_compressed_path(download_dir: str, chat_name: str, topic_name: str, filename: str) -> str:
-    """Строит путь для сжатого файла."""
-    base: str = build_local_path(download_dir, chat_name, topic_name, filename)
+def build_compressed_path(
+    download_dir: str, chat_name: str, topic_name: str,
+    filename: str, message_id: Optional[int] = None
+) -> str:
+    """Строит уникальный путь для сжатого файла."""
+    base: str = build_local_path(
+        download_dir, chat_name, topic_name, filename, message_id
+    )
     name, ext = os.path.splitext(base)
     if ext.lower() in ('.jpg', '.jpeg', '.png', '.heic', '.heif', '.webp', '.bmp', '.tiff'):
         return f"{name}_compressed.jpg"
