@@ -54,7 +54,7 @@
             {% for a in active %}
             <div class="active-item {% if a.worker_type=='download' %}download{% elif a.worker_type in ('compress_photo','compress_video') %}compress{% else %}upload{% endif %}">
                 <div class="file">{{ a.filename[:50] }}</div>
-                {% if a.progress %}<div class="progress-bar"><div class="progress-fill {% if a.worker_type=='download' %}download{% elif a.worker_type in ('compress_photo','compress_video') %}compress{% else %}upload{% endif %}"></div></div>{% endif %}
+                {% if a.progress %}<div class="progress-bar"><div class="progress-fill {% if a.worker_type=='download' %}download{% elif a.worker_type in ('compress_photo','compress_video') %}compress{% else %}upload{% endif %}" style="width:{{ a.progress or 0 }}%"></div></div>{% endif %}
                 <div class="info">{{ "%.0f"|format(a.progress or 0) }}% | {{ fmt_size(a.file_size or 0) }}{% if a.speed %} | ⚡{{ "%.1f"|format(a.speed) }}x{% endif %}{% if a.eta %} | ⏱️{{ a.eta|int }}s{% endif %}</div>
             </div>
             {% endfor %}
@@ -68,7 +68,7 @@
         {% for cid, s in scan_progress.items() %}
         <div>
             <strong>{{ s.chat_name or 'Чат '~cid }}</strong>{% if s.current_topic %} — {{ s.current_topic[:40] }}{% endif %}
-            <div class="progress-bar"><div class="progress-fill download"></div></div>
+            <div class="progress-bar"><div class="progress-fill download" style="width:{{ s.percent or 0 }}%"></div></div>
             {{ "%.0f"|format(s.percent) }}% | Найдено: {{ s.files_found }}
         </div>
         {% endfor %}
