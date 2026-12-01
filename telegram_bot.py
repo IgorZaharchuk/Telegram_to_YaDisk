@@ -659,7 +659,7 @@ class Keyboard:
             filename: str = f['filename'][:35] if 'filename' in f else 'unknown'
             size: int = f.get('size', f.get('file_size', 0))
             btn_text: str = f"{status_emoji} {type_emoji} {filename} ({fmt_size(size)})"
-            kb.append([Keyboard._btn(btn_text, f"file_toggle:{chat_id}:{topic_id}:{f['message_id']}:{type_filter}:{status_filter}:{page}")])
+            kb.append([Keyboard._btn(btn_text, f"ft:{chat_id}:{topic_id}:{f['message_id']}")])
         
         nav = []
         if total_pages > 1:
@@ -1951,6 +1951,16 @@ async def handle_files_select(uid: int, bot: Any, chat_id: int, topic_id: str, s
     await show_files(uid, bot, chat_id, topic_id, current_page, type_filter, status_filter, sort_by, sort_order, edit_id)
 
 
+async def handle_file_toggle_compact(uid: int, bot: Any, chat_id: int, topic_id: str,
+                                     file_id: int, edit_id: Optional[int] = None,
+                                     callback: Optional[Any] = None) -> None:
+    """Восстанавливает фильтры из состояния для короткого callback."""
+    state = await _bot_state.get_files_state(f"{uid}_{chat_id}_{topic_id}")
+    await handle_file_toggle(
+        uid, bot, chat_id, topic_id, file_id,
+        state.get('type_filter', 'all'), state.get('status_filter', 'all'),
+        state.get('page', 0), edit_id, callback
+    )
 async def handle_file_toggle(uid: int, bot: Any, chat_id: int, topic_id: str, file_id: int,
                              type_filter: str, status_filter: str, page: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Переключает выбор отдельного файла (включая загруженные для повторной загрузки)."""
@@ -2218,6 +2228,7 @@ class CallbackRouter:
             "files_sort": lambda c, b, u, a, e, ctx: show_files(u, b, int(a[0]), a[1], 0, a[4], a[5], a[2], a[3], e),
             "files_page": lambda c, b, u, a, e, ctx: show_files(u, b, int(a[0]), a[1], int(a[2]), a[3], a[4], a[5], a[6], e),
             "file_toggle": lambda c, b, u, a, e, ctx: handle_file_toggle(u, b, int(a[0]), a[1], int(a[2]), a[3], a[4], int(a[5]), e, c),
+            "ft": lambda c, b, u, a, e, ctx: handle_file_toggle_compact(u, b, int(a[0]), a[1], int(a[2]), e, c),
         })
     
     async def handle(self, callback: Any, bot: Any, uid: int, data: str, edit_id: int, context: ContextTypes.DEFAULT_TYPE) -> None:
