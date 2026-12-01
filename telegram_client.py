@@ -979,30 +979,52 @@ class TelegramDownloader:
             dc_id: Optional[int] = getattr(message, 'dc_id', None)
             client: Client = await self._get_client_for_dc(dc_id)
             
-            async with self.download_semaphore:
-                await self.rate_limiter.acquire()
-                logger.info(f"📥 Начинаем скачивание {filename} ({file_size/1024/1024:.1f}MB)" if file_size else f"📥 Начинаем скачивание {filename}")
-                
-                if progress_callback:
-                    last_percent: float = 0.0
-                    async def filtered_progress(current: int, total: int) -> None:
-                        nonlocal last_percent
-                        if total > 0:
-                            percent: float = (current / total) * 100
-                            if percent >= 99.9 and current < total:
-                                return
-                            if percent - last_percent >= 5 or percent >= 99:
-                                last_percent = percent
-                                await progress_callback(percent, current, total)
-                    
-                    downloaded: str = await asyncio.wait_for(
-                        client.download_media(message, file_name=full_path,
-                                              progress=filtered_progress),
-                        timeout=timeout
+            last_percent: float = 0.0
+
+            async def filtered_progress(current: int, total: int) -> None:
+                nonlocal last_percent
+                if progress_callback and total > 0:
+                    percent: float = (current / total) * 100
+                    if percent >= 99.9 and current < total:
+                        return
+                    if percent - last_percent >= 5 or percent >= 99:
+                        last_percent = percent
+                        await progress_callback(percent, current, total)
+
+            # A FloodWait is a server instruction, not a failed download attempt.
+            # Retry the same media request after the complete server-specified wait.
+            while True:
+                try:
+                    async with self.download_semaphore:
+                        await self.rate_limiter.acquire()
+                        logger.info(
+                            f"📥 Начинаем скачивание {filename} ({file_size/1024/1024:.1f}MB)"
+                            if file_size else f"📥 Начинаем скачивание {filename}"
+                        )
+                        if progress_callback:
+                            downloaded: str = await asyncio.wait_for(
+                                client.download_media(
+                                    message, file_name=full_path, progress=filtered_progress
+                                ),
+                                timeout=timeout
+                            )
+                        else:
+                            downloaded = await asyncio.wait_for(
+                                client.download_media(message, file_name=full_path),
+                                timeout=timeout
+                            )
+                    break
+                except FloodWait as e:
+                    if os.path.exists(full_path):
+                        try:
+                            os.unlink(full_path)
+                        except OSError:
+                            logger.warning("Не удалось удалить частичный файл после FloodWait: %s", full_path)
+                    wait_time = max(1, float(e.value) + 1)
+                    logger.warning(
+                        f"🌊 FloodWait скачивания {filename}: ждём полные {wait_time:.0f}с"
                     )
-                else:
-                    downloaded = await asyncio.wait_for(client.download_media(message, file_name=full_path),
-                                                        timeout=timeout)
+                    await asyncio.sleep(wait_time)
             
             if downloaded and os.path.exists(downloaded):
                 final_size: int = os.path.getsize(downloaded)
@@ -1026,7 +1048,20 @@ class TelegramDownloader:
                                       relative_path=relative_path, duration_sec=time.time()-start_time)
             else:
                 raise Exception("Download failed")
+        except asyncio.CancelledError:
+            if os.path.exists(full_path):
+                try:
+                    os.unlink(full_path)
+                except OSError:
+                    pass
+            raise
         except Exception as e:
+            if os.path.exists(full_path) and file_size > 0:
+                try:
+                    if os.path.getsize(full_path) != file_size:
+                        os.unlink(full_path)
+                except OSError:
+                    pass
             self.stats['failed_downloads'] += 1
             logger.error(f"❌ Ошибка скачивания {filename}: {e}")
             return DownloadResult(success=False, local_path="", filename=filename, file_type=file_type,
