@@ -418,7 +418,9 @@ class FileProcessor:
                 remote_md5 and local_md5
                 and remote_md5.lower() == local_md5.lower()
             ):
-                item.file_info['matched_remote_filename'] = remote_name
+                file_info = getattr(item, 'file_info', None)
+                if isinstance(file_info, dict):
+                    file_info['matched_remote_filename'] = remote_name
                 return True, remote_size, True
         return any_exists, last_size, False
 
@@ -450,7 +452,8 @@ class FileProcessor:
     ) -> bool:
         chat_name, topic_name = await self._get_names(item)
         if remote_filename is None:
-            remote_filename = (item.file_info.get('matched_remote_filename')
+            file_info = getattr(item, 'file_info', None) or {}
+            remote_filename = (file_info.get('matched_remote_filename')
                                or await self.db.get_remote_filename(item.chat_id, item.message_id)
                                or item.filename)
         return await self.db.complete_queue_event(
