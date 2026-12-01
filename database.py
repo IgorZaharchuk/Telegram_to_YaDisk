@@ -387,14 +387,15 @@ class DatabaseManager:
             existing = {row["message_id"]: dict(row) for row in await cursor.fetchall()}
             cursor = await db_conn.execute("SELECT is_selected FROM topics WHERE chat_id = ? AND topic_id = ?", (chat_id, topic_id))
             topic_row = await cursor.fetchone()
-            new_state = STATE_SELECTED if topic_row and topic_row["is_selected"] else STATE_UNLOADED
+            topic_selected = bool(topic_row and topic_row["is_selected"])
             stale_paths = []
             now = time.time()
             for info in files_info:
                 message_id = int(info["message_id"])
-                values = (topic_id, info["filename"], info.get("type", "document"), info.get("size", 0),
-                          info.get("file_id"), info.get("dc_id"), info.get("timestamp", now), info.get("md5"))
                 old = existing.get(message_id)
+                values = (topic_id, info["filename"], info.get("type", "document"), info.get("size", 0),
+                          info.get("file_id"), info.get("dc_id"), info.get("timestamp", now),
+                          info.get("md5", old.get("md5") if old else None))
                 if old is None:
                     await db_conn.execute(
                         """INSERT INTO files (chat_id, topic_id, message_id, filename, file_type, size, state,
