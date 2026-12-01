@@ -409,6 +409,7 @@ class DatabaseManager:
                               old["dc_id"], old["timestamp"], old["md5"])
                 if old_values == values:
                     continue
+                new_state = STATE_SELECTED if old["state"] == STATE_SELECTED or topic_selected else STATE_UNLOADED
                 await db_conn.execute(
                     """UPDATE files SET topic_id=?, filename=?, file_type=?, size=?, state=?, attempts=0,
                        last_error=NULL, file_id=?, dc_id=?, timestamp=?, md5=NULL, remote_filename=NULL
