@@ -10,6 +10,7 @@ import os
 import asyncio
 import json
 import time
+import uuid
 import re
 import logging
 from dataclasses import dataclass
@@ -1121,13 +1122,9 @@ class TelegramDownloader:
                                       topic_name=topic_name, file_size=existing_size, already_existed=True,
                                       from_cache=True, chat_folder=chat_folder, topic_folder=topic_folder,
                                       relative_path=relative_path, duration_sec=time.time()-start_time)
-            try:
-                os.unlink(full_path)
-            except OSError as error:
-                raise RuntimeError(
-                    f"Cannot remove unverified existing download {full_path}: {error}"
-                )
+            logger.info("♻️ Локальный файл не прошёл проверку MD5; заменю его только после полной загрузки")
 
+        temp_path = full_path + f".{uuid.uuid4().hex}.part"
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
         self.stats['total_downloads'] += 1
         timeout: int = max(3600, int(file_size / (1024 * 1024) * 2)) if file_size else 3600
@@ -1161,22 +1158,22 @@ class TelegramDownloader:
                         if progress_callback:
                             downloaded: str = await asyncio.wait_for(
                                 client.download_media(
-                                    message, file_name=full_path, progress=filtered_progress
+                                    message, file_name=temp_path, progress=filtered_progress
                                 ),
                                 timeout=timeout
                             )
                         else:
                             downloaded = await asyncio.wait_for(
-                                client.download_media(message, file_name=full_path),
+                                client.download_media(message, file_name=temp_path),
                                 timeout=timeout
                             )
                     break
                 except FloodWait as e:
-                    if os.path.exists(full_path):
+                    if os.path.exists(temp_path):
                         try:
-                            os.unlink(full_path)
+                            os.unlink(temp_path)
                         except OSError:
-                            logger.warning("Не удалось удалить частичный файл после FloodWait: %s", full_path)
+                            logger.warning("Не удалось удалить частичный файл после FloodWait: %s", temp_path)
                     wait_time = max(1, float(e.value) + 1)
                     logger.warning(
                         f"🌊 FloodWait скачивания {filename}: ждём полные {wait_time:.0f}с"
@@ -1195,10 +1192,12 @@ class TelegramDownloader:
                                           chat_folder=chat_folder, topic_folder=topic_folder, relative_path=relative_path,
                                           error=f"Size mismatch: {final_size} vs {file_size}",
                                           duration_sec=time.time()-start_time)
+                # Publish only a fully downloaded and size-verified file.
+                os.replace(downloaded, full_path)
                 self.stats['successful_downloads'] += 1
                 self.stats['total_bytes'] += final_size
                 logger.info(f"✅ Скачан {filename} ({final_size/1024/1024:.1f}MB)")
-                return DownloadResult(success=True, local_path=downloaded, filename=filename, file_type=file_type,
+                return DownloadResult(success=True, local_path=full_path, filename=filename, file_type=file_type,
                                       chat_id=message.chat.id, message_id=message.id, topic_id=topic_id,
                                       topic_name=topic_name, file_size=final_size, already_existed=False,
                                       from_cache=False, chat_folder=chat_folder, topic_folder=topic_folder,
@@ -1206,20 +1205,20 @@ class TelegramDownloader:
             else:
                 raise Exception("Download failed")
         except asyncio.CancelledError:
-            if os.path.exists(full_path):
+            if os.path.exists(temp_path):
                 try:
-                    os.unlink(full_path)
+                    os.unlink(temp_path)
                 except OSError:
                     pass
             raise
         except Exception as e:
             # Any file left after a failed download is untrusted, including
             # messages whose Telegram metadata did not include a file size.
-            if os.path.exists(full_path):
+            if os.path.exists(temp_path):
                 try:
-                    os.unlink(full_path)
+                    os.unlink(temp_path)
                 except OSError:
-                    logger.warning("Не удалось удалить неполный файл после ошибки: %s", full_path)
+                    logger.warning("Не удалось удалить неполный файл после ошибки: %s", temp_path)
             self.stats['failed_downloads'] += 1
             logger.error(f"❌ Ошибка скачивания {filename}: {e}")
             return DownloadResult(success=False, local_path="", filename=filename, file_type=file_type,
