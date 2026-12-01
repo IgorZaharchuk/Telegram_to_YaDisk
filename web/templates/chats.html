@@ -37,10 +37,12 @@
         <span class="tag tag-blue">📂 Тем: {{ chat.topics_count }}</span>
     </p>
     <div>
-        <div style="display:flex;gap:8px;margin-top:8px"><a href="{{ url_for('backup.chat_detail', chat_id=chat.id) }}" class="btn btn-blue">📂 Управление</a>
-        <form method="POST" action="{{ url_for('backup.delete_chat', chat_id=chat.id) }}" onsubmit="return confirm('Удалить чат?')">
-            <button class="btn btn-red">❌ Удалить</button></div>
-        </form>
+        <div class="flex chat-actions" style="margin-top:8px">
+            <a href="{{ url_for('backup.chat_detail', chat_id=chat.id) }}" class="btn btn-blue">📂 Управление</a>
+            <form method="POST" action="{{ url_for('backup.delete_chat', chat_id=chat.id) }}" onsubmit="return confirm('Удалить чат?')">
+                <button type="submit" class="btn btn-red">❌ Удалить</button>
+            </form>
+        </div>
     </div>
     {% if chat.scan and not chat.scan.completed %}
     <div>
