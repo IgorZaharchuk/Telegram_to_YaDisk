@@ -210,38 +210,47 @@ class YandexUploader:
         return await self.connect()
     
     async def connect(self) -> bool:
-        """Подключается к Яндекс.Диску."""
+        """Подключается к Яндекс.Диску без утечки неудачных сессий."""
+        if self.client and self._in_context:
+            await self.disconnect()
         try:
             self.client = yadisk.AsyncClient(token=self.token)
             await self.client.__aenter__()
             self._in_context = True
-            
-            try:
-                await self.client.get_disk_info()
-            except yadisk.exceptions.UnauthorizedError as e:
-                logger.error(f"❌ Ошибка авторизации: {e}")
-                return False
-            
+
+            await self.client.get_disk_info()
+
             if not await self.client.exists(self.base_path):
                 await self.client.mkdir(self.base_path)
                 self._folder_cache.add(self.base_path)
                 logger.info(f"✅ Создана папка {self.base_path}")
-            
+
             free: int
             total: int
             free, total = await self._get_space()
             logger.info(f"✅ Подключено к Яндекс.Диску (свободно {free/1024/1024:.1f}MB)")
             return True
+        except yadisk.exceptions.UnauthorizedError as e:
+            logger.error(f"❌ Ошибка авторизации: {e}")
+            await self.disconnect()
+            return False
+        except asyncio.CancelledError:
+            await self.disconnect()
+            raise
         except Exception as e:
             logger.error(f"❌ Ошибка подключения: {e}")
+            await self.disconnect()
             return False
-    
+
     async def disconnect(self) -> None:
-        """Отключается от Яндекс.Диска."""
-        if self.client and self._in_context:
+        """Отключается от Яндекс.Диска и освобождает локальное состояние."""
+        client = self.client
+        was_in_context = self._in_context
+        self.client = None
+        self._in_context = False
+        if client and was_in_context:
             try:
-                await self.client.__aexit__(None, None, None)
-                self._in_context = False
+                await client.__aexit__(None, None, None)
             except Exception as e:
                 logger.error(f"❌ Ошибка при отключении: {e}")
         self._folder_cache.clear()
