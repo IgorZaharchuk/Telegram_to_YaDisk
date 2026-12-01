@@ -1184,8 +1184,10 @@ def yadisk_file():
                 'https://cloud-api.yandex.net/v1/disk/resources/download',
                 params={'path': path}, headers=headers, timeout=(3, 10)
             )
-            if link_response.status_code != 200:
+            if link_response.status_code == 404:
                 return "Файл не найден", 404
+            if link_response.status_code != 200:
+                return "Яндекс.Диск временно недоступен", 502
             download_url = link_response.json().get('href', '')
             if not download_url:
                 return "Ссылка не получена", 502
