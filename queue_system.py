@@ -1688,22 +1688,29 @@ class QueueSystem:
             await self.tg.incremental_scan_chat(cid, self.db, progress_callback)
 
     async def _mark_new_files_as_selected(self, chat_ids: List[int]) -> None:
-        """Переводит новые файлы в статус SELECTED."""
+        """Атомарно переводит новые файлы в выбранных темах в статус SELECTED."""
         logger.info("📌 Перевод новых файлов в выбранных темах в статус SELECTED...")
-        for cid in chat_ids:
-            for topic in await self.db.get_topics(cid):
-                if topic['is_selected']:
-                    cursor = await self.db.execute(
+
+        async def op(db_conn):
+            for chat_id in chat_ids:
+                cursor = await db_conn.execute(
+                    "SELECT topic_id, topic_name FROM topics "
+                    "WHERE chat_id = ? AND is_selected = 1",
+                    (chat_id,)
+                )
+                for topic in await cursor.fetchall():
+                    updated = await db_conn.execute(
                         """UPDATE files SET state = ?
                            WHERE chat_id = ? AND topic_id = ? AND state = ?""",
-                        (STATE_SELECTED, cid, topic['topic_id'], STATE_NEW)
+                        (STATE_SELECTED, chat_id, topic['topic_id'], STATE_NEW)
                     )
-                    if cursor.rowcount > 0:
+                    if updated.rowcount > 0:
                         logger.info(
                             f"   ✅ Тема '{topic['topic_name']}': "
-                            f"{cursor.rowcount} новых файлов выбрано"
+                            f"{updated.rowcount} новых файлов выбрано"
                         )
-                    await self.db.commit()
+
+        await self.db._with_transaction(op)
 
     async def process_selected_files(self) -> int:
         """Главный метод обработки выбранных файлов."""
