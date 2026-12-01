@@ -61,6 +61,13 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("data-disk-path", source)
         self.assertNotIn('var fp=[{% for f in files %}', source)
 
+    def test_dashboard_updates_dynamic_sections_without_reload(self):
+        source = (TEMPLATE_DIR / "dashboard.html").read_text(encoding="utf-8")
+        self.assertIn("renderActive(data.active)", source)
+        self.assertIn("renderScan(data.scan_progress)", source)
+        self.assertIn("renderChatStats(data.chat_stats)", source)
+        self.assertNotIn("location.reload", source)
+
     def test_stylesheet_references_resolve(self):
         for template_path in sorted(TEMPLATE_DIR.glob("*.html")):
             source = template_path.read_text(encoding="utf-8")
