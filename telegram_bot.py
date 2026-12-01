@@ -369,6 +369,9 @@ async def _telegram_request(bot: Any, uid: int, action: str, text: str, msg_id: 
             # Otherwise queued requests could all wake and burst after RetryAfter.
             await _flood.wait()
             await limiter.acquire()
+            # A different in-flight request may have received RetryAfter while
+            # this request was waiting for its local limiter token.
+            await _flood.wait()
 
             if action == 'send':
                 msg: Any = await asyncio.wait_for(
