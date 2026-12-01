@@ -33,7 +33,7 @@ class AtomicCompletionTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, uploaded INTEGER DEFAULT 0, uploaded_bytes INTEGER DEFAULT 0, skipped INTEGER DEFAULT 0, total_bytes INTEGER DEFAULT 0, updated_at REAL);
             CREATE TABLE stage_stats (stage TEXT PRIMARY KEY, processed INTEGER DEFAULT 0, success INTEGER DEFAULT 0, skipped INTEGER DEFAULT 0, updated_at REAL);
         ''')
-        self.db = DatabaseManager.__new__(DatabaseManager)
+        self.db = object.__new__(DatabaseManager)
         async def transaction(operation):
             try:
                 result = await operation(Connection(self.connection))
