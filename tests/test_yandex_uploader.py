@@ -3,10 +3,26 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from yandex_uploader import YandexUploader
+from yandex_uploader import ProgressReader, YandexUploader
 
 
 class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_progress_reader_awaits_async_callbacks(self):
+        calls = []
+
+        async def callback(current, total):
+            calls.append((current, total))
+
+        with tempfile.NamedTemporaryFile() as local_file:
+            local_file.write(b"abcd")
+            local_file.flush()
+            with ProgressReader(local_file.name, callback, 4) as reader:
+                self.assertEqual(reader.read(2), b"ab")
+                self.assertEqual(reader.read(2), b"cd")
+                await reader.drain()
+
+        self.assertEqual(calls, [(2, 4), (4, 4)])
+
     async def test_failed_connection_closes_entered_client_context(self):
         class FakeClient:
             def __init__(self):
