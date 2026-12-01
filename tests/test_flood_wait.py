@@ -342,7 +342,7 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, 99)
         self.assertEqual(bot.calls, 2)
         self.assertEqual(len(flood.handled), 1)
-        self.assertEqual(flood.waits, 3)  # before request, after 429, and before retry
+        self.assertEqual(flood.waits, 5)  # cooldown checked before/after limiter and on retry
 
 
 if __name__ == "__main__":
