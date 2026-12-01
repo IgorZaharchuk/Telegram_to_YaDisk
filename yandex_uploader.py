@@ -501,8 +501,10 @@ class YandexUploader:
                 raise Exception("Upload verification failed - file not found")
             if final_size != file_size:
                 raise Exception(f"Size mismatch: local {file_size} vs remote {final_size}")
-            if final_md5 and local_md5 and final_md5 != local_md5:
-                raise Exception(f"MD5 mismatch")
+            if not final_md5:
+                raise Exception("Remote MD5 is unavailable; upload integrity cannot be confirmed")
+            if final_md5.lower() != local_md5.lower():
+                raise Exception("MD5 mismatch")
             
             self.stats['successful_uploads'] += 1
             self.stats['total_bytes'] += file_size
