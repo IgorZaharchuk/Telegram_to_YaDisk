@@ -770,9 +770,10 @@ class DatabaseManager:
         await self._with_transaction(op)
     
     async def clear_processing(self) -> None:
-        """Атомарно очищает все записи об обработке."""
+        """Атомарно очищает блокировки и прогресс незавершённых воркеров."""
         async def op(db_conn):
             await db_conn.execute("DELETE FROM queue_processing")
+            await db_conn.execute("DELETE FROM active_progress")
         await self._with_transaction(op)
     
     async def get_processing_keys(self) -> Set[str]:
