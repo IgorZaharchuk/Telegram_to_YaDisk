@@ -1344,6 +1344,9 @@ class QueueSystem:
 
     async def start(self) -> None:
         """Запускает систему очередей с 5 пулами одноразовых воркеров."""
+        if self.running:
+            logger.warning("Система очередей уже запущена; повторный запуск пропущен")
+            return
         logger.info("🚀 Запуск системы очередей...")
 
         # Восстановление после краша
@@ -1352,7 +1355,6 @@ class QueueSystem:
         # Очистка старых записей processing
         await self.db.clear_processing()
 
-        await self.db.set_app_state("session_stats", {})
         self.running = True
         await self.db.set_app_state("session_stats", {})
         queue_settings = await self.db.get_queue_settings()
