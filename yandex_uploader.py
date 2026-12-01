@@ -285,9 +285,13 @@ class YandexUploader:
             return True, getattr(info, 'size', 0), getattr(info, 'md5', None)
         except yadisk.exceptions.PathNotFoundError:
             return False, 0, None
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            logger.error(f"❌ Ошибка проверки {full_path}: {e}")
-            return False, 0, None
+            # A failed metadata request is not proof that the file is absent.
+            # Propagate it so callers retry instead of overwriting an existing file.
+            logger.error(f"❌ Не удалось проверить {full_path}: {e}")
+            raise
     
     async def ensure_path(self, remote_path: str) -> bool:
         """Создаёт все папки в пути, если их нет."""
