@@ -863,11 +863,12 @@ class QueueSystem:
                WHERE status = ?
                AND (? IS NULL OR file_type = ?)
                AND key NOT IN (SELECT key FROM queue_processing)
+               AND COALESCE((SELECT retry_at FROM queue_retry WHERE queue_retry.key = queue_items.key), 0) <= ?
                ORDER BY created_at
                LIMIT 1
                RETURNING key""",
             (worker_id, pool_name, time.time(), time.time(),
-             status.value, file_type, file_type)
+             status.value, file_type, file_type, time.time())
         )
         
         row = await cursor.fetchone()
@@ -930,8 +931,8 @@ class QueueSystem:
                     "SELECT worker_id FROM queue_processing WHERE key = ?", (item.key,)
                 )
                 row = await cursor.fetchone()
-                if row and row['worker_id'] != worker_id:
-                    return  # Не наш элемент — не трогаем
+                if not row or row['worker_id'] != worker_id:
+                    return  # Владелец отсутствует или изменился — не трогаем
             if new_status:
                 item.status = new_status
                 await db_conn.execute(
@@ -955,8 +956,8 @@ class QueueSystem:
                     "SELECT worker_id FROM queue_processing WHERE key = ?", (item.key,)
                 )
                 row = await cursor.fetchone()
-                if row and row['worker_id'] != worker_id:
-                    logger.debug(f"🔄 Элемент {item.key} захвачен другим воркером, пропускаем complete")
+                if not row or row['worker_id'] != worker_id:
+                    logger.debug(f"🔄 Элемент {item.key} больше не принадлежит воркеру {worker_id}, пропускаем complete")
                     return
             await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (item.key,))
             await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (item.key,))
@@ -977,8 +978,8 @@ class QueueSystem:
                     "SELECT worker_id FROM queue_processing WHERE key = ?", (item.key,)
                 )
                 row = await cursor.fetchone()
-                if row and row['worker_id'] != worker_id:
-                    return  # Не наш элемент
+                if not row or row['worker_id'] != worker_id:
+                    return  # Владелец отсутствует или изменился
             await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (item.key,))
             await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (item.key,))
             await db_conn.execute("DELETE FROM queue_processing WHERE key = ?", (item.key,))
@@ -1160,16 +1161,12 @@ class QueueSystem:
         """Восстанавливает систему после аварийного завершения."""
         logger.info("🔍 Восстановление после краша...")
 
-        # 1. Сбрасываем FAILED задачи для повторной попытки
-        failed_items = await self.db.get_queue_items(STATUS_FAILED)
-        for item in failed_items:
-            await self.db.update_queue_status(item['key'], STATUS_PENDING_CHECK, 0, None)
-        if failed_items:
-            logger.info(f"   🔄 Сброшено {len(failed_items)} FAILED задач")
-
+        # 1. Восстанавливаем только зависшие задачи. FAILED остаётся
+        # терминальным статусом до явного сброса пользователем.
         # 2. Откатываем зависшие задачи
         cursor = await self.db.execute(
-            """SELECT qi.key, qi.filename, qi.status, qi.attempts, qi.max_attempts
+            """SELECT qi.key, qi.chat_id, qi.message_id, qi.filename,
+                      qi.status, qi.attempts, qi.max_attempts
                FROM queue_items qi
                JOIN queue_processing qp ON qi.key = qp.key
                WHERE qp.started_at < ?""",
@@ -1180,6 +1177,11 @@ class QueueSystem:
         for row in await cursor.fetchall():
             attempts = row['attempts'] or 0
             max_attempts = row['max_attempts'] if row['max_attempts'] else 3
+
+            # Удаляем устаревшие блокировки и отложенные повторы до восстановления.
+            await self.db.execute("DELETE FROM queue_processing WHERE key = ?", (row['key'],))
+            await self.db.execute("DELETE FROM active_progress WHERE key = ?", (row['key'],))
+            await self.db.execute("DELETE FROM queue_retry WHERE key = ?", (row['key'],))
 
             if attempts >= max_attempts:
                 await self.db.update_queue_status(
@@ -1194,8 +1196,6 @@ class QueueSystem:
                     row['key'], rollback_status, attempts,
                     f"Recovered from {row['status']} after crash"
                 )
-                await self.db.execute("DELETE FROM active_progress WHERE key = ?", (row['key'],))
-                await self.db.remove_processing(row['key'])
                 logger.info(f"🔄 [{row['filename']}] Восстановлен: {row['status']} → {rollback_status}")
                 stuck_count += 1
 
