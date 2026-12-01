@@ -62,8 +62,8 @@ if not ALLOWED_USERS or not BOT_TOKEN:
     print("❌ Ошибка: ALLOWED_USERS или BOT_TOKEN не заданы")
     sys.exit(1)
 
-PID_FILE: str = str(Path(__file__).resolve().with_name("backup.pid"))
-LOCK_FILE: str = str(Path(__file__).resolve().with_name("backup.lock"))
+PID_FILE: str = os.getenv("TG2YA_PID_FILE", str(Path(__file__).resolve().with_name("backup.pid")))
+LOCK_FILE: str = os.getenv("TG2YA_LOCK_FILE", str(Path(__file__).resolve().with_name("backup.lock")))
 
 os.makedirs("logs", exist_ok=True)
 file_handler: logging.handlers.RotatingFileHandler = logging.handlers.RotatingFileHandler(
