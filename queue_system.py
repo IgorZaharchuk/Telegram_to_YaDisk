@@ -99,9 +99,12 @@ class QueueItem:
             "File not found", "Message not found", "MessageIdInvalid",
             "MessageEmpty", "Unauthorized", "Invalid token", "Access denied",
             "Permission denied", "PeerIdInvalid", "Chat not found",
-            "Path not found", "Insufficient storage", "No space left"
+            "Path not found", "Insufficient storage", "No space left",
+            "Invalid/corrupted image file"
         ]
         error_lower = error.lower()
+        if "message" in error_lower and "not found" in error_lower:
+            return False
         return not any(non.lower() in error_lower for non in non_retryable)
 
     def record_attempt(self, error: str) -> None:
@@ -1113,11 +1116,15 @@ class QueueSystem:
             if not item.is_retryable_error(error):
                 item.attempts = item.max_attempts
                 item.last_error = error
+                item.last_attempt_time = time.time()
                 item.status = FileStatus.FAILED
                 await db_conn.execute(
                     """UPDATE queue_items SET status = ?, attempts = ?,
-                       last_error = ?, updated_at = ? WHERE key = ?""",
-                    (item.status.value, item.attempts, item.last_error, time.time(), item.key)
+                       last_error = ?, last_attempt_time = ?, updated_at = ? WHERE key = ?""",
+                    (
+                        item.status.value, item.attempts, item.last_error,
+                        item.last_attempt_time, time.time(), item.key
+                    )
                 )
                 await db_conn.execute(
                     "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
@@ -1137,8 +1144,11 @@ class QueueSystem:
 
                 await db_conn.execute(
                     """UPDATE queue_items SET status = ?, attempts = ?,
-                       last_error = ?, updated_at = ? WHERE key = ?""",
-                    (item.status.value, item.attempts, item.last_error, time.time(), item.key)
+                       last_error = ?, last_attempt_time = ?, updated_at = ? WHERE key = ?""",
+                    (
+                        item.status.value, item.attempts, item.last_error,
+                        item.last_attempt_time, time.time(), item.key
+                    )
                 )
                 await db_conn.execute(
                     "INSERT OR REPLACE INTO queue_retry (key, retry_at) VALUES (?, ?)",
@@ -1152,13 +1162,18 @@ class QueueSystem:
                 )
                 await db_conn.execute(
                     """UPDATE queue_items SET status = ?, attempts = ?,
-                       last_error = ?, updated_at = ? WHERE key = ?""",
-                    (item.status.value, item.attempts, item.last_error, time.time(), item.key)
+                       last_error = ?, last_attempt_time = ?, updated_at = ? WHERE key = ?""",
+                    (
+                        item.status.value, item.attempts, item.last_error,
+                        item.last_attempt_time, time.time(), item.key
+                    )
                 )
                 await db_conn.execute(
                     "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
                     (STATE_ERROR, item.chat_id, item.message_id)
                 )
+
+        await self.db._with_transaction(op)
 
         # Повторные попытки запускаются воркерами по queue_retry.retry_at.
         # Это сохраняет расписание в БД и переживает перезапуск процесса.
