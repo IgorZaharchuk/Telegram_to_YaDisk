@@ -660,14 +660,21 @@ class Compressor:
                 decision="heif-convert не найден", duration_sec=time.time() - start,
                 error="heif-convert not available", was_compressed=False, should_compress=True)
         
-        temp_path: str = file_path + '.converted.jpg'
+        temp_path: str = file_path + f'.{uuid.uuid4().hex}.converted.jpg'
         
         try:
             def convert() -> bool:
                 result: subprocess.CompletedProcess = subprocess.run(['heif-convert', file_path, temp_path], capture_output=True, text=True, timeout=60)
                 return result.returncode == 0 and os.path.exists(temp_path)
             
-            if await asyncio.get_event_loop().run_in_executor(None, convert) and os.path.exists(temp_path):
+            conversion = asyncio.get_running_loop().run_in_executor(None, convert)
+            try:
+                converted = await asyncio.shield(conversion)
+            except asyncio.CancelledError:
+                conversion.add_done_callback(lambda _: Path(temp_path).unlink(missing_ok=True))
+                raise
+
+            if converted and os.path.exists(temp_path):
                 converted_size: int = os.path.getsize(temp_path)
                 saved: int = original_size - converted_size
                 percent: float = (saved / original_size * 100) if original_size > 0 else 0
