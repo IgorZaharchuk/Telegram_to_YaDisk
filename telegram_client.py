@@ -1036,7 +1036,8 @@ class TelegramDownloader:
         except Exception as error:
             logger.debug("Не удалось получить сохранённое имя чата для пути: %s", error)
         full_path: str = build_local_path(
-            self.download_dir, chat_title, topic_name or "", filename, message.id
+            self.download_dir, chat_title, topic_name or "", filename,
+            message.id, message.chat.id
         )
         relative_path: str = os.path.relpath(full_path, self.download_dir)
         path_parts = Path(relative_path).parts
