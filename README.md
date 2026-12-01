@@ -211,10 +211,13 @@ Telegram_to_YaDisk/
 ├── compressor.py           # Сжатие фото и видео
 ├── queue_system.py         # Система очередей с воркерами
 ├── database.py             # Работа с SQLite (все данные)
+├── process_control.py      # PID ownership и межпроцессная блокировка
+├── file_cleanup.py         # Общая безопасная очистка временных файлов
 ├── telegram_bot.py         # Telegram бот для управления
 ├── run_bot.sh              # Скрипт безопасного запуска бота
 ├── backup.db               # База данных SQLite (создаётся)
-├── backup.pid              # PID-файл запущенного процесса
+├── backup.pid              # PID + идентификатор процесса
+├── backup.lock             # Блокировка backup/scan
 ├── util/
 │   ├── install.sh          # Универсальный скрипт установки
 │   ├── pyro_session_maker.py # Создание STRING_SESSION
