@@ -829,8 +829,6 @@ class QueueSystem:
         self.pools: Dict[str, WorkerPool] = {}
         self._monitor_task: Optional[asyncio.Task] = None
         self._shutdown_manager: Optional[Any] = None
-        self._retry_tasks: Set[asyncio.Task] = set()
-        self._retry_tasks_lock = asyncio.Lock()
         self.session_skipped = 0
         self.session_errors = 0
         self.session_compressed = 0
@@ -967,11 +965,7 @@ class QueueSystem:
 
     async def _fail_item(self, item: QueueItem, error: str, worker_id: str = None) -> None:
         """Обрабатывает ошибку элемента с проверкой владения."""
-        retry_key: Optional[str] = None
-        retry_delay: float = 0.0
-
         async def op(db_conn):
-            nonlocal retry_key, retry_delay
             # Проверяем владение
             if worker_id:
                 cursor = await db_conn.execute(
@@ -1041,37 +1035,8 @@ class QueueSystem:
                     (STATE_ERROR, item.chat_id, item.message_id)
                 )
 
-        await self.db._with_transaction(op)
-        if retry_key:
-            asyncio.create_task(self._delayed_retry(retry_key, retry_delay))
-
-    # =========================================================================
-    # ОТЛОЖЕННЫЕ ПОВТОРНЫЕ ПОПЫТКИ
-    # =========================================================================
-
-    async def _delayed_retry(self, key: str, delay: float) -> None:
-        """Отложенная повторная попытка."""
-        task = asyncio.current_task()
-        async with self._retry_tasks_lock:
-            if task:
-                self._retry_tasks.add(task)
-
-        try:
-            await asyncio.sleep(delay)
-        except asyncio.CancelledError:
-            raise
-        finally:
-            async with self._retry_tasks_lock:
-                if task:
-                    self._retry_tasks.discard(task)
-
-        if self.running:
-            current = await self.db.get_queue_item(key)
-            if current and current['status'] == STATUS_PENDING_CHECK:
-                logger.info(
-                    f"🔄 Повторная попытка для {current['filename']} "
-                    f"(попытка {current['attempts'] + 1}/{current['max_attempts']})"
-                )
+        # Повторные попытки запускаются воркерами по queue_retry.retry_at.
+        # Это сохраняет расписание в БД и переживает перезапуск процесса.
 
     # =========================================================================
     # ОДНОРАЗОВЫЕ ВОРКЕРЫ (5 ТИПОВ)
@@ -1296,13 +1261,6 @@ class QueueSystem:
         """Останавливает систему очередей."""
         logger.info("🛑 Остановка системы очередей...")
         self.running = False
-
-        # Отменяем задачи retry
-        async with self._retry_tasks_lock:
-            for task in list(self._retry_tasks):
-                if not task.done():
-                    task.cancel()
-            self._retry_tasks.clear()
 
         # Останавливаем мониторинг
         if self._monitor_task:
