@@ -1032,7 +1032,9 @@ class TelegramDownloader:
 
         if os.path.exists(full_path):
             existing_size: int = os.path.getsize(full_path)
-            if existing_size > 0 and (file_size == 0 or existing_size == file_size):
+            # A zero Telegram file_size provides no integrity check. Never treat
+            # an arbitrary non-empty leftover as a successful cached download.
+            if file_size > 0 and existing_size > 0 and existing_size == file_size:
                 self.stats['cache_hits'] += 1
                 logger.debug(f"📦 Файл уже существует: {full_path} ({existing_size} байт)")
                 return DownloadResult(success=True, local_path=full_path, filename=filename, file_type=file_type,
@@ -1040,6 +1042,12 @@ class TelegramDownloader:
                                       topic_name=topic_name, file_size=existing_size, already_existed=True,
                                       from_cache=True, chat_folder=chat_folder, topic_folder=topic_folder,
                                       relative_path=relative_path, duration_sec=time.time()-start_time)
+            try:
+                os.unlink(full_path)
+            except OSError as error:
+                raise RuntimeError(
+                    f"Cannot remove unverified existing download {full_path}: {error}"
+                )
 
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
         self.stats['total_downloads'] += 1
@@ -1126,12 +1134,13 @@ class TelegramDownloader:
                     pass
             raise
         except Exception as e:
-            if os.path.exists(full_path) and file_size > 0:
+            # Any file left after a failed download is untrusted, including
+            # messages whose Telegram metadata did not include a file size.
+            if os.path.exists(full_path):
                 try:
-                    if os.path.getsize(full_path) != file_size:
-                        os.unlink(full_path)
+                    os.unlink(full_path)
                 except OSError:
-                    pass
+                    logger.warning("Не удалось удалить неполный файл после ошибки: %s", full_path)
             self.stats['failed_downloads'] += 1
             logger.error(f"❌ Ошибка скачивания {filename}: {e}")
             return DownloadResult(success=False, local_path="", filename=filename, file_type=file_type,
