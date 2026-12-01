@@ -30,6 +30,21 @@ class WebSecurityTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_cleanup_protects_files_referenced_by_queue(self):
+        queued_file = os.path.join(
+            web_server.PROJECT_DIR, "downloads", "100_Chat", "General", "200_video.mp4"
+        )
+        protected = {queued_file}
+        self.assertTrue(web_server._is_protected_cleanup_path(
+            queued_file, protected
+        ))
+        self.assertTrue(web_server._is_protected_cleanup_path(
+            queued_file + ".tmp", protected
+        ))
+        self.assertFalse(web_server._is_protected_cleanup_path(
+            queued_file + "_compressed.mp4", protected
+        ))
+
     def test_yandex_preview_rejects_paths_outside_backup_root(self):
         root = web_server._backup_root_path()
         self.assertTrue(web_server._is_safe_backup_disk_path(
