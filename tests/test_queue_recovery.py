@@ -4,7 +4,7 @@ import time
 import unittest
 from unittest.mock import AsyncMock
 
-from queue_system import FileStatus, QueueSystem
+from queue_system import FileStatus, QueueItem, QueueSystem
 
 
 class AsyncCursor:
@@ -110,6 +110,84 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertIsNone(selected)
+
+
+class QueueFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fail_item_persists_retry_schedule_transactionally(self):
+        class Cursor:
+            rowcount = 1
+
+            async def fetchone(self):
+                return {"worker_id": "worker-1"}
+
+        class FakeDB:
+            def __init__(self):
+                self.sql = []
+                self.params = []
+                self.committed = False
+
+            async def execute(self, sql, params=()):
+                self.sql.append(sql)
+                self.params.append(params)
+                if sql.startswith("SELECT worker_id"):
+                    return Cursor()
+                return Cursor()
+
+            async def _with_transaction(self, operation):
+                result = await operation(self)
+                self.committed = True
+                return result
+
+        queue = QueueSystem.__new__(QueueSystem)
+        queue.db = FakeDB()
+        queue.session_errors = 0
+        item = QueueItem(
+            chat_id=123, message_id=456, filename="archive.zip",
+            remote_dir="/backup/chat", status=FileStatus.PENDING_DOWNLOAD
+        )
+
+        await queue._fail_item(item, "temporary network failure", "worker-1")
+
+        self.assertTrue(queue.db.committed)
+        self.assertEqual(item.attempts, 1)
+        self.assertEqual(item.status, FileStatus.PENDING_CHECK)
+        retry = next(
+            params for sql, params in zip(queue.db.sql, queue.db.params)
+            if sql.startswith("INSERT OR REPLACE INTO queue_retry")
+        )
+        self.assertEqual(retry[0], item.key)
+        self.assertGreater(retry[1], time.time())
+        self.assertTrue(any("last_attempt_time" in sql for sql in queue.db.sql))
+
+    async def test_fail_item_does_not_change_item_after_ownership_lost(self):
+        class Cursor:
+            async def fetchone(self):
+                return {"worker_id": "different-worker"}
+
+        class FakeDB:
+            def __init__(self):
+                self.sql = []
+
+            async def execute(self, sql, params=()):
+                self.sql.append(sql)
+                return Cursor()
+
+            async def _with_transaction(self, operation):
+                return await operation(self)
+
+        queue = QueueSystem.__new__(QueueSystem)
+        queue.db = FakeDB()
+        queue.session_errors = 0
+        item = QueueItem(
+            chat_id=123, message_id=456, filename="archive.zip",
+            remote_dir="/backup/chat", status=FileStatus.PENDING_DOWNLOAD
+        )
+
+        await queue._fail_item(item, "temporary network failure", "worker-1")
+
+        self.assertEqual(item.attempts, 0)
+        self.assertEqual(item.status, FileStatus.PENDING_DOWNLOAD)
+        self.assertEqual(len(queue.db.sql), 1)
 
 
 class CrashRecoveryTests(unittest.IsolatedAsyncioTestCase):
