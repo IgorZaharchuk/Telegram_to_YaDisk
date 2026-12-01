@@ -620,13 +620,13 @@ class Keyboard:
         type_btns: List[InlineKeyboardButton] = []
         for ft, emoji in [('all', '📋'), ('photo', '📸'), ('video', '🎬'), ('audio', '🎵'), ('document', '📄'), ('archive', '🗜️')]:
             prefix: str = "✅" if type_filter == ft else ""
-            type_btns.append(Keyboard._btn(f"{prefix}{emoji}", f"files_type_filter:{chat_id}:{topic_id}:{ft}:{status_filter}"))
+            type_btns.append(Keyboard._btn(f"{prefix}{emoji}", f"fyt:{chat_id}:{topic_id}:{ft}"))
         kb.append(type_btns)
         
         status_btns: List[InlineKeyboardButton] = []
         for sf, emoji in [('all', '📋'), ('unuploaded', '⬜'), ('uploaded', '📥'), ('new', '🆕'), ('skipped', '⏭️'), ('error', '❌')]:
             prefix = "✅" if status_filter == sf else ""
-            status_btns.append(Keyboard._btn(f"{prefix}{emoji}", f"files_status_filter:{chat_id}:{topic_id}:{type_filter}:{sf}"))
+            status_btns.append(Keyboard._btn(f"{prefix}{emoji}", f"fys:{chat_id}:{topic_id}:{sf}"))
         kb.append(status_btns)
         
         sort_btns: List[InlineKeyboardButton] = []
@@ -634,7 +634,7 @@ class Keyboard:
             order_text: str = "▲" if sort_by == field and sort_order == 'asc' else "▼"
             new_order: str = 'asc' if sort_by != field or sort_order == 'desc' else 'desc'
             sort_btns.append(Keyboard._btn(f"{label} {order_text}", 
-                                           f"files_sort:{chat_id}:{topic_id}:{field}:{new_order}:{type_filter}:{status_filter}"))
+                                           f"fso:{chat_id}:{topic_id}:{field}:{new_order}"))
         kb.append(sort_btns)
         
         per_page: int = 10
@@ -665,20 +665,20 @@ class Keyboard:
         if total_pages > 1:
             if page > 0:
                 nav.append(Keyboard._btn(f"◀️ Стр. {page}/{total_pages}", 
-                                         f"files_page:{chat_id}:{topic_id}:{page-1}:{type_filter}:{status_filter}:{sort_by}:{sort_order}"))
+                                         f"fpg:{chat_id}:{topic_id}:{page-1}"))
             if page < total_pages - 1:
                 nav.append(Keyboard._btn(f"Стр. {page+2}/{total_pages} ▶️", 
-                                         f"files_page:{chat_id}:{topic_id}:{page+1}:{type_filter}:{status_filter}:{sort_by}:{sort_order}"))
+                                         f"fpg:{chat_id}:{topic_id}:{page+1}"))
         if nav:
             kb.append(nav)
         
-        kb.append([Keyboard._btn("✅ Выбрать всё", f"files_select_all:{chat_id}:{topic_id}:{type_filter}:{status_filter}"),
-                   Keyboard._btn("⬜ Снять всё", f"files_select_none:{chat_id}:{topic_id}:{type_filter}:{status_filter}")])
-        kb.append([Keyboard._btn("🆕 Выбрать новые", f"files_select_new:{chat_id}:{topic_id}:{type_filter}:{status_filter}"),
-                   Keyboard._btn("⬜ Выбрать нескачанные", f"files_select_unuploaded:{chat_id}:{topic_id}:{type_filter}:{status_filter}")])
+        kb.append([Keyboard._btn("✅ Выбрать всё", f"fsa:{chat_id}:{topic_id}"),
+                   Keyboard._btn("⬜ Снять всё", f"fsn:{chat_id}:{topic_id}")])
+        kb.append([Keyboard._btn("🆕 Выбрать новые", f"fsw:{chat_id}:{topic_id}"),
+                   Keyboard._btn("⬜ Выбрать нескачанные", f"fsu:{chat_id}:{topic_id}")])
         
         if any(f.get('state') == STATE_ERROR for f in files):
-            kb.append([Keyboard._btn("🔄 Сбросить ошибки", f"files_reset_errors:{chat_id}:{topic_id}:{type_filter}:{status_filter}")])
+            kb.append([Keyboard._btn("🔄 Сбросить ошибки", f"fre:{chat_id}:{topic_id}")])
         
         kb.append([Keyboard._btn(f"💾 Сохранить ({len(selected_ids)}/{len(files)})", f"files_save:{chat_id}:{topic_id}"),
                    Keyboard._btn("◀️ Назад", f"files_topics:{chat_id}")])
@@ -1972,6 +1972,29 @@ async def handle_files_select(uid: int, bot: Any, chat_id: int, topic_id: str, s
     await show_files(uid, bot, chat_id, topic_id, current_page, type_filter, status_filter, sort_by, sort_order, edit_id)
 
 
+async def handle_files_compact(uid: int, bot: Any, action: str, chat_id: int, topic_id: str,
+                              value: Optional[str] = None, extra: Optional[str] = None,
+                              edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
+    """Обрабатывает короткие callbacks, восстанавливая текущие фильтры из состояния."""
+    state = await _bot_state.get_files_state(f"{uid}_{chat_id}_{topic_id}")
+    type_filter = state.get('type_filter', 'all')
+    status_filter = state.get('status_filter', 'all')
+    sort_by = state.get('sort_by', 'date')
+    sort_order = state.get('sort_order', 'desc')
+    page = state.get('page', 0)
+    if action == 'type':
+        await show_files(uid, bot, chat_id, topic_id, 0, value or 'all', status_filter, sort_by, sort_order, edit_id)
+    elif action == 'status':
+        await show_files(uid, bot, chat_id, topic_id, 0, type_filter, value or 'all', sort_by, sort_order, edit_id)
+    elif action == 'sort':
+        await show_files(uid, bot, chat_id, topic_id, 0, type_filter, status_filter, value or 'date', extra or 'desc', edit_id)
+    elif action == 'page':
+        await show_files(uid, bot, chat_id, topic_id, int(value or 0), type_filter, status_filter, sort_by, sort_order, edit_id)
+    elif action in ('select_all', 'select_none', 'select_new', 'select_unuploaded'):
+        select_type = {'select_all': 'all', 'select_none': 'none', 'select_new': 'new', 'select_unuploaded': 'unuploaded'}[action]
+        await handle_files_select(uid, bot, chat_id, topic_id, select_type, type_filter, status_filter, edit_id, callback)
+    elif action == 'reset_errors':
+        await handle_files_reset_errors(uid, bot, chat_id, topic_id, type_filter, status_filter, edit_id, callback)
 async def handle_file_toggle_compact(uid: int, bot: Any, chat_id: int, topic_id: str,
                                      file_id: int, edit_id: Optional[int] = None,
                                      callback: Optional[Any] = None) -> None:
@@ -2250,6 +2273,15 @@ class CallbackRouter:
             "files_page": lambda c, b, u, a, e, ctx: show_files(u, b, int(a[0]), a[1], int(a[2]), a[3], a[4], a[5], a[6], e),
             "file_toggle": lambda c, b, u, a, e, ctx: handle_file_toggle(u, b, int(a[0]), a[1], int(a[2]), a[3], a[4], int(a[5]), e, c),
             "ft": lambda c, b, u, a, e, ctx: handle_file_toggle_compact(u, b, int(a[0]), a[1], int(a[2]), e, c),
+            "fyt": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'type', int(a[0]), a[1], a[2], None, e, c),
+            "fys": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'status', int(a[0]), a[1], a[2], None, e, c),
+            "fso": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'sort', int(a[0]), a[1], a[2], a[3], e, c),
+            "fpg": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'page', int(a[0]), a[1], a[2], None, e, c),
+            "fsa": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'select_all', int(a[0]), a[1], None, None, e, c),
+            "fsn": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'select_none', int(a[0]), a[1], None, None, e, c),
+            "fsw": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'select_new', int(a[0]), a[1], None, None, e, c),
+            "fsu": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'select_unuploaded', int(a[0]), a[1], None, None, e, c),
+            "fre": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'reset_errors', int(a[0]), a[1], None, None, e, c),
         })
     
     async def handle(self, callback: Any, bot: Any, uid: int, data: str, edit_id: int, context: ContextTypes.DEFAULT_TYPE) -> None:
