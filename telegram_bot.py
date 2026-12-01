@@ -365,8 +365,10 @@ async def _telegram_request(bot: Any, uid: int, action: str, text: str, msg_id: 
     attempt = 0
     while attempt < 3:
         try:
-            await limiter.acquire()
+            # Consume a rate-limit token only after the global cooldown.
+            # Otherwise queued requests could all wake and burst after RetryAfter.
             await _flood.wait()
+            await limiter.acquire()
 
             if action == 'send':
                 msg: Any = await asyncio.wait_for(
