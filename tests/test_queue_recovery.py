@@ -54,7 +54,12 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
             """
         )
         self.db = type("FakeDB", (), {})()
-        self.db.get_connection = self.get_connection
+
+        async def with_transaction(operation):
+            return await operation(AsyncConnection(self.connection))
+
+        self.db._with_transaction = with_transaction
+        self.db.remove_processing = AsyncMock()
         self.queue = QueueSystem.__new__(QueueSystem)
         self.queue.db = self.db
 
