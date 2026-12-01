@@ -6,9 +6,23 @@ from unittest.mock import AsyncMock, patch
 
 from yandex_uploader import ProgressReader, YandexUploader
 from queue_system import FileProcessor
+from database import build_local_path, build_compressed_path
 
 
 class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_local_paths_are_unique_per_message_id(self):
+        first = build_local_path("downloads", "Chat", "Topic", "same.zip", 100)
+        second = build_local_path("downloads", "Chat", "Topic", "same.zip", 200)
+        first_compressed = build_compressed_path(
+            "downloads", "Chat", "Topic", "same.zip", 100
+        )
+        second_compressed = build_compressed_path(
+            "downloads", "Chat", "Topic", "same.zip", 200
+        )
+
+        self.assertNotEqual(first, second)
+        self.assertNotEqual(first_compressed, second_compressed)
+
     async def test_same_name_remote_file_is_not_a_match_when_md5_differs(self):
         processor = FileProcessor.__new__(FileProcessor)
         processor.ya = SimpleNamespace(
