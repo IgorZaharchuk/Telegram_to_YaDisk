@@ -824,6 +824,22 @@ def delete_chat(chat_id):
             if row else (0, 0, 0, 0)
         )
 
+        downloaded = conn.execute(
+            "SELECT COUNT(*) FROM history WHERE chat_id=? AND status='downloaded'", (chat_id,)
+        ).fetchone()[0]
+        from_cache = conn.execute(
+            "SELECT COUNT(*) FROM history WHERE chat_id=? AND status='downloaded' AND details LIKE '%\"from_cache\": true%'",
+            (chat_id,)
+        ).fetchone()[0]
+        skipped = conn.execute(
+            "SELECT COUNT(*) FROM history WHERE chat_id=? AND status='skipped'", (chat_id,)
+        ).fetchone()[0]
+        compress_skipped = conn.execute(
+            "SELECT COUNT(*) FROM history WHERE chat_id=? AND status='compressed' "
+            "AND (size <= 0 OR ((size - compressed_size) * 100.0 / size) < 5)",
+            (chat_id,)
+        ).fetchone()[0]
+
         # Explicit child cleanup remains safe even when old databases have FK
         # constraints disabled or were created by a legacy build.
         for table in ('queue_processing', 'queue_retry', 'active_progress'):
@@ -850,11 +866,24 @@ def delete_chat(chat_id):
                 "saved_bytes=MAX(0,saved_bytes-?), updated_at=? WHERE stage='compress'",
                 (compressed, saved_bytes, now)
             )
-        if total_bytes > 0:
+        if compress_skipped > 0 or compressed > 0 or saved_bytes > 0:
             conn.execute(
-                "UPDATE stage_stats SET processed=MAX(0,processed-?), updated_at=? "
-                "WHERE stage='download'",
-                (uploaded + compressed, now)
+                "UPDATE stage_stats SET processed=MAX(0,processed-?), "
+                "saved_bytes=MAX(0,saved_bytes-?), skipped=MAX(0,skipped-?), updated_at=? "
+                "WHERE stage='compress'",
+                (compressed, saved_bytes, compress_skipped, now)
+            )
+        if downloaded > 0 or from_cache > 0:
+            conn.execute(
+                "UPDATE stage_stats SET processed=MAX(0,processed-?), "
+                "from_cache=MAX(0,from_cache-?), updated_at=? WHERE stage='download'",
+                (downloaded, from_cache, now)
+            )
+        if skipped > 0:
+            conn.execute(
+                "UPDATE stage_stats SET processed=MAX(0,processed-?), "
+                "skipped=MAX(0,skipped-?), updated_at=? WHERE stage='check'",
+                (skipped, skipped, now)
             )
 
         row = conn.execute(
