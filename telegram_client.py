@@ -204,6 +204,7 @@ class SimpleAdaptiveDownloader:
 
     async def _record_flood(self) -> None:
         """Записывает ошибку FloodWait."""
+        cooldown = False
         async with self._lock:
             self._flood_count += 1
             self.stats['flood_count'] = self._flood_count
@@ -212,7 +213,11 @@ class SimpleAdaptiveDownloader:
                 new_limit: int = max(self.min_limit, self._current_limit - 1)
                 await self._adjust_limit(new_limit, f"flood×{self._flood_count}")
                 self._flood_count = 0
-                await asyncio.sleep(self.cooldown_seconds)
+                cooldown = True
+        # Не удерживаем общий lock во время cooldown: другие workers должны
+        # иметь возможность регистрировать события и завершаться.
+        if cooldown:
+            await asyncio.sleep(self.cooldown_seconds)
 
     @staticmethod
     def _is_flood_error(exc: Optional[Exception]) -> bool:
@@ -287,6 +292,8 @@ class TelegramDownloader:
         self._topics_cache: Dict[int, Dict[int, str]] = {}
         self._topics_cache_time: Dict[int, float] = {}
         self._topics_cache_ttl: int = config.get('topics_cache_ttl', 3600)
+        # True only after a complete, successful Raw GetForumTopics pagination.
+        self._topics_load_complete: Dict[int, bool] = {}
 
         self.rate_limiter: RateLimiter = RateLimiter(
             max_calls=config.get('rate_limit_calls', 30),
@@ -335,32 +342,35 @@ class TelegramDownloader:
             return self._dialogs_cache
         
         self.stats['dialogs_cache_misses'] += 1
-        dialogs: Dict[int, Any] = {}
         max_retries: int = 3
-        
-        for attempt in range(max_retries):
+        attempt: int = 0
+
+        while attempt < max_retries:
+            dialogs: Dict[int, Any] = {}
             try:
                 await self.rate_limiter.acquire()
                 async for dialog in self.client.get_dialogs(limit=200):
                     dialogs[dialog.chat.id] = dialog.chat
                 self._dialogs_cache = dialogs
-                self._dialogs_cache_time = now
+                self._dialogs_cache_time = time.time()
                 return dialogs
             except FloodWait as e:
-                wait_time: float = min(e.value + 1, 60)
-                logger.warning(f"🌊 FloodWait в _get_dialogs: ждём {wait_time}с")
+                wait_time = max(1, float(e.value) + 1)
+                logger.warning(f"🌊 FloodWait в _get_dialogs: ждём полные {wait_time:.0f}с")
                 await asyncio.sleep(wait_time)
-                if attempt == max_retries - 1:
+                # FloodWait не расходует лимит обычных повторов.
+                continue
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                attempt += 1
+                if attempt >= max_retries:
                     if self._dialogs_cache:
+                        logger.warning("Возвращаю последний кэш диалогов после ошибки Telegram")
                         return self._dialogs_cache
                     raise
-            except Exception as e:
-                if attempt == max_retries - 1:
-                    if self._dialogs_cache:
-                        return self._dialogs_cache
-                    raise
-                await asyncio.sleep(2 ** attempt)
-        
+                await asyncio.sleep(2 ** (attempt - 1))
+
         return self._dialogs_cache if self._dialogs_cache else {}
 
     async def find_chat(self, chat_id: int) -> Any:
@@ -435,6 +445,7 @@ class TelegramDownloader:
         self._dialogs_cache_time = 0
         self._topics_cache.clear()
         self._topics_cache_time.clear()
+        self._topics_load_complete.clear()
         logger.info("🔌 Отключено от Telegram")
 
     # ========================================================================
@@ -442,50 +453,77 @@ class TelegramDownloader:
     # ========================================================================
 
     async def load_all_topics(self, chat_id: int, force_refresh: bool = False) -> Dict[str, str]:
-        """Загружает все темы чата."""
+        """Загружает темы через Raw MTProto; ошибки не превращаются в пустой снимок."""
+        self._topics_load_complete[chat_id] = False
         try:
             db: DatabaseManager = await self._get_db()
-            
+
             if not force_refresh:
                 topics: List[dict] = await db.get_topics(chat_id)
                 if topics:
                     self._topics_cache[chat_id] = {t['topic_id']: t['topic_name'] for t in topics}
                     self._topics_cache_time[chat_id] = time.time()
                     return {str(t['topic_id']): t['topic_name'] for t in topics}
-            
+
             logger.info(f"📂 Загрузка тем чата {chat_id}...")
             target_chat: Any = await self.find_chat(chat_id)
-            channel: Any = await self.client.resolve_peer(target_chat.id)
+
+            # resolve_peer тоже может получить FloodWait; ждём ровно столько,
+            # сколько потребовал Telegram, и не считаем это обычной попыткой.
+            while True:
+                try:
+                    channel: Any = await self.client.resolve_peer(target_chat.id)
+                    break
+                except FloodWait as e:
+                    wait_time = max(1, float(e.value) + 1)
+                    logger.warning(f"🌊 FloodWait resolve_peer: ждём полные {wait_time:.0f}с")
+                    await asyncio.sleep(wait_time)
+
             offset_topic: int = 0
             topics_dict: Dict[str, str] = {}
             topic_count: int = 0
-            
+
             while True:
                 await self.rate_limiter.acquire()
-                result: Any = await self.client.invoke(
-                    GetForumTopics(channel=channel, offset_date=0, offset_id=0, offset_topic=offset_topic, limit=100)
-                )
-                if not hasattr(result, 'topics') or not result.topics:
+                try:
+                    result: Any = await self.client.invoke(
+                        GetForumTopics(channel=channel, offset_date=0, offset_id=0,
+                                       offset_topic=offset_topic, limit=100)
+                    )
+                except FloodWait as e:
+                    wait_time = max(1, float(e.value) + 1)
+                    logger.warning(f"🌊 FloodWait GetForumTopics: ждём полные {wait_time:.0f}с")
+                    await asyncio.sleep(wait_time)
+                    continue
+
+                if not hasattr(result, 'topics'):
+                    raise RuntimeError("Raw GetForumTopics вернул ответ без поля topics")
+
+                if not result.topics:
                     break
+
                 for topic in result.topics:
                     topics_dict[str(topic.id)] = topic.title
                     topic_count += 1
+
                 if len(result.topics) < 100:
                     break
                 offset_topic = result.topics[-1].id
                 await asyncio.sleep(0.5)
-            
+
+            # Только полностью завершённая пагинация может обновлять БД/кэш
+            # и разрешать последующую очистку устаревших тем.
             await db.update_topics(chat_id, topics_dict)
-            
             self._topics_cache[chat_id] = {int(tid): tname for tid, tname in topics_dict.items()}
             self._topics_cache_time[chat_id] = time.time()
-            
+            self._topics_load_complete[chat_id] = True
+
             logger.info(f"✅ Загружено {topic_count} тем для чата {chat_id}")
             return topics_dict
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.error(f"❌ Ошибка загрузки тем: {e}")
-            # При временной ошибке Telegram сохраняем прежний список тем.
-            # Пустой результат нельзя трактовать как подтверждение удаления всех тем.
             try:
                 db = await self._get_db()
                 cached_topics = await db.get_topics(chat_id)
@@ -493,7 +531,9 @@ class TelegramDownloader:
                     return {str(topic['topic_id']): topic['topic_name'] for topic in cached_topics}
             except Exception as fallback_error:
                 logger.error(f"❌ Не удалось прочитать сохранённые темы: {fallback_error}")
-            return {}
+
+            cached = self._topics_cache.get(chat_id, {})
+            return {str(topic_id): name for topic_id, name in cached.items()}
 
     async def get_topic_name(self, chat_id: int, topic_id: int) -> Optional[str]:
         """Возвращает имя темы с кэшированием."""
@@ -672,21 +712,26 @@ class TelegramDownloader:
 
         # Удаляем устаревшие темы и файлы только после полного сканирования.
         db_topics = await db.get_topics(chat_id)
-        actual_ids = {int(tid) for tid in topics_dict.keys()}
-        for topic in db_topics:
-            if topic['topic_id'] not in actual_ids and topic['topic_id'] != 0:
-                await db.execute(
-                    "DELETE FROM topics WHERE chat_id = ? AND topic_id = ?",
-                    (chat_id, topic['topic_id'])
-                )
-                await db.execute(
-                    "DELETE FROM files WHERE chat_id = ? AND topic_id = ?",
-                    (chat_id, topic['topic_id'])
-                )
-                logger.info(
-                    f"   🗑️ Удалена несуществующая тема: "
-                    f"{topic['topic_name']} ({topic['topic_id']})"
-                )
+        if self._topics_load_complete.get(chat_id, False):
+            actual_ids = {int(tid) for tid in topics_dict.keys()}
+            for topic in db_topics:
+                if topic['topic_id'] not in actual_ids and topic['topic_id'] != 0:
+                    await db.execute(
+                        "DELETE FROM topics WHERE chat_id = ? AND topic_id = ?",
+                        (chat_id, topic['topic_id'])
+                    )
+                    await db.execute(
+                        "DELETE FROM files WHERE chat_id = ? AND topic_id = ?",
+                        (chat_id, topic['topic_id'])
+                    )
+                    logger.info(
+                        f"   🗑️ Удалена несуществующая тема: "
+                        f"{topic['topic_name']} ({topic['topic_id']})"
+                    )
+        else:
+            logger.warning(
+                f"⚠️ Список тем чата {chat_id} неполный — очистку устаревших тем пропускаем"
+            )
 
         existing_ids = {file['message_id'] for file in await db.get_files(chat_id)}
         for message_id in existing_ids - new_ids:
@@ -840,15 +885,17 @@ class TelegramDownloader:
             pass
         
         max_retries: int = 5
-        for attempt in range(max_retries):
+        attempt: int = 0
+        while attempt < max_retries:
             try:
                 await self.rate_limiter.acquire()
                 return await _call_with_timeout(
                     self.client.get_messages, 15.0, chat_id_str, message_ids=message_id
                 )
             except (asyncio.TimeoutError, TimeoutError):
-                if attempt < max_retries - 1:
-                    await asyncio.sleep(2 ** attempt)
+                attempt += 1
+                if attempt < max_retries:
+                    await asyncio.sleep(2 ** (attempt - 1))
                     continue
                 logger.error(f"Таймаут получения сообщения {message_id} после {max_retries} попыток")
                 return None
@@ -856,14 +903,18 @@ class TelegramDownloader:
                 logger.debug(f"Сообщение {message_id} не найдено в чате {chat_id}")
                 return None
             except FloodWait as e:
-                wait_time: float = min(e.value + 1, 60)
-                logger.warning(f"🌊 FloodWait в get_message_by_id: ждём {wait_time}с")
+                wait_time = max(1, float(e.value) + 1)
+                logger.warning(f"🌊 FloodWait в get_message_by_id: ждём полные {wait_time:.0f}с")
                 await asyncio.sleep(wait_time)
+                # FloodWait не расходует лимит обычных попыток.
                 continue
+            except asyncio.CancelledError:
+                raise
             except Exception as e:
+                attempt += 1
                 logger.error(f"❌ Ошибка получения сообщения {message_id}: {e}")
-                if attempt < max_retries - 1:
-                    await asyncio.sleep(2 ** attempt)
+                if attempt < max_retries:
+                    await asyncio.sleep(2 ** (attempt - 1))
                     continue
                 return None
         return None
