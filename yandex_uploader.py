@@ -80,6 +80,8 @@ class PathSanitizer:
         if not name:
             return "unnamed"
         safe: str = cls.DANGEROUS_CHARS.sub('_', name)
+        # A slash in a Telegram filename must never create another remote path component.
+        safe = safe.replace('/', '_').replace('\\\\', '_')
         safe = re.sub(r'\.{2,}', '.', safe).strip('.')
         safe = safe.replace(' ', '_')
         return safe[:max_length] or "unnamed"
