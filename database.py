@@ -722,22 +722,16 @@ class DatabaseManager:
         return await self._with_transaction(do_add)
     
     async def get_queue_item(self, key: str) -> Optional[dict]:
-        """Возвращает элемент очереди по ключу (None если нет)."""
-        try:
-            cursor: aiosqlite.Cursor = await self.execute("SELECT 1 FROM queue_items WHERE key = ? LIMIT 1", (key,))
-            if not await cursor.fetchone():
-                return None
-        except Exception:
-            return None
-        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM queue_items WHERE key = ?", (key,))
-        row: Optional[aiosqlite.Row] = await cursor.fetchone()
+        """Возвращает элемент очереди; ошибки SQLite не маскируются как отсутствие."""
+        cursor = await self.execute("SELECT * FROM queue_items WHERE key = ?", (key,))
+        row = await cursor.fetchone()
         if not row:
             return None
-        item: dict = dict(row)
+        item = dict(row)
         item['metadata'] = json.loads(item['metadata']) if item['metadata'] else {}
         item['file_info'] = json.loads(item['file_info']) if item['file_info'] else {}
         return item
-    
+
     async def get_queue_items(self, status: Optional[str] = None, limit: Optional[int] = None) -> List[dict]:
         """Возвращает список элементов очереди."""
         if status:
