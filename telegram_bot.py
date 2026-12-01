@@ -28,7 +28,7 @@ from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
 )
-from telegram.error import BadRequest, RetryAfter
+from telegram.error import BadRequest, NetworkError, RetryAfter, TimedOut
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -401,6 +401,21 @@ async def _telegram_request(bot: Any, uid: int, action: str, text: str, msg_id: 
             await _flood.handle_retry_after(e)
             await _flood.wait()
             continue
+
+        except (TimedOut, NetworkError) as e:
+            # The request may have reached Telegram even if its response was
+            # lost. Do not retry sends blindly; edits are idempotent.
+            if action == 'send':
+                logger.warning(
+                    "Telegram send failed with an uncertain network result; "
+                    "not retrying to avoid duplicate messages: %s", e
+                )
+                return 0
+            attempt += 1
+            if attempt < 3:
+                await asyncio.sleep(2 ** (attempt - 1))
+            else:
+                return msg_id or 0
 
         except BadRequest as e:
             if "Message is not modified" in str(e):
