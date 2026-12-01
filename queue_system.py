@@ -1348,6 +1348,9 @@ class QueueSystem:
             logger.warning("Система очередей уже запущена; повторный запуск пропущен")
             return
         logger.info("🚀 Запуск системы очередей...")
+        # Set the guard before the first await so concurrent callers cannot
+        # clear each other's processing locks or create duplicate worker pools.
+        self.running = True
 
         # Восстановление после краша
         await self._recover_from_crash()
@@ -1355,7 +1358,6 @@ class QueueSystem:
         # Очистка старых записей processing
         await self.db.clear_processing()
 
-        self.running = True
         await self.db.set_app_state("session_stats", {})
         queue_settings = await self.db.get_queue_settings()
 
