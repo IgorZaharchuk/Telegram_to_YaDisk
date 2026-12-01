@@ -956,6 +956,62 @@ class DatabaseManager:
         """Записывает событие пропуска файла."""
         await self._record_event('skipped', chat_id=chat_id, topic_id=topic_id, message_id=message_id, filename=filename, size=size, details={'reason': reason}, chat_name=chat_name, topic_name=topic_name)
     
+    async def complete_queue_event(
+        self, key: str, worker_id: str, state: int, remote_filename: str,
+        event: dict, event_type: str
+    ) -> bool:
+        """Атомарно фиксирует uploaded/skipped, историю, статистику и удаляет queue job."""
+        async def op(db_conn):
+            cursor = await db_conn.execute("SELECT worker_id FROM queue_processing WHERE key = ?", (key,))
+            owner = await cursor.fetchone()
+            if not owner or owner['worker_id'] != worker_id:
+                return False
+            await db_conn.execute(
+                "UPDATE files SET state = ?, remote_filename = ?, attempts = 0, last_error = NULL "
+                "WHERE chat_id = ? AND message_id = ?",
+                (state, remote_filename, event['chat_id'], event['message_id'])
+            )
+            await db_conn.execute(
+                "INSERT INTO history (timestamp, chat_id, topic_id, message_id, filename, status, size, "
+                "compressed_size, stage, error, details, chat_name, topic_name) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (event.get('timestamp', time.time()), event['chat_id'], event.get('topic_id'),
+                 event['message_id'], event.get('filename', ''), event_type, event.get('size', 0),
+                 event.get('compressed_size', 0), event.get('stage', event_type), event.get('error', ''),
+                 json.dumps(event.get('details', {}), ensure_ascii=False),
+                 event.get('chat_name', ''), event.get('topic_name', ''))
+            )
+            now = time.time()
+            await db_conn.execute("INSERT OR IGNORE INTO chat_stats (chat_id, updated_at) VALUES (?, ?)", (event['chat_id'], now))
+            if event_type == 'uploaded':
+                actual_size = event.get('compressed_size') or event.get('size', 0)
+                await db_conn.execute(
+                    "UPDATE chat_stats SET uploaded = uploaded + 1, uploaded_bytes = uploaded_bytes + ?, updated_at = ? WHERE chat_id = ?",
+                    (actual_size, now, event['chat_id'])
+                )
+                await db_conn.execute(
+                    "INSERT OR IGNORE INTO stage_stats (stage, updated_at) VALUES ('upload', ?)", (now,)
+                )
+                await db_conn.execute(
+                    "UPDATE stage_stats SET processed = processed + 1, success = success + 1, updated_at = ? WHERE stage = 'upload'",
+                    (now,)
+                )
+            elif event_type == 'skipped':
+                await db_conn.execute(
+                    "UPDATE chat_stats SET skipped = skipped + 1, total_bytes = total_bytes + ?, updated_at = ? WHERE chat_id = ?",
+                    (event.get('size', 0), now, event['chat_id'])
+                )
+                await db_conn.execute(
+                    "INSERT OR IGNORE INTO stage_stats (stage, updated_at) VALUES ('check', ?)", (now,)
+                )
+                await db_conn.execute(
+                    "UPDATE stage_stats SET processed = processed + 1, skipped = skipped + 1, updated_at = ? WHERE stage = 'check'",
+                    (now,)
+                )
+            for table in ('active_progress', 'queue_retry', 'queue_processing', 'queue_items'):
+                await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (key,))
+            return True
+        return await self._with_transaction(op)
     async def record_file_error(self, chat_id: int, message_id: int, filename: str, stage: str, error: str, topic_id: Optional[int] = None, chat_name: Optional[str] = None, topic_name: Optional[str] = None) -> None:
         """Записывает ошибку обработки файла."""
         if chat_name is None:
