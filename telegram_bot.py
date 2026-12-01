@@ -1713,7 +1713,7 @@ async def handle_cleanup_temp(uid: int, bot: Any, edit_id: Optional[int] = None,
         for path in (row["local_path"], row["compressed_path"])
         if path
     }
-    deleted = cleanup_temp_files(download_dir, protected_paths)
+    deleted = cleanup_temp_files(download_dir, protected_paths, base_dir=Path(__file__).resolve().parent)
     await safe_edit_or_send(
         bot, uid, edit_id,
         f"🧹 Удалено {deleted} временных файлов",
