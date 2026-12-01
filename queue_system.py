@@ -10,6 +10,7 @@ import os
 import asyncio
 import logging
 import time
+import signal
 import shutil
 import json
 from dataclasses import dataclass, field
@@ -485,16 +486,19 @@ class FileProcessor:
         if not shutil.which('ffprobe'):
             return ValidationResult(True, warning="ffprobe not available, skipping check")
 
+        process: Optional[asyncio.subprocess.Process] = None
         try:
             cmd = [
                 'ffprobe', '-v', 'quiet', '-print_format', 'json',
                 '-show_streams', path
             ]
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE
-            )
+            process_kwargs = {
+                "stdout": asyncio.subprocess.PIPE,
+                "stderr": asyncio.subprocess.PIPE,
+            }
+            if os.name == 'posix':
+                process_kwargs["start_new_session"] = True
+            process = await asyncio.create_subprocess_exec(*cmd, **process_kwargs)
             stdout, _ = await asyncio.wait_for(process.communicate(), timeout=30)
 
             if process.returncode != 0:
@@ -516,9 +520,29 @@ class FileProcessor:
             return ValidationResult(True, details={'type': 'video', 'verified': True})
 
         except asyncio.TimeoutError:
+            if process is not None and process.returncode is None:
+                try:
+                    if os.name == 'posix':
+                        os.killpg(process.pid, signal.SIGKILL)
+                    else:
+                        process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.communicate()
             return ValidationResult(
                 False, "Validation timeout", can_retry=True, suggestion="use_original"
             )
+        except asyncio.CancelledError:
+            if process is not None and process.returncode is None:
+                try:
+                    if os.name == 'posix':
+                        os.killpg(process.pid, signal.SIGKILL)
+                    else:
+                        process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.communicate()
+            raise
         except Exception as e:
             return ValidationResult(
                 False,
