@@ -45,7 +45,7 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
                 key TEXT PRIMARY KEY,
                 worker_id TEXT,
                 worker_type TEXT,
-                started_at REAL,
+                updated_at REAL,
                 updated_at REAL
             );
             CREATE TABLE queue_retry (
