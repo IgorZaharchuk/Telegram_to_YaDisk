@@ -746,36 +746,47 @@ class TelegramDownloader:
         messages: List[Message] = await self._scan_chat(chat_id, 'full', progress_callback)
         new_ids = {msg.id for msg in messages if self._has_file(msg)}
 
-        # Удаляем устаревшие темы и файлы только после полного сканирования.
-        db_topics = await db.get_topics(chat_id)
-        if self._topics_load_complete.get(chat_id, False):
-            actual_ids = {int(tid) for tid in topics_dict.keys()}
-            for topic in db_topics:
-                if topic['topic_id'] not in actual_ids and topic['topic_id'] != 0:
-                    await db.execute(
-                        "DELETE FROM topics WHERE chat_id = ? AND topic_id = ?",
-                        (chat_id, topic['topic_id'])
-                    )
-                    await db.execute(
-                        "DELETE FROM files WHERE chat_id = ? AND topic_id = ?",
-                        (chat_id, topic['topic_id'])
-                    )
-                    logger.info(
-                        f"   🗑️ Удалена несуществующая тема: "
-                        f"{topic['topic_name']} ({topic['topic_id']})"
-                    )
-        else:
-            logger.warning(
-                f"⚠️ Список тем чата {chat_id} неполный — очистку устаревших тем пропускаем"
+        # Reconcile the complete message snapshot in one serialized transaction.
+        # If topic pagination failed, preserve all saved topics and their files.
+        async def reconcile_snapshot(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT topic_id, topic_name FROM topics WHERE chat_id = ?",
+                (chat_id,)
             )
+            db_topics = await cursor.fetchall()
 
-        existing_ids = {file['message_id'] for file in await db.get_files(chat_id)}
-        for message_id in existing_ids - new_ids:
-            await db.execute(
-                "DELETE FROM files WHERE chat_id = ? AND message_id = ?",
-                (chat_id, message_id)
+            if self._topics_load_complete.get(chat_id, False):
+                actual_topic_ids = {int(topic_id) for topic_id in topics_dict.keys()}
+                for topic in db_topics:
+                    if topic['topic_id'] not in actual_topic_ids and topic['topic_id'] != 0:
+                        await db_conn.execute(
+                            "DELETE FROM topics WHERE chat_id = ? AND topic_id = ?",
+                            (chat_id, topic['topic_id'])
+                        )
+                        await db_conn.execute(
+                            "DELETE FROM files WHERE chat_id = ? AND topic_id = ?",
+                            (chat_id, topic['topic_id'])
+                        )
+                        logger.info(
+                            f"   🗑️ Удалена несуществующая тема: "
+                            f"{topic['topic_name']} ({topic['topic_id']})"
+                        )
+            else:
+                logger.warning(
+                    f"⚠️ Список тем чата {chat_id} неполный — очистку устаревших тем пропускаем"
+                )
+
+            cursor = await db_conn.execute(
+                "SELECT message_id FROM files WHERE chat_id = ?", (chat_id,)
             )
-        await db.commit()
+            existing_ids = {row['message_id'] for row in await cursor.fetchall()}
+            for message_id in existing_ids - new_ids:
+                await db_conn.execute(
+                    "DELETE FROM files WHERE chat_id = ? AND message_id = ?",
+                    (chat_id, message_id)
+                )
+
+        await db._with_transaction(reconcile_snapshot)
 
         total_files: int = await self._save_files_to_db(chat_id, messages, STATE_UNLOADED)
         
@@ -787,14 +798,27 @@ class TelegramDownloader:
             )
         
         # Пересчитываем статистику чата из реальных данных
-        cursor = await db.execute("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE chat_id = ?", (chat_id,))
-        row = await cursor.fetchone()
-        actual_total, actual_bytes = row[0], row[1] or 0
-        cursor = await db.execute("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE chat_id = ? AND state IN (?, ?)", (chat_id, STATE_UPLOADED, STATE_SKIPPED))
-        uploaded_row = await cursor.fetchone()
-        actual_uploaded, uploaded_bytes = uploaded_row[0], uploaded_row[1] or 0
-        await db.execute("UPDATE chat_stats SET total = ?, uploaded = ?, total_bytes = ?, uploaded_bytes = ?, updated_at = ? WHERE chat_id = ?", (actual_total, actual_uploaded, actual_bytes, uploaded_bytes, time.time(), chat_id))
-        await db.commit()
+        async def update_snapshot_stats(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE chat_id = ?",
+                (chat_id,)
+            )
+            row = await cursor.fetchone()
+            actual_total, actual_bytes = row[0], row[1] or 0
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files "
+                "WHERE chat_id = ? AND state IN (?, ?)",
+                (chat_id, STATE_UPLOADED, STATE_SKIPPED)
+            )
+            uploaded_row = await cursor.fetchone()
+            actual_uploaded, uploaded_bytes = uploaded_row[0], uploaded_row[1] or 0
+            await db_conn.execute(
+                "UPDATE chat_stats SET total = ?, uploaded = ?, total_bytes = ?, "
+                "uploaded_bytes = ?, updated_at = ? WHERE chat_id = ?",
+                (actual_total, actual_uploaded, actual_bytes, uploaded_bytes, time.time(), chat_id)
+            )
+
+        await db._with_transaction(update_snapshot_stats)
 
         logger.info(f"✅ Полное сканирование чата {chat_id} завершено. Всего файлов: {total_files}")
         return total_files
