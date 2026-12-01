@@ -1130,7 +1130,7 @@ class DatabaseManager:
             if chat_id not in seen:
                 seen.add(chat_id)
                 unique_ids.append(chat_id)
-        if not isinstance(raw_chat_ids, list) or len(unique_ids) != len(chat_ids):
+        if not isinstance(raw_chat_ids, list) or raw_chat_ids != unique_ids:
             logger.warning("Обнаружены некорректные или повторяющиеся chat_ids: %s", raw_chat_ids)
             self._cache['chat_ids'] = unique_ids
             await self._save_key('chat_ids', unique_ids)
