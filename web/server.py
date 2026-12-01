@@ -755,7 +755,7 @@ def cleanup_temp():
     finally:
         conn.close()
 
-    deleted = cleanup_temp_files(download_dir, protected_paths)
+    deleted = cleanup_temp_files(download_dir, protected_paths, base_dir=PROJECT_DIR)
     return redirect(url_for('backup.dashboard', msg=f'Удалено {deleted} временных файлов'))
 
 
