@@ -18,6 +18,8 @@ env/
 .venv/
 
 # Файлы сессий
+session.txt
+*.session.txt
 *.session
 *.session-journal
 pyro_session/
