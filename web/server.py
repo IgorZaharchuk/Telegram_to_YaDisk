@@ -1116,7 +1116,18 @@ def yadisk_links():
     # Bound request work and reject paths outside the configured backup root.
     if len(raw_paths) > 50 * 1024:
         abort(413)
-    paths = list(dict.fromkeys(path for path in raw_paths.split(',') if path))
+    try:
+        decoded_paths = json.loads(raw_paths)
+        if not isinstance(decoded_paths, list) or not all(
+            isinstance(path, str) for path in decoded_paths
+        ):
+            abort(400)
+        requested_paths = decoded_paths
+    except json.JSONDecodeError:
+        # Keep support for older clients that used comma-separated paths.
+        requested_paths = raw_paths.split(',')
+
+    paths = list(dict.fromkeys(path for path in requested_paths if path))
     if len(paths) > 50:
         abort(413)
 
