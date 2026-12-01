@@ -311,12 +311,12 @@ source "$INSTALL_DIR/venv/bin/activate" || { echo "❌ Ошибка актива
 echo "🚀 Запуск telegram_bot.py..."
 while true; do
     python "$INSTALL_DIR/telegram_bot.py"
-    EXIT_CODE=$?
-    if [[ "$EXIT_CODE" -eq 0 ]]; then
+    EXIT_CODE=\$?
+    if [[ "\$EXIT_CODE" -eq 0 ]]; then
         echo "Бот завершился штатно."
         break
     fi
-    echo "⚠️ Бот завершился с кодом $EXIT_CODE, перезапуск через 5с..."
+    echo "⚠️ Бот завершился с кодом \$EXIT_CODE, перезапуск через 5с..."
     sleep 5
 done
 RUNEOF
