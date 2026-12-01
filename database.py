@@ -852,30 +852,33 @@ class DatabaseManager:
             await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
         await self._with_transaction(op)
     
-    async def update_progress(self, key: str, data: dict) -> None:
-        """Атомарно обновляет прогресс обработки."""
+    async def update_progress(self, key: str, data: dict, worker_id: Optional[str] = None) -> bool:
+        """Обновляет прогресс и heartbeat только у текущего владельца задания."""
         now = time.time()
 
         async def op(db_conn):
+            cursor = await db_conn.execute("SELECT worker_id FROM queue_processing WHERE key = ?", (key,))
+            owner = await cursor.fetchone()
+            if not owner or (worker_id is not None and owner['worker_id'] != worker_id):
+                return False
             await db_conn.execute(
                 "INSERT OR REPLACE INTO active_progress "
                 "(key, stage, progress, speed, eta, downloaded, uploaded, total_size, updated_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    key, data.get('stage', ''), data.get('progress'), data.get('speed'),
-                    data.get('eta'), data.get('downloaded'), data.get('uploaded'),
-                    data.get('total_size'), now
-                )
+                (key, data.get('stage', ''), data.get('progress'), data.get('speed'),
+                 data.get('eta'), data.get('downloaded'), data.get('uploaded'), data.get('total_size'), now)
             )
             await db_conn.execute(
-                "UPDATE queue_processing SET updated_at = ? WHERE key = ?",
-                (now, key)
+                "UPDATE queue_processing SET updated_at = ? WHERE key = ? AND worker_id = ?",
+                (now, key, owner['worker_id'])
             )
+            return True
 
         try:
-            await self._with_transaction(op)
+            return await self._with_transaction(op)
         except Exception as error:
             logger.debug("Не удалось обновить прогресс %s: %s", key, error)
+            return False
     
     async def clear_progress(self, key: str) -> None:
         """Очищает прогресс элемента."""
