@@ -1291,11 +1291,29 @@ class DatabaseManager:
         return True
     
     async def add_window(self, start: str, end: str) -> bool:
-        """Добавляет окно работы."""
+        """Добавляет проверенное окно работы."""
         await self.ensure_loaded()
-        windows: List[dict] = await self.get_windows()
-        if any(w['start'] == start and w['end'] == end for w in windows):
+        try:
+            start_minutes = self._time_to_minutes(start)
+            end_minutes = self._time_to_minutes(end)
+        except (TypeError, ValueError):
             return False
+        if start_minutes == end_minutes:
+            return False
+
+        windows: List[dict] = await self.get_windows()
+        for window in windows:
+            if not isinstance(window, dict):
+                continue
+            try:
+                if (
+                    self._time_to_minutes(window.get('start')) == start_minutes
+                    and self._time_to_minutes(window.get('end')) == end_minutes
+                ):
+                    return False
+            except (TypeError, ValueError):
+                continue
+
         windows.append({'start': start, 'end': end})
         self._cache['windows'] = windows
         await self._save_key('windows', windows)
@@ -1333,10 +1351,18 @@ class DatabaseManager:
             return True
         now: time.struct_time = time.localtime()
         current: int = now.tm_hour * 60 + now.tm_min
-        for w in windows:
-            start: int = self._time_to_minutes(w['start'])
-            end: int = self._time_to_minutes(w['end'])
-            if start <= end:
+        for window in windows:
+            if not isinstance(window, dict):
+                continue
+            try:
+                start = self._time_to_minutes(window.get('start'))
+                end = self._time_to_minutes(window.get('end'))
+            except (TypeError, ValueError):
+                logger.warning("Пропущено некорректное окно автозапуска: %s", window)
+                continue
+            if start == end:
+                continue
+            if start < end:
                 if start <= current < end:
                     return True
             elif current >= start or current < end:
@@ -1345,9 +1371,16 @@ class DatabaseManager:
     
     @staticmethod
     def _time_to_minutes(time_str: str) -> int:
-        """Переводит время в минуты."""
-        h, m = map(int, time_str.split(':'))
-        return h * 60 + m
+        """Проверяет время и переводит его в минуты после полуночи."""
+        if not isinstance(time_str, str):
+            raise ValueError("time must be a string")
+        parts = time_str.strip().split(':')
+        if len(parts) != 2 or not all(part.isdigit() for part in parts):
+            raise ValueError("time must use H:MM or HH:MM format")
+        hour, minute = map(int, parts)
+        if not 0 <= hour <= 23 or not 0 <= minute <= 59:
+            raise ValueError("time is outside the 24-hour clock")
+        return hour * 60 + minute
     
     async def get_app_state(self, key: str, default: Any = None) -> Any:
         """Возвращает состояние приложения."""
