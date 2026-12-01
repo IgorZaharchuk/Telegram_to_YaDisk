@@ -780,6 +780,16 @@ class TelegramDownloader:
                 actual_topic_ids = {int(topic_id) for topic_id in topics_dict.keys()}
                 for topic in db_topics:
                     if topic['topic_id'] not in actual_topic_ids and topic['topic_id'] != 0:
+                        for table in ("queue_retry", "active_progress", "queue_processing"):
+                            await db_conn.execute(
+                                "DELETE FROM " + table + " WHERE key IN "
+                                "(SELECT key FROM queue_items WHERE chat_id = ? AND topic_id = ?)",
+                                (chat_id, topic['topic_id'])
+                            )
+                        await db_conn.execute(
+                            "DELETE FROM queue_items WHERE chat_id = ? AND topic_id = ?",
+                            (chat_id, topic['topic_id'])
+                        )
                         await db_conn.execute(
                             "DELETE FROM topics WHERE chat_id = ? AND topic_id = ?",
                             (chat_id, topic['topic_id'])
@@ -801,11 +811,24 @@ class TelegramDownloader:
                 "SELECT message_id FROM files WHERE chat_id = ?", (chat_id,)
             )
             existing_ids = {row['message_id'] for row in await cursor.fetchall()}
-            for message_id in existing_ids - new_ids:
+            stale_ids = existing_ids - new_ids
+            for message_id in stale_ids:
+                key = str(chat_id) + ":" + str(message_id)
+                for table in ("queue_retry", "active_progress", "queue_processing", "queue_items"):
+                    await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (key,))
                 await db_conn.execute(
                     "DELETE FROM files WHERE chat_id = ? AND message_id = ?",
                     (chat_id, message_id)
                 )
+
+            # Remove old orphan queue entries even if their file row is already absent.
+            cursor = await db_conn.execute(
+                "SELECT key, message_id FROM queue_items WHERE chat_id = ?", (chat_id,)
+            )
+            for queued in await cursor.fetchall():
+                if queued['message_id'] not in new_ids:
+                    for table in ("queue_retry", "active_progress", "queue_processing", "queue_items"):
+                        await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (queued['key'],))
 
         await db._with_transaction(reconcile_snapshot)
 
