@@ -850,31 +850,40 @@ class QueueSystem:
         Использует INSERT OR IGNORE для атомарного захвата без BEGIN IMMEDIATE,
         чтобы избежать ошибки вложенных транзакций в aiosqlite.
         """
-        db_conn = await self.db.get_connection()
-        
-        # 1. Сначала атомарно вставляем запись в processing
-        # Используем INSERT с подзапросом — если задача уже занята, INSERT не сработает
-        cursor = await db_conn.execute(
-            """INSERT OR IGNORE INTO queue_processing (key, worker_id, worker_type, started_at, updated_at)
-               SELECT key, ?, ?, ?, ?
-               FROM queue_items
-               WHERE status = ?
-               AND (? IS NULL OR file_type = ?)
-               AND key NOT IN (SELECT key FROM queue_processing)
-               AND COALESCE((SELECT retry_at FROM queue_retry WHERE queue_retry.key = queue_items.key), 0) <= ?
-               ORDER BY created_at
-               LIMIT 1
-               RETURNING key""",
-            (worker_id, pool_name, time.time(), time.time(),
-             status.value, file_type, file_type, time.time())
-        )
-        
-        row = await cursor.fetchone()
-        if not row:
+        async def claim(db_conn):
+            cursor = await db_conn.execute(
+                """INSERT OR IGNORE INTO queue_processing
+                       (key, worker_id, worker_type, started_at, updated_at)
+                   SELECT key, ?, ?, ?, ?
+                   FROM queue_items
+                   WHERE status = ?
+                     AND (? IS NULL OR file_type = ?)
+                     AND key NOT IN (SELECT key FROM queue_processing)
+                     AND COALESCE(
+                         (SELECT retry_at FROM queue_retry WHERE queue_retry.key = queue_items.key),
+                         0
+                     ) <= ?
+                   ORDER BY created_at
+                   LIMIT 1
+                   RETURNING key""",
+                (
+                    worker_id, pool_name, time.time(), time.time(),
+                    status.value, file_type, file_type, time.time()
+                )
+            )
+            row = await cursor.fetchone()
+            return row['key'] if row else None
+
+        # The claim and its commit share the same serialized SQLite transaction.
+        key = await self.db._with_transaction(claim)
+        if not key:
             return None
-        
-        key = row['key']
-        return await self._load_item(key)
+
+        item = await self._load_item(key)
+        if item is None:
+            # Do not leave a permanent processing lock if the queue row vanished.
+            await self.db.remove_processing(key)
+        return item
 
     async def _load_item(self, key: str) -> Optional[QueueItem]:
         """Загружает полный объект QueueItem из БД."""
