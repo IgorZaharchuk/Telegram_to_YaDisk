@@ -1375,7 +1375,10 @@ class DatabaseManager:
         if not isinstance(time_str, str):
             raise ValueError("time must be a string")
         parts = time_str.strip().split(':')
-        if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        if (
+            len(parts) != 2 or len(parts[0]) not in (1, 2) or len(parts[1]) != 2
+            or not all(part.isdigit() for part in parts)
+        ):
             raise ValueError("time must use H:MM or HH:MM format")
         hour, minute = map(int, parts)
         if not 0 <= hour <= 23 or not 0 <= minute <= 59:
