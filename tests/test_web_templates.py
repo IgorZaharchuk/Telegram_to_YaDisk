@@ -1,0 +1,69 @@
+import re
+import unittest
+from html.parser import HTMLParser
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATE_DIR = ROOT / "web" / "templates"
+STRICT_TAGS = {"div", "form", "table", "thead", "tbody", "tr", "td", "th", "button"}
+
+
+class StructureParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.errors = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in STRICT_TAGS:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag not in STRICT_TAGS:
+            return
+        if not self.stack:
+            self.errors.append(f"Unexpected closing tag </{tag}>")
+            return
+        current = self.stack.pop()
+        if current != tag:
+            self.errors.append(f"Expected </{current}> but found </{tag}>")
+
+    def close(self):
+        super().close()
+        if self.stack:
+            self.errors.append("Unclosed tags: " + ", ".join(self.stack))
+
+
+class WebTemplateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.environment = Environment(loader=FileSystemLoader(str(TEMPLATE_DIR)))
+
+    def test_all_templates_compile(self):
+        for template_path in sorted(TEMPLATE_DIR.glob("*.html")):
+            with self.subTest(template=template_path.name):
+                self.environment.get_template(template_path.name)
+
+    def test_template_structure_is_balanced(self):
+        for template_path in sorted(TEMPLATE_DIR.glob("*.html")):
+            with self.subTest(template=template_path.name):
+                parser = StructureParser()
+                parser.feed(template_path.read_text(encoding="utf-8"))
+                parser.close()
+                self.assertEqual(parser.errors, [], "\n".join(parser.errors))
+
+    def test_stylesheet_references_resolve(self):
+        for template_path in sorted(TEMPLATE_DIR.glob("*.html")):
+            source = template_path.read_text(encoding="utf-8")
+            for href in re.findall(r'<link[^>]+href=["\']([^"\']+\.css)["\']', source):
+                if href.startswith("/backup/static/"):
+                    stylesheet = TEMPLATE_DIR / "static" / href.rsplit("/", 1)[-1]
+                    with self.subTest(template=template_path.name, stylesheet=href):
+                        self.assertTrue(stylesheet.is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()
