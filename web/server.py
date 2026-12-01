@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 import os
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import psutil
 import requests
 from dotenv import load_dotenv
+PROJECT_DIR = str(Path(__file__).resolve().parent.parent)
+if PROJECT_DIR not in sys.path:
+    sys.path.insert(0, PROJECT_DIR)
+
 from process_control import acquire_instance_lock, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
 from file_cleanup import cleanup_temp_files
-
-PROJECT_DIR = str(Path(__file__).resolve().parent.parent)
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
 __version__ = "0.18.3"
 """
