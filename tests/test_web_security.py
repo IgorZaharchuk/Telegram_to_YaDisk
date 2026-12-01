@@ -30,6 +30,21 @@ class WebSecurityTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_yandex_preview_rejects_paths_outside_backup_root(self):
+        self.assertTrue(web_server._is_safe_backup_disk_path(
+            "/tg_backup/chat/topic/video.mp4"
+        ))
+        for path in (
+            "/etc/passwd",
+            "/tg_backup/../secret",
+            "/tg_backup/chat//video.mp4",
+            "/tg_backup/chat/topic/..",
+            "/tg_backup/chat/topic",
+            "/tg_backup/chat/topic/file\nname.mp4",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(web_server._is_safe_backup_disk_path(path))
+
     def test_pid_reuse_does_not_target_an_unrelated_process(self):
         with tempfile.NamedTemporaryFile(mode="w", delete=False) as pid_file:
             pid_file.write("12345")
