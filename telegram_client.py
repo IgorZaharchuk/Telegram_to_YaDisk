@@ -484,6 +484,15 @@ class TelegramDownloader:
             return topics_dict
         except Exception as e:
             logger.error(f"❌ Ошибка загрузки тем: {e}")
+            # При временной ошибке Telegram сохраняем прежний список тем.
+            # Пустой результат нельзя трактовать как подтверждение удаления всех тем.
+            try:
+                db = await self._get_db()
+                cached_topics = await db.get_topics(chat_id)
+                if cached_topics:
+                    return {str(topic['topic_id']): topic['topic_name'] for topic in cached_topics}
+            except Exception as fallback_error:
+                logger.error(f"❌ Не удалось прочитать сохранённые темы: {fallback_error}")
             return {}
 
     async def get_topic_name(self, chat_id: int, topic_id: int) -> Optional[str]:
@@ -589,8 +598,10 @@ class TelegramDownloader:
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                logger.error(f"Ошибка сканирования: {e}")
-                break
+                logger.error(f"Ошибка сканирования чата {chat_id}: {e}")
+                # Частичный список нельзя считать полным снимком: вызывающий
+                # код может использовать его для удаления отсутствующих файлов.
+                raise
 
         logger.info(f"✅ Поиск завершён. Найдено {len(files)} файлов в чате {chat_name}")
         
@@ -653,29 +664,38 @@ class TelegramDownloader:
             logger.debug(f"Не удалось получить имя чата: {e}")
         
         topics_dict = await self.load_all_topics(chat_id, force_refresh=True)
-        
-        # Удаляем из БД темы, которых уже нет в чате
+
+        # Сначала получаем полный снимок сообщений. До успешного завершения
+        # сканирования существующие записи БД не удаляем.
+        messages: List[Message] = await self._scan_chat(chat_id, 'full', progress_callback)
+        new_ids = {msg.id for msg in messages if self._has_file(msg)}
+
+        # Удаляем устаревшие темы и файлы только после полного сканирования.
         db_topics = await db.get_topics(chat_id)
         actual_ids = {int(tid) for tid in topics_dict.keys()}
-        for t in db_topics:
-            if t['topic_id'] not in actual_ids and t['topic_id'] != 0:
-                await db.execute("DELETE FROM topics WHERE chat_id = ? AND topic_id = ?", (chat_id, t['topic_id']))
-                await db.execute("DELETE FROM files WHERE chat_id = ? AND topic_id = ?", (chat_id, t['topic_id']))
-                logger.info(f"   🗑️ Удалена несуществующая тема: {t['topic_name']} ({t['topic_id']})")
-        await db.commit()
-        
-        # Сбрасываем статус для файлов которых больше нет в чате
-        new_ids = {msg.id for msg in (await self._scan_chat(chat_id, 'full', None)) if self._has_file(msg)}
-        existing_ids = {f['message_id'] for f in await db.get_files(chat_id)}
-        for mid in existing_ids - new_ids:
-            await db.execute("DELETE FROM files WHERE chat_id = ? AND message_id = ?", (chat_id, mid))
+        for topic in db_topics:
+            if topic['topic_id'] not in actual_ids and topic['topic_id'] != 0:
+                await db.execute(
+                    "DELETE FROM topics WHERE chat_id = ? AND topic_id = ?",
+                    (chat_id, topic['topic_id'])
+                )
+                await db.execute(
+                    "DELETE FROM files WHERE chat_id = ? AND topic_id = ?",
+                    (chat_id, topic['topic_id'])
+                )
+                logger.info(
+                    f"   🗑️ Удалена несуществующая тема: "
+                    f"{topic['topic_name']} ({topic['topic_id']})"
+                )
+
+        existing_ids = {file['message_id'] for file in await db.get_files(chat_id)}
+        for message_id in existing_ids - new_ids:
+            await db.execute(
+                "DELETE FROM files WHERE chat_id = ? AND message_id = ?",
+                (chat_id, message_id)
+            )
         await db.commit()
 
-        messages: List[Message] = await self._scan_chat(chat_id, 'full', progress_callback)
-        if not messages:
-            logger.warning(f"⚠️ В чате {chat_id} не найдено файлов")
-            return 0
-        
         total_files: int = await self._save_files_to_db(chat_id, messages, STATE_UNLOADED)
         
         if progress_callback:
