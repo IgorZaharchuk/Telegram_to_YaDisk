@@ -464,12 +464,15 @@ class Compressor:
         temp_path: str = f"{file_path}.{uuid.uuid4().hex}.compressed.jpg"
         compression_future: Optional[asyncio.Future] = None
 
-        def cleanup_late_result(_future: asyncio.Future) -> None:
+        def cleanup_late_result(_future: Optional[asyncio.Future]) -> None:
             try:
                 if os.path.exists(temp_path):
                     os.unlink(temp_path)
             except OSError as cleanup_error:
                 logger.warning("Не удалось удалить поздний temp-файл %s: %s", temp_path, cleanup_error)
+            if _future is not None and not _future.cancelled():
+                # Consume a late worker exception after timeout/cancellation.
+                _future.exception()
 
         try:
             pool: ProcessPoolExecutor = await _get_photo_pool(self.photo_processes)
