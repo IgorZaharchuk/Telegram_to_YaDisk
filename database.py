@@ -840,7 +840,8 @@ class DatabaseManager:
         try:
             await self.add_history(entry)
         except Exception as e:
-            await self.rollback()
+            # add_history/_with_transaction already rolled back its own failed write.
+            # A second connection-wide rollback here could cancel another task's work.
             logger.error(f"❌ Ошибка записи в history: {e}")
         if event_type == 'uploaded':
             actual_size: int = kwargs.get('compressed_size') or kwargs.get('size', 0)
