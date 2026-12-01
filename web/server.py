@@ -121,9 +121,13 @@ TYPE_NAMES = {'all': 'Все', 'photo': 'Фото', 'video': 'Видео', 'audi
 STATUS_NAMES = {'all': 'Все', 'uploaded': 'Загружено', 'unuploaded': 'Не скачано', 'new': 'Новые', 'selected': 'Выбрано', 'error': 'Ошибки', 'skipped': 'Пропущено'}
 
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
+    # The Flask panel and async worker use separate SQLite connections.
+    # Enable FK cascades on every web connection and wait for active worker
+    # transactions instead of failing after a one-second lock timeout.
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=1000")
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
 def fmt_size(b):
@@ -774,17 +778,78 @@ def reset_all_stats():
 def delete_chat(chat_id):
     chat_id = int(chat_id)
     conn = get_db()
-    for t in ['queue_items', 'files', 'topics', 'chat_names', 'chat_stats', 'scan_progress', 'history', 'file_errors']:
-        conn.execute(f"DELETE FROM {t} WHERE chat_id=?", (chat_id,))
-    conn.commit()
-    row = conn.execute("SELECT value FROM settings WHERE key='chat_ids'").fetchone()
-    if row:
-        chat_ids = json.loads(row['value'])
-        if chat_id in chat_ids:
-            chat_ids.remove(chat_id)
-            conn.execute("UPDATE settings SET value=?, updated_at=? WHERE key='chat_ids'", (json.dumps(chat_ids), time.time()))
-            conn.commit()
-    conn.close()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT uploaded, compressed, saved_bytes, total_bytes "
+            "FROM chat_stats WHERE chat_id=?",
+            (chat_id,)
+        ).fetchone()
+        uploaded, compressed, saved_bytes, total_bytes = (
+            (row['uploaded'], row['compressed'], row['saved_bytes'], row['total_bytes'])
+            if row else (0, 0, 0, 0)
+        )
+
+        # Explicit child cleanup remains safe even when old databases have FK
+        # constraints disabled or were created by a legacy build.
+        for table in ('queue_processing', 'queue_retry', 'active_progress'):
+            conn.execute(
+                f"DELETE FROM {table} WHERE key IN "
+                "(SELECT key FROM queue_items WHERE chat_id=?)",
+                (chat_id,)
+            )
+        for table in (
+            'queue_items', 'files', 'topics', 'chat_names', 'chat_stats',
+            'scan_progress', 'history', 'file_errors'
+        ):
+            conn.execute(f"DELETE FROM {table} WHERE chat_id=?", (chat_id,))
+
+        now = time.time()
+        if uploaded > 0:
+            conn.execute(
+                "UPDATE stage_stats SET processed=MAX(0,processed-?), "
+                "success=MAX(0,success-?), updated_at=? WHERE stage='upload'",
+                (uploaded, uploaded, now)
+            )
+        if compressed > 0 or saved_bytes > 0:
+            conn.execute(
+                "UPDATE stage_stats SET processed=MAX(0,processed-?), "
+                "saved_bytes=MAX(0,saved_bytes-?), updated_at=? WHERE stage='compress'",
+                (compressed, saved_bytes, now)
+            )
+        if total_bytes > 0:
+            conn.execute(
+                "UPDATE stage_stats SET processed=MAX(0,processed-?), updated_at=? "
+                "WHERE stage='download'",
+                (uploaded + compressed, now)
+            )
+
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key='chat_ids'"
+        ).fetchone()
+        if row:
+            try:
+                chat_ids = json.loads(row['value'])
+            except (TypeError, ValueError):
+                chat_ids = []
+            chat_ids = [value for value in chat_ids if int(value) != chat_id]
+            conn.execute(
+                "UPDATE settings SET value=?, updated_at=? WHERE key='chat_ids'",
+                (json.dumps(chat_ids), now)
+            )
+
+        remaining = conn.execute("SELECT COUNT(*) FROM chat_names").fetchone()[0]
+        if remaining == 0:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_state (key,value,updated_at) VALUES (?,?,?)",
+                ('selected_snapshot', json.dumps(0), now)
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
     return redirect(url_for('backup.chats'))
 
 @backup_bp.route('/chat/<path:chat_id>/reset_errors', methods=['POST'])
