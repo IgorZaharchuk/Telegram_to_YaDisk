@@ -67,7 +67,7 @@ def find_disk_path(chat_name, topic_name=None, filename=None):
     # Ищем чат
     chat_path = None
     try:
-        r = requests.get(f'https://cloud-api.yandex.net/v1/disk/resources?path={YA_BASE_PATH}&limit=100', headers=headers, timeout=10)
+        r = requests.get('https://cloud-api.yandex.net/v1/disk/resources', params={'path': YA_BASE_PATH, 'limit': 100}, headers=headers, timeout=10)
         if r.status_code == 200:
             for item in r.json().get('_embedded', {}).get('items', []):
                 if item['type'] == 'dir':
