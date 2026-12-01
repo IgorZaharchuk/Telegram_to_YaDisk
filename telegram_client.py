@@ -1028,6 +1028,13 @@ class TelegramDownloader:
         topic_id: Optional[int] = self.get_topic_id_from_message(message)
         topic_name: Optional[str] = await self.get_topic_name(message.chat.id, topic_id) if topic_id else None
         chat_title: str = getattr(message.chat, 'title', f"chat_{message.chat.id}")
+        try:
+            db = await self._get_db()
+            stored_chat_name = await db.get_chat_name(message.chat.id)
+            if stored_chat_name:
+                chat_title = stored_chat_name
+        except Exception as error:
+            logger.debug("Не удалось получить сохранённое имя чата для пути: %s", error)
         full_path: str = build_local_path(
             self.download_dir, chat_title, topic_name or "", filename, message.id
         )
