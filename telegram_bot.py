@@ -41,7 +41,7 @@ from telegram.ext import (
 from aiolimiter import AsyncLimiter
 from dotenv import load_dotenv
 
-from process_control import get_owned_main_pid, is_instance_locked, signal_owned_main
+from process_control import acquire_instance_lock, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
 from file_cleanup import cleanup_temp_files
 
 from database import (
@@ -1688,8 +1688,15 @@ async def handle_clear_queue(uid: int, bot: Any, edit_id: Optional[int] = None, 
     if is_backup_running():
         await send_temp_message(bot, uid, "⚠️ Сначала остановите backup")
         return
-    db: DatabaseManager = await get_db()
-    await db.clear_queue()
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        await send_temp_message(bot, uid, "⚠️ Процесс запускается. Очистка отменена")
+        return
+    try:
+        db: DatabaseManager = await get_db()
+        await db.clear_queue()
+    finally:
+        release_instance_lock(lock_fd)
     invalidate_bot_status_cache()
     await safe_edit_or_send(bot, uid, edit_id, "✅ Очередь очищена", Keyboard.back("admin"), is_user_action=True)
 
@@ -1793,8 +1800,15 @@ async def handle_remove_chat(uid: int, bot: Any, chat_id: int, edit_id: Optional
     if is_backup_running():
         await send_temp_message(bot, uid, "⚠️ Сначала остановите backup")
         return
-    db: DatabaseManager = await get_db()
-    await db.delete_chat_completely(chat_id)
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        await send_temp_message(bot, uid, "⚠️ Процесс запускается. Удаление отменено")
+        return
+    try:
+        db: DatabaseManager = await get_db()
+        await db.delete_chat_completely(chat_id)
+    finally:
+        release_instance_lock(lock_fd)
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, "✅ Чат полностью удалён")
     await show_chats(uid, bot, edit_id)
@@ -1830,8 +1844,15 @@ async def handle_reset_all_stats_confirm(uid: int, bot: Any, edit_id: Optional[i
     if is_backup_running():
         await send_temp_message(bot, uid, "⚠️ Процесс запущен. Сброс отменён")
         return
-    db: DatabaseManager = await get_db()
-    await db.reset_all_stats()
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        await send_temp_message(bot, uid, "⚠️ Процесс запускается. Сброс отменён")
+        return
+    try:
+        db: DatabaseManager = await get_db()
+        await db.reset_all_stats()
+    finally:
+        release_instance_lock(lock_fd)
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, "✅ Вся статистика сброшена")
     await show_main(uid, bot, edit_id)
