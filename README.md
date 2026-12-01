@@ -77,7 +77,7 @@ chmod +x util/install.sh
 Режим 2: Установка в текущую папку
 
 · Использует существующие файлы в текущей директории
-· Требует наличия requirements.txt и .env.example
+· Требует наличия requirements.txt и env.example
 
 Режим 3: Настройка systemd сервиса
 
@@ -221,7 +221,7 @@ Telegram_to_YaDisk/
 │   ├── check_project.py    # Проверка проекта
 │   └── telegram-bot.service # Шаблон systemd сервиса
 ├── requirements.txt        # Python зависимости
-├── .env.example            # Шаблон переменных окружения
+├── env.example            # Шаблон переменных окружения
 ├── .env                    # Конфигурация (создаётся)
 ├── downloads/              # Временные файлы (создаётся)
 ├── logs/                   # Логи (создаётся)
@@ -249,10 +249,10 @@ Telegram_to_YaDisk/
 ### Установка
 
 ```bash
-# Автоматически: chmod +x util/setup_web.sh && ./util/setup_web.sh
-# Или вручную:
-pip install flask gunicorn python-dotenv requests
-gunicorn -w 2 -b 127.0.0.1:5000 web.server:app --timeout 10
+# Безопасная установка зависимостей (не меняет Nginx/SSL):
+chmod +x util/setup_web.sh && ./util/setup_web.sh
+# Запуск панели:
+venv/bin/gunicorn -w 1 -b 127.0.0.1:5000 web.server:app --timeout 30
 ```
 
 Nginx
@@ -496,7 +496,6 @@ sudo systemctl status tg2ya-bot
 sudo journalctl -u tg2ya-bot -f
 
 # Перезапустите бота
-pkill -f telegram_bot.py
 ./run_bot.sh
 ```
 
@@ -506,7 +505,7 @@ pkill -f telegram_bot.py
 
 ```bash
 # Скопировать шаблон
-sudo cp util/telegram-bot.service /etc/systemd/system/tg2ya-bot.service
+# Сервис создаётся установщиком через режим 1/2 → настройка systemd
 
 # Перезагрузить systemd
 sudo systemctl daemon-reload
