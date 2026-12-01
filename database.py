@@ -1206,7 +1206,7 @@ class DatabaseManager:
         """Атомарно удаляет чат и все связанные данные."""
         await self.ensure_loaded()
         updated_chat_ids = [
-            value for value in self._cache.get('chat_ids', []) if value != chat_id
+            value for value in await self.get_chat_ids() if value != chat_id
         ]
 
         async def op(db_conn):
@@ -1293,7 +1293,7 @@ class DatabaseManager:
     async def add_window(self, start: str, end: str) -> bool:
         """Добавляет окно работы."""
         await self.ensure_loaded()
-        windows: List[dict] = self._cache.get('windows', [])
+        windows: List[dict] = await self.get_windows()
         if any(w['start'] == start and w['end'] == end for w in windows):
             return False
         windows.append({'start': start, 'end': end})
@@ -1304,7 +1304,7 @@ class DatabaseManager:
     async def remove_window(self, index: int) -> bool:
         """Удаляет окно работы по индексу."""
         await self.ensure_loaded()
-        windows: List[dict] = self._cache.get('windows', [])
+        windows: List[dict] = await self.get_windows()
         if 0 <= index < len(windows):
             windows.pop(index)
             self._cache['windows'] = windows
@@ -1326,10 +1326,9 @@ class DatabaseManager:
     
     async def should_run_now(self) -> bool:
         """Проверяет, нужно ли запускать бэкап сейчас."""
-        await self.ensure_loaded()
-        if not self._cache.get('auto_backup_enabled', False):
+        if not await self.is_auto_enabled():
             return False
-        windows: List[dict] = self._cache.get('windows', [])
+        windows: List[dict] = await self.get_windows()
         if not windows:
             return True
         now: time.struct_time = time.localtime()
