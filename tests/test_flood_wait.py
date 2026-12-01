@@ -1,0 +1,178 @@
+import asyncio
+import os
+import time
+import unittest
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+# telegram_bot validates these values during import; tests never start polling.
+os.environ.setdefault("BOT_TOKEN", "123456:test-token")
+os.environ.setdefault("ALLOWED_USERS", "1")
+
+import telegram_client as tg_module
+from telegram_client import TelegramDownloader
+from telegram_bot import FloodControl, _telegram_request
+from telegram.error import RetryAfter
+
+
+class FakeFloodWait(Exception):
+    def __init__(self, value):
+        super().__init__(f"FloodWait {value}")
+        self.value = value
+
+
+class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.flood_patch = patch.object(tg_module, "FloodWait", FakeFloodWait)
+        self.flood_patch.start()
+        self.sleep_patch = patch.object(tg_module.asyncio, "sleep", new_callable=AsyncMock)
+        self.sleep = self.sleep_patch.start()
+
+    async def asyncTearDown(self):
+        self.sleep_patch.stop()
+        self.flood_patch.stop()
+
+    async def test_dialog_floodwait_uses_full_server_delay(self):
+        calls = 0
+
+        async def get_dialogs(limit):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise FakeFloodWait(120)
+            yield SimpleNamespace(chat=SimpleNamespace(id=42))
+
+        client = SimpleNamespace(get_dialogs=get_dialogs)
+        downloader = TelegramDownloader.__new__(TelegramDownloader)
+        downloader.client = client
+        downloader.rate_limiter = SimpleNamespace(acquire=AsyncMock())
+        downloader._dialogs_cache = {}
+        downloader._dialogs_cache_time = 0
+        downloader._dialogs_cache_ttl = 300
+        downloader.stats = {"dialogs_cache_hits": 0, "dialogs_cache_misses": 0}
+
+        result = await downloader._get_dialogs(force=True)
+
+        self.assertIn(42, result)
+        self.assertEqual(calls, 2)
+        self.sleep.assert_awaited_once_with(121)
+
+    async def test_raw_forum_topics_retries_after_full_floodwait(self):
+        db = SimpleNamespace(
+            update_topics=AsyncMock(),
+            get_topics=AsyncMock(return_value=[]),
+        )
+        topic = SimpleNamespace(id=777, title="Saved topic")
+        client = SimpleNamespace(
+            resolve_peer=AsyncMock(return_value="peer"),
+            invoke=AsyncMock(side_effect=[FakeFloodWait(180), SimpleNamespace(topics=[topic])]),
+        )
+        downloader = TelegramDownloader.__new__(TelegramDownloader)
+        downloader.client = client
+        downloader.rate_limiter = SimpleNamespace(acquire=AsyncMock())
+        downloader._get_db = AsyncMock(return_value=db)
+        downloader.find_chat = AsyncMock(return_value=SimpleNamespace(id=42))
+        downloader._topics_cache = {}
+        downloader._topics_cache_time = {}
+        downloader._topics_load_complete = {}
+
+        result = await downloader.load_all_topics(42, force_refresh=True)
+
+        self.assertEqual(result, {"777": "Saved topic"})
+        self.assertTrue(downloader._topics_load_complete[42])
+        self.assertEqual(client.invoke.await_count, 2)
+        self.sleep.assert_awaited_once_with(181)
+        db.update_topics.assert_awaited_once_with(42, {"777": "Saved topic"})
+
+    async def test_topic_refresh_failure_preserves_database_cache_and_marks_incomplete(self):
+        db = SimpleNamespace(
+            update_topics=AsyncMock(),
+            get_topics=AsyncMock(return_value=[
+                {"topic_id": 777, "topic_name": "Saved topic"}
+            ]),
+        )
+        client = SimpleNamespace(
+            resolve_peer=AsyncMock(return_value="peer"),
+            invoke=AsyncMock(side_effect=RuntimeError("temporary Telegram failure")),
+        )
+        downloader = TelegramDownloader.__new__(TelegramDownloader)
+        downloader.client = client
+        downloader.rate_limiter = SimpleNamespace(acquire=AsyncMock())
+        downloader._get_db = AsyncMock(return_value=db)
+        downloader.find_chat = AsyncMock(return_value=SimpleNamespace(id=42))
+        downloader._topics_cache = {}
+        downloader._topics_cache_time = {}
+        downloader._topics_load_complete = {}
+
+        result = await downloader.load_all_topics(42, force_refresh=True)
+
+        self.assertEqual(result, {"777": "Saved topic"})
+        self.assertFalse(downloader._topics_load_complete[42])
+        db.update_topics.assert_not_awaited()
+
+
+class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
+    async def test_long_retry_after_is_persisted_without_truncation(self):
+        class FakeDB:
+            def __init__(self):
+                self.saved = {}
+
+            async def set_app_state(self, key, value):
+                self.saved[key] = value
+
+        db = FakeDB()
+        control = FloodControl()
+        before = time.time()
+        retry = SimpleNamespace(retry_after=timedelta(hours=2))
+
+        with patch("telegram_bot.get_db", new=AsyncMock(return_value=db)):
+            await control.handle_retry_after(retry)
+
+        deadline = db.saved[control.STATE_KEY]
+        self.assertGreaterEqual(deadline, before + 7201)
+        self.assertEqual(control._wait_until, deadline)
+
+    async def test_request_retries_after_retry_after_instead_of_dropping_long_wait(self):
+        class FakeLimiter:
+            async def acquire(self):
+                return None
+
+        class FakeFlood:
+            def __init__(self):
+                self.handled = []
+                self.waits = 0
+
+            async def handle_retry_after(self, error):
+                self.handled.append(error)
+
+            async def wait(self):
+                self.waits += 1
+
+        class FakeBot:
+            def __init__(self):
+                self.calls = 0
+
+            async def send_message(self, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    raise RetryAfter(3600)
+                return SimpleNamespace(message_id=99)
+
+        bot = FakeBot()
+        flood = FakeFlood()
+        with patch("telegram_bot._user_limiter", FakeLimiter()), patch(
+            "telegram_bot._flood", flood
+        ):
+            result = await _telegram_request(
+                bot, 1, "send", "test", None, None, "HTML", 10.0, True
+            )
+
+        self.assertEqual(result, 99)
+        self.assertEqual(bot.calls, 2)
+        self.assertEqual(len(flood.handled), 1)
+        self.assertEqual(flood.waits, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
