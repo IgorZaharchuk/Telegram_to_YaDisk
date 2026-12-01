@@ -55,6 +55,12 @@ class WebTemplateTests(unittest.TestCase):
                 parser.close()
                 self.assertEqual(parser.errors, [], "\n".join(parser.errors))
 
+    def test_topic_file_paths_use_safe_json_serialization(self):
+        source = (TEMPLATE_DIR / "topic_files.html").read_text(encoding="utf-8")
+        self.assertIn("disk_paths|tojson", source)
+        self.assertIn("data-disk-path", source)
+        self.assertNotIn('var fp=[{% for f in files %}', source)
+
     def test_stylesheet_references_resolve(self):
         for template_path in sorted(TEMPLATE_DIR.glob("*.html")):
             source = template_path.read_text(encoding="utf-8")
