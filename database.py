@@ -794,14 +794,29 @@ class DatabaseManager:
         await self._with_transaction(op)
     
     async def update_progress(self, key: str, data: dict) -> None:
-        """Обновляет прогресс обработки."""
-        now: float = time.time()
+        """Атомарно обновляет прогресс обработки."""
+        now = time.time()
+
+        async def op(db_conn):
+            await db_conn.execute(
+                "INSERT OR REPLACE INTO active_progress "
+                "(key, stage, progress, speed, eta, downloaded, uploaded, total_size, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    key, data.get('stage', ''), data.get('progress'), data.get('speed'),
+                    data.get('eta'), data.get('downloaded'), data.get('uploaded'),
+                    data.get('total_size'), now
+                )
+            )
+            await db_conn.execute(
+                "UPDATE queue_processing SET updated_at = ? WHERE key = ?",
+                (now, key)
+            )
+
         try:
-            await self.execute("INSERT OR REPLACE INTO active_progress (key, stage, progress, speed, eta, downloaded, uploaded, total_size, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (key, data.get('stage', ''), data.get('progress'), data.get('speed'), data.get('eta'), data.get('downloaded'), data.get('uploaded'), data.get('total_size'), now))
-            await self.execute("UPDATE queue_processing SET updated_at = ? WHERE key = ?", (now, key))
-            await self.commit()
-        except Exception:
-            pass
+            await self._with_transaction(op)
+        except Exception as error:
+            logger.debug("Не удалось обновить прогресс %s: %s", key, error)
     
     async def clear_progress(self, key: str) -> None:
         """Очищает прогресс элемента."""
