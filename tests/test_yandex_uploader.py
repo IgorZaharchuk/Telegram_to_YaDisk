@@ -5,9 +5,48 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from yandex_uploader import ProgressReader, YandexUploader
+from queue_system import FileProcessor
 
 
 class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_same_name_remote_file_is_not_a_match_when_md5_differs(self):
+        processor = FileProcessor.__new__(FileProcessor)
+        processor.ya = SimpleNamespace(
+            file_exists=AsyncMock(return_value=(True, 123, "remote-md5"))
+        )
+        processor.db = SimpleNamespace(
+            get_file_md5=AsyncMock(return_value="local-md5")
+        )
+        item = SimpleNamespace(
+            remote_dir="/backup/chat", filename="same-name.zip",
+            chat_id=1, message_id=2
+        )
+
+        exists, size, matches = await processor._remote_file_matches(item)
+
+        self.assertTrue(exists)
+        self.assertEqual(size, 123)
+        self.assertFalse(matches)
+
+    async def test_same_name_remote_file_is_skipped_when_md5_matches(self):
+        processor = FileProcessor.__new__(FileProcessor)
+        processor.ya = SimpleNamespace(
+            file_exists=AsyncMock(return_value=(True, 123, "same-md5"))
+        )
+        processor.db = SimpleNamespace(
+            get_file_md5=AsyncMock(return_value="same-md5")
+        )
+        item = SimpleNamespace(
+            remote_dir="/backup/chat", filename="same-name.zip",
+            chat_id=1, message_id=2
+        )
+
+        exists, size, matches = await processor._remote_file_matches(item)
+
+        self.assertTrue(exists)
+        self.assertEqual(size, 123)
+        self.assertTrue(matches)
+
     async def test_progress_reader_awaits_async_callbacks(self):
         calls = []
 
