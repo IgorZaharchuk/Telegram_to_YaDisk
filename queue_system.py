@@ -727,33 +727,76 @@ class FileProcessor:
             path = item.get_upload_path()
 
             if not os.path.exists(path):
-                if item.compressed_path and os.path.exists(item.local_path):
+                if item.local_path and os.path.exists(item.local_path):
                     path = item.local_path
                     item.compressed_path = item.local_path
+                    await self.db.update_queue_item_paths(
+                        item.key, compressed_path=item.local_path
+                    )
                 else:
                     raise Exception(f"File not found: {path}")
 
             # ВАЛИДАЦИЯ ПЕРЕД ЗАГРУЗКОЙ
             if await self.db.is_photo(item.filename):
                 if not await asyncio.to_thread(is_valid_image, path):
-                    os.unlink(path)
-                    await self.db.record_file_error(
-                        chat_id=item.chat_id, message_id=item.message_id,
-                        filename=item.filename, stage='upload_validation',
-                        error="Invalid/corrupted image file",
-                        topic_id=item.topic_id, chat_name=chat_name, topic_name=topic_name
+                    original_is_valid = (
+                        path != item.local_path
+                        and item.local_path
+                        and os.path.exists(item.local_path)
+                        and await asyncio.to_thread(is_valid_image, item.local_path)
                     )
-                    raise Exception("Invalid/corrupted image file")
+                    if original_is_valid:
+                        logger.warning(
+                            f"⚠️ Сжатое изображение {item.filename} повреждено — "
+                            "используем оригинал"
+                        )
+                        try:
+                            os.unlink(path)
+                        except OSError:
+                            pass
+                        path = item.local_path
+                        item.compressed_path = item.local_path
+                        await self.db.update_queue_item_paths(
+                            item.key, compressed_path=item.local_path
+                        )
+                    else:
+                        if path != item.local_path and os.path.exists(path):
+                            os.unlink(path)
+                        await self.db.record_file_error(
+                            chat_id=item.chat_id, message_id=item.message_id,
+                            filename=item.filename, stage='upload_validation',
+                            error="Invalid/corrupted image file",
+                            topic_id=item.topic_id, chat_name=chat_name, topic_name=topic_name
+                        )
+                        raise Exception("Invalid/corrupted image file")
 
             elif await self.db.is_video(item.filename):
-                # Ждём дописывания, проверяем, при ошибке загружаем оригинал
+                # Ждём завершения записи и проверяем сжатую версию.
                 file_size = os.path.getsize(path) if os.path.exists(path) else 0
                 if 0 < file_size < (item.file_size or 0):
                     await asyncio.sleep(3)
                 if not await is_valid_video(path):
                     await asyncio.sleep(5)
                     if not await is_valid_video(path):
-                        logger.warning(f"⚠️ {item.filename} не прошёл ffprobe, загружаем оригинал без сжатия")
+                        if path != item.local_path and item.local_path and os.path.exists(item.local_path):
+                            logger.warning(
+                                f"⚠️ Сжатое видео {item.filename} повреждено — "
+                                "используем оригинал"
+                            )
+                            try:
+                                os.unlink(path)
+                            except OSError:
+                                pass
+                            path = item.local_path
+                            item.compressed_path = item.local_path
+                            await self.db.update_queue_item_paths(
+                                item.key, compressed_path=item.local_path
+                            )
+                        else:
+                            logger.warning(
+                                f"⚠️ Оригинал {item.filename} не прошёл ffprobe; "
+                                "сохраняем исходный файл без дополнительной обработки"
+                            )
 
             last_update = [0.0]  # mutable для замыкания
             
