@@ -315,10 +315,11 @@ class FloodControl:
                 db = await get_db()
                 saved_until = await db.get_app_state(self.STATE_KEY, 0)
                 self._wait_until = max(0.0, float(saved_until or 0))
-            except Exception as error:
-                logger.warning("Не удалось восстановить Bot API FloodWait: %s", error)
-            finally:
                 self._loaded = True
+            except Exception as error:
+                # Retry restoration on the next API call; do not mark a failed
+                # database read as a successfully restored cooldown.
+                logger.warning("Не удалось восстановить Bot API FloodWait: %s", error)
 
     async def wait(self) -> None:
         """Ожидает завершения всего серверного RetryAfter без удержания lock."""
@@ -332,6 +333,7 @@ class FloodControl:
 
     async def handle_retry_after(self, e: RetryAfter) -> None:
         """Сохраняет полный RetryAfter; timedelta и числовые значения поддерживаются."""
+        await self._restore()
         raw_wait = e.retry_after
         wait_seconds = (
             raw_wait.total_seconds()
@@ -341,6 +343,7 @@ class FloodControl:
         deadline = time.time() + max(0.0, wait_seconds) + 1
         async with self._lock:
             self._wait_until = max(self._wait_until, deadline)
+            self._loaded = True
             deadline = self._wait_until
         try:
             db = await get_db()
