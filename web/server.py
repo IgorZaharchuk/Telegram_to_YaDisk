@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 import psutil
 import requests
 from dotenv import load_dotenv
-from process_control import get_owned_main_pid, is_instance_locked, signal_owned_main
+from process_control import acquire_instance_lock, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
 from file_cleanup import cleanup_temp_files
 
 PROJECT_DIR = str(Path(__file__).resolve().parent.parent)
@@ -50,6 +50,7 @@ def enforce_same_origin_for_mutations():
 # Пути вычисляются от расположения проекта; их можно переопределить окружением.
 DB_PATH = os.getenv("TG2YA_DB_PATH", os.path.join(PROJECT_DIR, "backup.db"))
 PID_FILE = os.getenv("TG2YA_PID_FILE", os.path.join(PROJECT_DIR, "backup.pid"))
+LOCK_FILE = os.getenv("TG2YA_LOCK_FILE", os.path.join(PROJECT_DIR, "backup.lock"))
 LOG_FILE = os.getenv("TG2YA_LOG_FILE", os.path.join(PROJECT_DIR, "logs", "backup.log"))
 WEB_LOG_FILE = os.getenv("TG2YA_WEB_LOG_FILE", os.path.join(PROJECT_DIR, "logs", "web.log"))
 PYTHON = os.getenv("TG2YA_PYTHON", os.path.join(PROJECT_DIR, "venv", "bin", "python"))
@@ -692,13 +693,21 @@ def clear_queue():
             'backup.dashboard',
             msg='Остановите резервное копирование перед очисткой очереди'
         ))
-    conn = get_db()
-    conn.execute("DELETE FROM queue_items")
-    conn.execute("DELETE FROM queue_processing")
-    conn.execute("DELETE FROM queue_retry")
-    conn.execute("DELETE FROM active_progress")
-    conn.commit()
-    conn.close()
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        return redirect(url_for('backup.dashboard', msg='Процесс запускается; очистка отменена'))
+    try:
+        conn = get_db()
+        try:
+            conn.execute("DELETE FROM queue_items")
+            conn.execute("DELETE FROM queue_processing")
+            conn.execute("DELETE FROM queue_retry")
+            conn.execute("DELETE FROM active_progress")
+            conn.commit()
+        finally:
+            conn.close()
+    finally:
+        release_instance_lock(lock_fd)
     return redirect(url_for('backup.dashboard'))
 
 def _normalize_project_path(path):
@@ -766,19 +775,26 @@ def reset_all_stats():
             'backup.dashboard',
             msg='Остановите резервное копирование перед полным сбросом'
         ))
-    conn = get_db()
-    # Очищаем все таблицы
-    tables = ['chat_names', 'topics', 'files', 'chat_stats', 'scan_progress', 'history', 'file_errors', 'system_errors', 'stage_stats', 'queue_items', 'queue_processing', 'queue_retry', 'active_progress']
-    for t in tables:
-        conn.execute(f"DELETE FROM {t}")
-    conn.execute("UPDATE settings SET value='[]', updated_at=? WHERE key='chat_ids'", (time.time(),))
-    conn.execute("INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('selected_snapshot', '0', ?)", (time.time(),))
-    conn.execute(
-        "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('session_stats', ?, ?)",
-        (json.dumps({'uploaded': 0, 'downloaded': 0, 'compressed': 0, 'checked': 0, 'skipped': 0}), time.time())
-    )
-    conn.commit()
-    conn.close()
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        return redirect(url_for('backup.dashboard', msg='Процесс запускается; сброс отменён'))
+    try:
+        conn = get_db()
+        try:
+            tables = ['chat_names', 'topics', 'files', 'chat_stats', 'scan_progress', 'history', 'file_errors', 'system_errors', 'stage_stats', 'queue_items', 'queue_processing', 'queue_retry', 'active_progress']
+            for table in tables:
+                conn.execute("DELETE FROM " + table)
+            conn.execute("UPDATE settings SET value='[]', updated_at=? WHERE key='chat_ids'", (time.time(),))
+            conn.execute("INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('selected_snapshot', '0', ?)", (time.time(),))
+            conn.execute(
+                "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('session_stats', ?, ?)",
+                (json.dumps({'uploaded': 0, 'downloaded': 0, 'compressed': 0, 'checked': 0, 'skipped': 0}), time.time())
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    finally:
+        release_instance_lock(lock_fd)
     return redirect(url_for('backup.dashboard'))
 
 @backup_bp.route('/chat/<path:chat_id>/delete', methods=['POST'])
@@ -788,6 +804,9 @@ def delete_chat(chat_id):
             'backup.chats',
             msg='Остановите резервное копирование перед удалением чата'
         ))
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        return redirect(url_for('backup.chats', msg='Процесс запускается; удаление отменено'))
     chat_id = int(chat_id)
     conn = get_db()
     try:
@@ -868,6 +887,7 @@ def delete_chat(chat_id):
         raise
     finally:
         conn.close()
+        release_instance_lock(lock_fd)
     return redirect(url_for('backup.chats'))
 
 @backup_bp.route('/chat/<path:chat_id>/reset_errors', methods=['POST'])
