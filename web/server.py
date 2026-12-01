@@ -807,12 +807,16 @@ def delete_chat(chat_id):
             'backup.chats',
             msg='Остановите резервное копирование перед удалением чата'
         ))
+    try:
+        chat_id = int(chat_id)
+    except (TypeError, ValueError):
+        abort(404)
     lock_fd = acquire_instance_lock(LOCK_FILE)
     if lock_fd is None:
         return redirect(url_for('backup.chats', msg='Процесс запускается; удаление отменено'))
-    chat_id = int(chat_id)
-    conn = get_db()
+    conn = None
     try:
+        conn = get_db()
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT uploaded, compressed, saved_bytes, total_bytes "
@@ -859,12 +863,6 @@ def delete_chat(chat_id):
                 "UPDATE stage_stats SET processed=MAX(0,processed-?), "
                 "success=MAX(0,success-?), updated_at=? WHERE stage='upload'",
                 (uploaded, uploaded, now)
-            )
-        if compressed > 0 or saved_bytes > 0:
-            conn.execute(
-                "UPDATE stage_stats SET processed=MAX(0,processed-?), "
-                "saved_bytes=MAX(0,saved_bytes-?), updated_at=? WHERE stage='compress'",
-                (compressed, saved_bytes, now)
             )
         if compress_skipped > 0 or compressed > 0 or saved_bytes > 0:
             conn.execute(
@@ -918,7 +916,8 @@ def delete_chat(chat_id):
         conn.rollback()
         raise
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
         release_instance_lock(lock_fd)
     return redirect(url_for('backup.chats'))
 
