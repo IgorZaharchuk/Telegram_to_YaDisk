@@ -33,6 +33,7 @@ small,.muted{color:var(--muted)}
 p{margin:8px 0;font-size:13px;line-height:1.5}
 .section{min-width:0;margin:0 0 10px;padding:12px;background:var(--panel);border:1px solid var(--border);border-radius:8px}
 .header{margin-bottom:10px}
+.log-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:8px 0}
 .page-header{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 .page-header h1{flex:1;margin:0}
 .flex{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
