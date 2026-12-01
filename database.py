@@ -591,6 +591,15 @@ class DatabaseManager:
             return cursor.rowcount > 0
         return await self._with_transaction(op)
     
+    async def get_remote_filename(self, chat_id: int, message_id: int) -> Optional[str]:
+        """Возвращает фактическое имя файла на Яндекс.Диске."""
+        cursor = await self.execute(
+            "SELECT remote_filename FROM files WHERE chat_id = ? AND message_id = ?",
+            (chat_id, message_id)
+        )
+        row = await cursor.fetchone()
+        return row['remote_filename'] if row and row['remote_filename'] else None
+
     async def get_file_md5(self, chat_id: int, message_id: int) -> Optional[str]:
         """Возвращает MD5 хеш файла."""
         cursor: aiosqlite.Cursor = await self.execute("SELECT md5 FROM files WHERE chat_id = ? AND message_id = ?", (chat_id, message_id))
