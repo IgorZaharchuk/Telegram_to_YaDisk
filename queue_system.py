@@ -418,9 +418,7 @@ class FileProcessor:
                 remote_md5 and local_md5
                 and remote_md5.lower() == local_md5.lower()
             ):
-                await self.db.set_remote_filename(
-                    item.chat_id, item.message_id, remote_name
-                )
+                item.file_info['matched_remote_filename'] = remote_name
                 return True, remote_size, True
         return any_exists, last_size, False
 
@@ -452,7 +450,9 @@ class FileProcessor:
     ) -> bool:
         chat_name, topic_name = await self._get_names(item)
         if remote_filename is None:
-            remote_filename = await self.db.get_remote_filename(item.chat_id, item.message_id) or item.filename
+            remote_filename = (item.file_info.get('matched_remote_filename')
+                               or await self.db.get_remote_filename(item.chat_id, item.message_id)
+                               or item.filename)
         return await self.db.complete_queue_event(
             item.key, worker_id, state, remote_filename,
             {
