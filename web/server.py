@@ -913,7 +913,8 @@ def delete_chat(chat_id):
             )
         conn.commit()
     except Exception:
-        conn.rollback()
+        if conn is not None:
+            conn.rollback()
         raise
     finally:
         if conn is not None:
