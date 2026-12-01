@@ -511,6 +511,18 @@ class DatabaseManager:
             current: int = row['state']
             if current in (STATE_UNLOADED, STATE_NEW, STATE_ERROR):
                 new: int = STATE_SELECTED
+                if current == STATE_ERROR:
+                    key = f"{chat_id}:{message_id}"
+                    await db.execute(
+                        "DELETE FROM queue_retry WHERE key = ? AND EXISTS "
+                        "(SELECT 1 FROM queue_items WHERE key = ? AND status = ?)",
+                        (key, key, STATUS_FAILED)
+                    )
+                    await db.execute(
+                        "UPDATE queue_items SET status = ?, attempts = 0, last_error = NULL, "
+                        "last_attempt_time = NULL, updated_at = ? WHERE key = ? AND status = ?",
+                        (STATUS_PENDING_CHECK, time.time(), key, STATUS_FAILED)
+                    )
             elif current == STATE_SELECTED:
                 new = STATE_UNLOADED
             else:
@@ -520,10 +532,30 @@ class DatabaseManager:
         return await self._with_transaction(op)
     
     async def select_all_files(self, chat_id: int, topic_id: int) -> int:
-        """Выбирает все файлы в теме."""
+        """Выбирает только доступные файлы и возвращает FAILED jobs в очередь."""
         async def op(db: aiosqlite.Connection) -> int:
-            cursor: aiosqlite.Cursor = await db.execute("UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state IN (?, ?, ?)", (STATE_SELECTED, chat_id, topic_id, STATE_UNLOADED, STATE_NEW, STATE_ERROR))
-            return cursor.rowcount
+            cursor = await db.execute(
+                "UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state IN (?, ?, ?)",
+                (STATE_SELECTED, chat_id, topic_id, STATE_UNLOADED, STATE_NEW, STATE_ERROR)
+            )
+            count = cursor.rowcount
+            await db.execute(
+                "DELETE FROM queue_retry WHERE key IN "
+                "(SELECT key FROM queue_items WHERE chat_id = ? AND topic_id = ? AND status = ?)",
+                (chat_id, topic_id, STATUS_FAILED)
+            )
+            await db.execute(
+                "UPDATE queue_items SET status = ?, attempts = 0, last_error = NULL, "
+                "last_attempt_time = NULL, updated_at = ? "
+                "WHERE chat_id = ? AND topic_id = ? AND status = ?",
+                (STATUS_PENDING_CHECK, time.time(), chat_id, topic_id, STATUS_FAILED)
+            )
+            if count:
+                await db.execute(
+                    "UPDATE chat_stats SET errors = MAX(0, errors - ?) WHERE chat_id = ?",
+                    (count, chat_id)
+                )
+            return count
         return await self._with_transaction(op)
     
     async def deselect_all_files(self, chat_id: int, topic_id: int) -> int:
@@ -559,6 +591,33 @@ class DatabaseManager:
             return count
         return await self._with_transaction(op)
     
+    async def reset_topic_errors(self, chat_id: int, topic_id: int) -> int:
+        """Сбрасывает ошибки темы и атомарно восстанавливает связанные FAILED jobs."""
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                "UPDATE files SET state = ?, attempts = 0, last_error = NULL "
+                "WHERE chat_id = ? AND topic_id = ? AND state = ?",
+                (STATE_UNLOADED, chat_id, topic_id, STATE_ERROR)
+            )
+            count = cursor.rowcount
+            await db_conn.execute(
+                "DELETE FROM queue_retry WHERE key IN "
+                "(SELECT key FROM queue_items WHERE chat_id = ? AND topic_id = ? AND status = ?)",
+                (chat_id, topic_id, STATUS_FAILED)
+            )
+            await db_conn.execute(
+                "UPDATE queue_items SET status = ?, attempts = 0, last_error = NULL, "
+                "last_attempt_time = NULL, updated_at = ? "
+                "WHERE chat_id = ? AND topic_id = ? AND status = ?",
+                (STATUS_PENDING_CHECK, time.time(), chat_id, topic_id, STATUS_FAILED)
+            )
+            await db_conn.execute(
+                "UPDATE chat_stats SET errors = MAX(0, errors - ?) WHERE chat_id = ?",
+                (count, chat_id)
+            )
+            return count
+        return await self._with_transaction(op)
+
     async def get_stats(self, chat_id: int, topic_id: Optional[int] = None) -> dict:
         """Возвращает статистику по чату/теме."""
         if topic_id is not None:
