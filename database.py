@@ -535,6 +535,11 @@ class DatabaseManager:
         """Выбирает только доступные файлы и возвращает FAILED jobs в очередь."""
         async def op(db: aiosqlite.Connection) -> int:
             cursor = await db.execute(
+                "SELECT COUNT(*) FROM files WHERE chat_id = ? AND topic_id = ? AND state = ?",
+                (chat_id, topic_id, STATE_ERROR)
+            )
+            error_count = (await cursor.fetchone())[0]
+            cursor = await db.execute(
                 "UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state IN (?, ?, ?)",
                 (STATE_SELECTED, chat_id, topic_id, STATE_UNLOADED, STATE_NEW, STATE_ERROR)
             )
@@ -553,7 +558,7 @@ class DatabaseManager:
             if count:
                 await db.execute(
                     "UPDATE chat_stats SET errors = MAX(0, errors - ?) WHERE chat_id = ?",
-                    (count, chat_id)
+                    (error_count, chat_id)
                 )
             return count
         return await self._with_transaction(op)
