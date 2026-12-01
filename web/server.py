@@ -1031,7 +1031,8 @@ def add_window():
     def parse_minutes(value):
         parts = value.split(':')
         if (
-            len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit()
+            len(parts) != 2 or len(parts[0]) not in (1, 2) or len(parts[1]) != 2
+            or not parts[0].isdigit() or not parts[1].isdigit()
             or not 0 <= int(parts[0]) <= 23 or not 0 <= int(parts[1]) <= 59
         ):
             return None
