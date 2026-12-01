@@ -1927,22 +1927,13 @@ async def handle_files_select(uid: int, bot: Any, chat_id: int, topic_id: str, s
     sort_order: str = state.get('sort_order', 'desc')
     
     if select_type == 'all':
-        files: List[dict] = await db.get_files(chat_id, tid)
-        count = 0
-        for f in files:
-            await db.update_file_state(chat_id, f['message_id'], STATE_SELECTED)
-            count += 1
+        count = await db.select_all_files(chat_id, tid)
         msg = f"✅ Выбрано {count} файлов"
     elif select_type == 'none':
         count = await db.deselect_all_files(chat_id, tid)
         msg = f"⬜ Выбор снят ({count} файлов)"
     elif select_type == 'unuploaded':
-        files: List[dict] = await db.get_files(chat_id, tid)
-        count = 0
-        for f in files:
-            if f['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR):
-                await db.update_file_state(chat_id, f['message_id'], STATE_SELECTED)
-                count += 1
+        count = await db.select_all_files(chat_id, tid)
         msg = f"✅ Выбрано {count} нескачанных файлов"
     elif select_type == 'new':
         files = await db.get_files(chat_id, tid)
@@ -1993,11 +1984,9 @@ async def handle_files_reset_errors(uid: int, bot: Any, chat_id: int, topic_id: 
     current_page: int = state.get('page', 0)
     sort_by: str = state.get('sort_by', 'date')
     sort_order: str = state.get('sort_order', 'desc')
-    files: List[dict] = await db.get_files(chat_id, tid, STATE_ERROR)
-    for f in files:
-        await db.update_file_state(chat_id, f['message_id'], STATE_UNLOADED)
+    count = await db.reset_topic_errors(chat_id, tid)
     invalidate_bot_status_cache()
-    await send_temp_message(bot, uid, f"✅ Сброшено {len(files)} ошибок")
+    await send_temp_message(bot, uid, f"✅ Сброшено {count} ошибок")
     await show_files(uid, bot, chat_id, topic_id, current_page, type_filter, status_filter, sort_by, sort_order, edit_id)
 
 
