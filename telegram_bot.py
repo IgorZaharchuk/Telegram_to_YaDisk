@@ -4,7 +4,7 @@ Telegram Bot для управления Backup
 ВЕРСИЯ 0.18.2 — СЕССИОННЫЕ СЧЁТЧИКИ, РАЗДЕЛЕНИЕ МЕНЮ, AIOLIMITER, ФИКСЫ ОТОБРАЖЕНИЯ
 """
 
-__version__ = "0.18.2"
+__version__ = "0.19.0"
 
 import os
 import sys
@@ -21,7 +21,13 @@ from typing import Optional, Dict, List, Tuple, Any, Set, Callable
 from datetime import datetime
 from dataclasses import dataclass, field
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import (
+    BotCommand,
+    MenuButtonCommands,
+    Update,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+)
 from telegram.error import BadRequest, RetryAfter
 from telegram.ext import (
     Application,
@@ -2212,22 +2218,30 @@ async def schedule_manager(app: Application) -> None:
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Обработчик /start."""
-    uid: int = update.effective_user.id
-    if uid in ALLOWED_USERS:
-        try:
-            await _bot_state.cancel_watcher_task(f"menu_{uid}")
-            await _bot_state.pop_msg(uid)
-            await show_main(uid, context.bot)
-        except RetryAfter as e:
-            _flood.handle_retry_after(e)
-            await update.message.reply_text(f"⏳ Telegram пауза {e.retry_after}с. Попробуйте позже.")
+    user = update.effective_user
+    if user is None or user.id not in ALLOWED_USERS:
+        return
+
+    try:
+        await _bot_state.cancel_watcher_task(f"menu_{user.id}")
+        await _bot_state.pop_msg(user.id)
+        await show_main(user.id, context.bot)
+    except RetryAfter as e:
+        _flood.handle_retry_after(e)
+        message = update.effective_message
+        if message is not None:
+            await message.reply_text(
+                f"⏳ Telegram пауза {e.retry_after}с. Попробуйте позже."
+            )
 
 
 async def handle_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Обработчик текстовых сообщений."""
-    uid: int = update.effective_user.id
-    if uid not in ALLOWED_USERS:
+    user = update.effective_user
+    message = update.effective_message
+    if user is None or message is None or user.id not in ALLOWED_USERS:
         return
+
     state: Optional[str] = context.user_data.get('state')
     if state == 'add_chat':
         await handle_add_chat_input(update, context)
@@ -2237,150 +2251,137 @@ async def handle_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         else:
             await handle_add_window_end(update, context)
     else:
-        await show_main(uid, context.bot)
+        await show_main(user.id, context.bot)
 
 
 async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Обработчик callback-запросов."""
-    q: Any = update.callback_query
-    uid: int = q.from_user.id
-    if uid not in ALLOWED_USERS:
-        await q.answer("⛔ Доступ запрещён")
+    q = update.callback_query
+    if q is None:
         return
+
+    uid = q.from_user.id
+    if uid not in ALLOWED_USERS:
+        await q.answer("⛔ Доступ запрещён", show_alert=True)
+        return
+
+    # Inline-mode callbacks do not contain a normal chat message. This bot's
+    # navigation is intentionally limited to its private control-panel messages.
+    if q.message is None:
+        await q.answer(
+            "Эта кнопка доступна в личной панели управления бота.",
+            show_alert=True,
+        )
+        return
+
     logger.info(f"📱 [{uid}] Кнопка: {q.data}")
-    edit_id: int = q.message.message_id
+    edit_id = q.message.message_id
     await _bot_state.set_msg(uid, edit_id)
     _bot_state._last_user_action = time.time()
     invalidate_bot_status_cache()
+
     try:
         await q.answer()
     except RetryAfter as e:
         _flood.handle_retry_after(e)
-        try:
-            await q.answer(f"⏳ Пауза {e.retry_after}с", show_alert=True)
-        except Exception:
-            pass
+        logger.warning("Telegram ограничил callback answer на %sс", e.retry_after)
     except BadRequest as e:
         if "message not found" in str(e).lower():
             await _bot_state.cancel_watcher_task(f"menu_{uid}")
             await show_main(uid, context.bot)
             return
-    if 'callback_router' not in context.bot_data:
-        context.bot_data['callback_router'] = CallbackRouter()
-    await context.bot_data['callback_router'].handle(q, context.bot, uid, q.data, edit_id, context)
+        raise
+
+    router = context.bot_data.get('callback_router')
+    if router is None:
+        router = context.bot_data['callback_router'] = CallbackRouter()
+    await router.handle(q, context.bot, uid, q.data or "", edit_id, context)
 
 
-async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Обработчик ошибок."""
-    error: Optional[Exception] = context.error
-    if error and "CancelledError" in str(type(error)):
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Центральная обработка ошибок PTB."""
+    error = context.error
+    if error is None or isinstance(error, asyncio.CancelledError):
         return
+
     if isinstance(error, RetryAfter):
         _flood.handle_retry_after(error)
-    elif "Unauthorized" in str(error) or "invalid token" in str(error).lower():
-        logger.critical("🔴 Ошибка авторизации бота!")
-        _shutdown.set()
-    else:
-        logger.error(f"❌ Ошибка: {type(error).__name__}: {error}")
-
-
-async def shutdown_bot(app: Application, scheduler: Optional[asyncio.Task] = None) -> None:
-    """Останавливает бота."""
-    if _shutdown.is_set():
+        logger.warning("Telegram flood control: повтор через %sс", error.retry_after)
         return
-    logger.info("🛑 Останавливаем бота...")
+
+    if "Unauthorized" in str(error) or "invalid token" in str(error).lower():
+        logger.critical("🔴 Ошибка авторизации бота: проверьте BOT_TOKEN")
+        _shutdown.set()
+        context.application.stop_running()
+        return
+
+    logger.error("❌ Ошибка Telegram update: %s", error, exc_info=error)
+
+
+async def post_init(app: Application) -> None:
+    """Настраивает нативное меню Telegram и запускает фоновые задачи."""
+    _shutdown.clear()
+    app.bot_data['callback_router'] = CallbackRouter()
+
+    # Telegram clients render this command menu themselves.
+    try:
+        await app.bot.set_my_commands([
+            BotCommand("start", "Открыть панель управления"),
+        ])
+        await app.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+    except Exception:
+        logger.exception("Не удалось настроить меню команд Telegram")
+
+    app.bot_data['schedule_task'] = app.create_task(
+        schedule_manager(app),
+        name="backup-schedule-manager",
+    )
+
+
+async def post_shutdown(app: Application) -> None:
+    """Завершает фоновые задачи после штатной остановки PTB."""
     _shutdown.set()
-    if scheduler and not scheduler.done():
+    scheduler = app.bot_data.pop('schedule_task', None)
+    if scheduler is not None and not scheduler.done():
         scheduler.cancel()
         try:
             await asyncio.wait_for(scheduler, timeout=3.0)
         except (asyncio.CancelledError, asyncio.TimeoutError):
             pass
     await _bot_state.clear_watcher_tasks()
-    if app and app.running:
-        try:
-            if app.updater and app.updater.running:
-                await app.updater.stop()
-            await app.stop()
-            await asyncio.sleep(0.5)
-            await app.shutdown()
-        except asyncio.CancelledError:
-            pass
-        except Exception as e:
-            logger.error(f"Ошибка при остановке приложения: {e}")
-    logger.info("✅ Бот остановлен")
 
 
 def main() -> None:
-    """Точка входа."""
+    """Точка входа; PTB управляет polling и полным lifecycle приложения."""
     logger.info("🔌 Подключение к Telegram API...")
-    app: Application = Application.builder().token(BOT_TOKEN).build()
+    app = (
+        Application.builder()
+        .token(BOT_TOKEN)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
+        .build()
+    )
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(callback))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_input))
     app.add_error_handler(error_handler)
-    logger.info(f"🚀 Бот запущен v{__version__}")
+
+    logger.info("🚀 Бот запущен v%s", __version__)
     logger.info("✅ Бот готов к приёму команд")
-    
-    loop: asyncio.AbstractEventLoop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    
-    async def run() -> None:
-        await asyncio.sleep(3)
-        scheduler: asyncio.Task = asyncio.create_task(schedule_manager(app))
-        connect_errors: int = 0
-        max_delay: int = 300
-        
-        while not _shutdown.is_set():
-            try:
-                await app.initialize()
-                await app.start()
-                await app.updater.start_polling(allowed_updates=["message", "callback_query"],
-                                                drop_pending_updates=True, poll_interval=5.0, timeout=30)
-                connect_errors = 0
-                while not _shutdown.is_set():
-                    await asyncio.sleep(0.5)
-            except asyncio.CancelledError:
-                _shutdown.set()
-                break
-            except KeyboardInterrupt:
-                _shutdown.set()
-                break
-            except Exception as e:
-                connect_errors += 1
-                delay: float = min(5 * (2 ** (connect_errors - 1)), max_delay)
-                logger.warning(f"⚠️ Ошибка подключения (попытка {connect_errors}), повтор через {delay:.0f}с: {e}")
-                try:
-                    await shutdown_bot(app, scheduler)
-                except Exception:
-                    pass
-                await asyncio.sleep(delay)
-        
-        await shutdown_bot(app, scheduler)
-    
+
     try:
-        loop.run_until_complete(run())
+        app.run_polling(
+            poll_interval=1.0,
+            timeout=30,
+            bootstrap_retries=-1,
+            allowed_updates=["message", "callback_query"],
+            drop_pending_updates=False,
+        )
     except KeyboardInterrupt:
-        _shutdown.set()
         logger.info("👋 Прервано пользователем")
     finally:
-        try:
-            pending: Set[asyncio.Task] = asyncio.all_tasks(loop)
-            for task in pending:
-                task.cancel()
-            if pending:
-                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-        except KeyboardInterrupt:
-            pass
-        except Exception:
-            pass
-        try:
-            loop.close()
-        except Exception:
-            pass
+        _shutdown.set()
         logger.info("👋 Бот завершён")
-        import os as _os
-        _os._exit(0)
 
 
 if __name__ == "__main__":
