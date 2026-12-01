@@ -20,7 +20,7 @@ from collections import defaultdict
 from database import (
     DatabaseManager, get_db,
     STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
-    fmt_size, build_local_path
+    fmt_size, build_local_path, calculate_md5
 )
 
 logger = logging.getLogger(__name__)
@@ -1014,6 +1014,30 @@ class TelegramDownloader:
         """Возвращает клиент для скачивания. Pyrogram сам маршрутизирует в нужный DC."""
         return self.client
 
+    async def _is_valid_cached_download(
+        self, path: str, expected_size: int, chat_id: int, message_id: int
+    ) -> bool:
+        """Кэш принимается только при совпадении сохранённого MD5."""
+        if expected_size <= 0 or not os.path.exists(path):
+            return False
+        try:
+            if os.path.getsize(path) != expected_size:
+                return False
+            db = await self._get_db()
+            expected_md5 = await db.get_file_md5(chat_id, message_id)
+            if not expected_md5:
+                return False
+            actual_md5 = await asyncio.to_thread(calculate_md5, path)
+            return bool(
+                actual_md5
+                and actual_md5.lower() == expected_md5.lower()
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            logger.warning("Не удалось проверить MD5 локального кэша %s: %s", path, error)
+            return False
+
     async def download(self, message: Message, progress_callback: Optional[Callable] = None) -> DownloadResult:
         """Скачивает файл из сообщения."""
         start_time: float = time.time()
@@ -1056,11 +1080,11 @@ class TelegramDownloader:
 
         if os.path.exists(full_path):
             existing_size: int = os.path.getsize(full_path)
-            # A zero Telegram file_size provides no integrity check. Never treat
-            # an arbitrary non-empty leftover as a successful cached download.
-            if file_size > 0 and existing_size > 0 and existing_size == file_size:
+            if await self._is_valid_cached_download(
+                full_path, file_size, message.chat.id, message.id
+            ):
                 self.stats['cache_hits'] += 1
-                logger.debug(f"📦 Файл уже существует: {full_path} ({existing_size} байт)")
+                logger.debug(f"📦 MD5 кэша подтверждён: {full_path} ({existing_size} байт)")
                 return DownloadResult(success=True, local_path=full_path, filename=filename, file_type=file_type,
                                       chat_id=message.chat.id, message_id=message.id, topic_id=topic_id,
                                       topic_name=topic_name, file_size=existing_size, already_existed=True,
