@@ -1122,6 +1122,15 @@ class QueueSystem:
         if item is None:
             # Do not leave a permanent processing lock if the queue row vanished.
             await self.db.remove_processing(key)
+            return None
+
+        # Migrate legacy pending jobs before dispatching them to a stage worker.
+        # This also handles jobs recovered directly into download/compress/upload.
+        if await self.processor._ensure_message_scoped_paths(item):
+            await self._update_item(
+                item, FileStatus.PENDING_CHECK, release=True, worker_id=worker_id
+            )
+            return None
         return item
 
     async def _load_item(self, key: str) -> Optional[QueueItem]:
@@ -1187,6 +1196,9 @@ class QueueSystem:
                 )
             item.updated_at = time.time()
             if release and worker_id:
+                await db_conn.execute(
+                    "DELETE FROM active_progress WHERE key = ?", (item.key,)
+                )
                 await db_conn.execute(
                     "DELETE FROM queue_processing WHERE key = ? AND worker_id = ?",
                     (item.key, worker_id)
