@@ -584,7 +584,7 @@ class DatabaseManager:
                 return t['topic_name']
         return f"Тема {topic_id}"
     
-    async def set_file_md5(self, chat_id: int, message_id: int, md5: str) -> bool:
+    async def set_file_md5(self, chat_id: int, message_id: int, md5: Optional[str]) -> bool:
         """Устанавливает MD5 хеш файла."""
         async def op(db_conn):
             cursor = await db_conn.execute("UPDATE files SET md5 = ? WHERE chat_id = ? AND message_id = ?", (md5, chat_id, message_id))
@@ -599,6 +599,15 @@ class DatabaseManager:
         )
         row = await cursor.fetchone()
         return row['remote_filename'] if row and row['remote_filename'] else None
+
+    async def get_file_size(self, chat_id: int, message_id: int) -> Optional[int]:
+        """Возвращает исходный размер файла из Telegram-снимка."""
+        cursor = await self.execute(
+            "SELECT size FROM files WHERE chat_id = ? AND message_id = ?",
+            (chat_id, message_id)
+        )
+        row = await cursor.fetchone()
+        return int(row['size']) if row and row['size'] is not None else None
 
     async def get_file_md5(self, chat_id: int, message_id: int) -> Optional[str]:
         """Возвращает MD5 хеш файла."""
