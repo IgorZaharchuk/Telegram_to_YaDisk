@@ -1132,64 +1132,84 @@ class QueueSystem:
     # =========================================================================
 
     async def _recover_from_crash(self) -> None:
-        """Восстанавливает систему после аварийного завершения."""
+        """Атомарно восстанавливает зависшие задачи после аварийного завершения."""
         logger.info("🔍 Восстановление после краша...")
 
-        # 1. Восстанавливаем только зависшие задачи. FAILED остаётся
-        # терминальным статусом до явного сброса пользователем.
-        # 2. Откатываем зависшие задачи
-        cursor = await self.db.execute(
-            """SELECT qi.key, qi.chat_id, qi.message_id, qi.filename,
-                      qi.status, qi.attempts, qi.max_attempts
-               FROM queue_items qi
-               JOIN queue_processing qp ON qi.key = qp.key
-               WHERE qp.started_at < ?""",
-            (time.time() - STUCK_TASK_TIMEOUT,)
-        )
+        async def recover(db_conn):
+            cursor = await db_conn.execute(
+                """SELECT qi.key, qi.chat_id, qi.message_id, qi.filename,
+                          qi.status, qi.attempts, qi.max_attempts
+                   FROM queue_items qi
+                   JOIN queue_processing qp ON qi.key = qp.key
+                   WHERE qp.started_at < ?""",
+                (time.time() - STUCK_TASK_TIMEOUT,)
+            )
+            stuck_rows = await cursor.fetchall()
+            stuck_count = 0
 
-        stuck_count = 0
-        for row in await cursor.fetchall():
-            attempts = row['attempts'] or 0
-            max_attempts = row['max_attempts'] if row['max_attempts'] else 3
+            for row in stuck_rows:
+                attempts = row['attempts'] or 0
+                max_attempts = row['max_attempts'] if row['max_attempts'] else 3
 
-            # Удаляем устаревшие блокировки и отложенные повторы до восстановления.
-            await self.db.execute("DELETE FROM queue_processing WHERE key = ?", (row['key'],))
-            await self.db.execute("DELETE FROM active_progress WHERE key = ?", (row['key'],))
-            await self.db.execute("DELETE FROM queue_retry WHERE key = ?", (row['key'],))
-
-            if attempts >= max_attempts:
-                await self.db.update_queue_status(
-                    row['key'], STATUS_FAILED, attempts, "Recovery: max attempts exceeded"
+                await db_conn.execute(
+                    "DELETE FROM queue_processing WHERE key = ?", (row['key'],)
                 )
-                await self.db.update_file_state(
-                    row['chat_id'], row['message_id'], STATE_ERROR
+                await db_conn.execute(
+                    "DELETE FROM active_progress WHERE key = ?", (row['key'],)
                 )
-            else:
-                rollback_status = self._get_rollback_status(row['status'])
-                await self.db.update_queue_status(
-                    row['key'], rollback_status, attempts,
-                    f"Recovered from {row['status']} after crash"
+                await db_conn.execute(
+                    "DELETE FROM queue_retry WHERE key = ?", (row['key'],)
                 )
-                logger.info(f"🔄 [{row['filename']}] Восстановлен: {row['status']} → {rollback_status}")
-                stuck_count += 1
 
-        if stuck_count > 0:
+                if attempts >= max_attempts:
+                    await db_conn.execute(
+                        """UPDATE queue_items
+                           SET status = ?, attempts = ?, last_error = ?, updated_at = ?
+                           WHERE key = ?""",
+                        (
+                            STATUS_FAILED, attempts, "Recovery: max attempts exceeded",
+                            time.time(), row['key']
+                        )
+                    )
+                    await db_conn.execute(
+                        "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
+                        (STATE_ERROR, row['chat_id'], row['message_id'])
+                    )
+                else:
+                    rollback_status = self._get_rollback_status(row['status'])
+                    await db_conn.execute(
+                        """UPDATE queue_items
+                           SET status = ?, attempts = ?, last_error = ?, updated_at = ?
+                           WHERE key = ?""",
+                        (
+                            rollback_status, attempts,
+                            f"Recovered from {row['status']} after crash",
+                            time.time(), row['key']
+                        )
+                    )
+                    logger.info(
+                        f"🔄 [{row['filename']}] Восстановлен: "
+                        f"{row['status']} → {rollback_status}"
+                    )
+                    stuck_count += 1
+
+            cursor = await db_conn.execute(
+                "DELETE FROM queue_processing WHERE key NOT IN (SELECT key FROM queue_items)"
+            )
+            orphan_processing = cursor.rowcount
+            cursor = await db_conn.execute(
+                "DELETE FROM active_progress WHERE key NOT IN (SELECT key FROM queue_items)"
+            )
+            orphan_progress = cursor.rowcount
+            return stuck_count, orphan_processing, orphan_progress
+
+        stuck_count, orphan_processing, orphan_progress = await self.db._with_transaction(recover)
+        if stuck_count:
             logger.info(f"   🔄 Откачено {stuck_count} зависших задач")
-
-        # 3. Чистим осиротевшие записи
-        cursor = await self.db.execute(
-            "DELETE FROM queue_processing WHERE key NOT IN (SELECT key FROM queue_items)"
-        )
-        if cursor.rowcount > 0:
-            logger.info(f"   🗑️ Удалено {cursor.rowcount} осиротевших processing записей")
-
-        cursor = await self.db.execute(
-            "DELETE FROM active_progress WHERE key NOT IN (SELECT key FROM queue_items)"
-        )
-        if cursor.rowcount > 0:
-            logger.info(f"   🗑️ Удалено {cursor.rowcount} осиротевших progress записей")
-
-        await self.db.commit()
+        if orphan_processing:
+            logger.info(f"   🗑️ Удалено {orphan_processing} осиротевших processing записей")
+        if orphan_progress:
+            logger.info(f"   🗑️ Удалено {orphan_progress} осиротевших progress записей")
         logger.info("✅ Восстановление завершено")
 
     @staticmethod
