@@ -655,7 +655,7 @@ def topic_files(chat_id, topic_id):
     # Ищем реальный путь на диске
     sanitized_chat = chat_name.replace(' ', '_')
     sanitized_topic = topic['topic_name'].replace(' ', '_') if topic.get('topic_name') else ''
-    disk_path = f'/tg_backup/{sanitized_chat}/{sanitized_topic}'
+    disk_path = f'{_backup_root_path()}/{sanitized_chat}/{sanitized_topic}'
     disk_paths = [
         f"{disk_path}/{file.get('remote_filename') or file['filename']}"
         for file in files
@@ -1153,14 +1153,23 @@ def yadisk_browse():
 # Кэш прямых ссылок (путь -> (url, expires))
 _disk_link_cache = {}
 
+def _backup_root_path():
+    root = str(YA_BASE_PATH or '/tg_backup').strip()
+    if not root.startswith('/'):
+        root = '/' + root
+    return root.rstrip('/') or '/tg_backup'
+
+
 def _is_safe_backup_disk_path(path):
     if not isinstance(path, str) or len(path) > 1024:
         return False
-    if not path.startswith('/tg_backup/'):
+    root = _backup_root_path()
+    if not path.startswith(root + '/'):
         return False
     parts = path.split('/')
+    root_parts = [part for part in root.split('/') if part]
     return (
-        len(parts) >= 5
+        len(parts) >= len(root_parts) + 4
         and not any(part in ('', '.', '..') for part in parts[1:])
         and not any(ord(char) < 32 for char in path)
     )
