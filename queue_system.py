@@ -528,15 +528,6 @@ class FileProcessor:
                 logger.info(f"⏭️ Пропущен (уже загружен): {item.filename}")
                 return False
             
-            # Если есть сжатый файл с прошлой попытки — используем его
-            if item.compressed_path and os.path.exists(item.compressed_path):
-                compressed_size = os.path.getsize(item.compressed_path)
-                if compressed_size > 0:
-                    logger.info(f"📦 Найден сжатый файл с прошлой попытки: {item.filename} ({fmt_size(compressed_size)})")
-                    item.file_size = compressed_size
-                    await self.qs._update_item(item, FileStatus.PENDING_UPLOAD, worker_id=worker_id)
-                    return True
-            
             chat_name, topic_name = await self._get_names(item)
             candidate = (
                 item.compressed_path if item.compressed_path and os.path.exists(item.compressed_path)
@@ -544,6 +535,12 @@ class FileProcessor:
                 else None
             )
             exists, size, same_content = await self._remote_file_matches(item, candidate)
+            if (
+                not same_content and item.compressed_path and os.path.exists(item.compressed_path)
+                and item.local_path and os.path.exists(item.local_path)
+                and candidate != item.local_path
+            ):
+                _, _, same_content = await self._remote_file_matches(item, item.local_path)
 
             if exists and size > 0 and same_content:
                 await self.db.record_skipped(
@@ -563,6 +560,21 @@ class FileProcessor:
                     f"но содержимое не подтверждено: {item.filename}"
                 )
 
+            # Reuse a previous compressed file only after checking the remote
+            # copy against both compressed and original content hashes.
+            if item.compressed_path and os.path.exists(item.compressed_path):
+                compressed_size = os.path.getsize(item.compressed_path)
+                if compressed_size > 0:
+                    logger.info(
+                        f"📦 Найден сжатый файл с прошлой попытки: "
+                        f"{item.filename} ({fmt_size(compressed_size)})"
+                    )
+                    item.file_size = compressed_size
+                    await self.qs._update_item(
+                        item, FileStatus.PENDING_UPLOAD, worker_id=worker_id
+                    )
+                    return True
+
             await self.qs._update_item(item, FileStatus.PENDING_DOWNLOAD, worker_id=worker_id)
             logger.info(f"🔍→📥 {item.filename}")
             return True
@@ -578,6 +590,12 @@ class FileProcessor:
                 item.local_path if item.local_path and os.path.exists(item.local_path) else None
             )
             exists, size, same_content = await self._remote_file_matches(item, local_candidate)
+            if (
+                not same_content and item.compressed_path and os.path.exists(item.compressed_path)
+                and item.local_path and os.path.exists(item.local_path)
+                and local_candidate != item.local_path
+            ):
+                _, _, same_content = await self._remote_file_matches(item, item.local_path)
             if exists and size > 0 and same_content:
                 logger.info(f"⏭️ Содержимое уже на диске, пропускаем скачивание: {item.filename}")
                 await self.db.update_file_state(item.chat_id, item.message_id, STATE_SKIPPED)
