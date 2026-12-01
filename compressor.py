@@ -165,28 +165,43 @@ class FFmpegRunner:
         
         logger.info(f"🛑 Остановка {len(processes)} процессов ffmpeg...")
         
-        for p in processes:
-            if p.returncode is None:
-                try:
-                    if os.name == 'posix':
-                        try:
-                            os.killpg(os.getpgid(p.pid), signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                    else:
-                        p.kill()
-                except Exception:
-                    pass
+        async def stop_owned_process(process: asyncio.subprocess.Process) -> None:
+            if process.returncode is not None:
+                return
+            try:
+                if os.name == 'posix':
+                    # Каждый ffmpeg запускается в собственной process group.
+                    # Завершаем только группу, созданную этим экземпляром приложения.
+                    os.killpg(process.pid, signal.SIGTERM)
+                else:
+                    process.terminate()
+            except ProcessLookupError:
+                pass
+            except Exception as exc:
+                logger.warning(f"Не удалось отправить SIGTERM процессу {process.pid}: {exc}")
+            
+            try:
+                await asyncio.wait_for(process.wait(), timeout=5.0)
+                return
+            except asyncio.TimeoutError:
+                pass
+            
+            try:
+                if os.name == 'posix':
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+            except ProcessLookupError:
+                pass
+            except Exception as exc:
+                logger.warning(f"Не удалось принудительно завершить процесс {process.pid}: {exc}")
+            try:
+                await process.wait()
+            except Exception:
+                pass
         
-        try:
-            subprocess.run(['pkill', '-9', '-f', 'ffmpeg'], timeout=5, capture_output=True)
-            subprocess.run(['pkill', '-9', '-f', 'cpulimit'], timeout=5, capture_output=True)
-            subprocess.run(['pkill', '-9', '-f', 'x265'], timeout=5, capture_output=True)
-            logger.info("🔪 Радикально убиты все процессы ffmpeg/cpulimit/x265")
-        except Exception:
-            pass
-        
-        logger.info("✅ Все процессы ffmpeg остановлены")
+        await asyncio.gather(*(stop_owned_process(p) for p in processes), return_exceptions=True)
+        logger.info("✅ Все отслеживаемые процессы ffmpeg остановлены")
     
     async def run(self, cmd: List[str], file_path: str, total_duration: float,
                   progress_callback: Optional[Callable] = None, timeout: Optional[float] = None) -> Tuple[int, str, str]:
