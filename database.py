@@ -21,7 +21,7 @@ import aiosqlite
 logger = logging.getLogger(__name__)
 
 DB_FILE: str = "backup.db"
-SCHEMA_VERSION: int = 4
+SCHEMA_VERSION: int = 5
 
 # ========== КОНСТАНТЫ СОСТОЯНИЙ ФАЙЛОВ ==========
 STATE_NEW: int = 0
@@ -42,7 +42,7 @@ STATUS_FAILED: str = "failed"
 # ========== СХЕМА БД ==========
 DB_SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS topics (chat_id INTEGER, topic_id INTEGER, topic_name TEXT, is_selected BOOLEAN DEFAULT 0, PRIMARY KEY (chat_id, topic_id));
-CREATE TABLE IF NOT EXISTS files (chat_id INTEGER, topic_id INTEGER, message_id INTEGER, filename TEXT, file_type TEXT, size INTEGER, state INTEGER DEFAULT 5, attempts INTEGER DEFAULT 0, last_error TEXT, file_id TEXT, dc_id INTEGER, timestamp REAL, md5 TEXT, PRIMARY KEY (chat_id, message_id));
+CREATE TABLE IF NOT EXISTS files (chat_id INTEGER, topic_id INTEGER, message_id INTEGER, filename TEXT, remote_filename TEXT, file_type TEXT, size INTEGER, state INTEGER DEFAULT 5, attempts INTEGER DEFAULT 0, last_error TEXT, file_id TEXT, dc_id INTEGER, timestamp REAL, md5 TEXT, PRIMARY KEY (chat_id, message_id));
 CREATE TABLE IF NOT EXISTS chat_names (chat_id INTEGER PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS queue_items (key TEXT PRIMARY KEY, chat_id INTEGER, message_id INTEGER, topic_id INTEGER, filename TEXT, remote_dir TEXT, local_path TEXT, compressed_path TEXT, file_size INTEGER, file_type TEXT, status TEXT DEFAULT 'pending_check', attempts INTEGER DEFAULT 0, max_attempts INTEGER DEFAULT 3, last_error TEXT, last_attempt_time REAL, created_at REAL, updated_at REAL, metadata TEXT, file_info TEXT);
 CREATE TABLE IF NOT EXISTS queue_processing (key TEXT PRIMARY KEY, worker_id INTEGER, worker_type TEXT, started_at REAL, updated_at REAL, FOREIGN KEY (key) REFERENCES queue_items(key) ON DELETE CASCADE);
@@ -229,7 +229,19 @@ class DatabaseManager:
             current_version = 4
             await self._db.execute("INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('schema_version', ?, ?)", (json.dumps(current_version), time.time()))
             await self._db.commit()
-        
+
+        if current_version < 5:
+            cursor = await self._db.execute("PRAGMA table_info(files)")
+            columns = {row['name'] for row in await cursor.fetchall()}
+            if 'remote_filename' not in columns:
+                await self._db.execute("ALTER TABLE files ADD COLUMN remote_filename TEXT")
+            current_version = 5
+            await self._db.execute(
+                "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('schema_version', ?, ?)",
+                (json.dumps(current_version), time.time())
+            )
+            await self._db.commit()
+
         logger.info(f"✅ Миграция схемы завершена (v{SCHEMA_VERSION})")
     
     async def init(self) -> None:
