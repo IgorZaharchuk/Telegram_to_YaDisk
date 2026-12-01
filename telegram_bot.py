@@ -342,8 +342,17 @@ async def _telegram_request(bot: Any, uid: int, action: str, text: str, msg_id: 
                 return msg_id
                 
         except asyncio.TimeoutError:
+            # A timed-out send may already have reached Telegram. Retrying it can
+            # create duplicate menu/status messages, so send only once.
+            if action == 'send':
+                logger.warning("Telegram send timed out; not retrying to avoid duplicate messages")
+                return 0
             if attempt < 2:
                 await asyncio.sleep(2 ** attempt)
+            else:
+                # An edit may have succeeded even if its response was lost.
+                # Keep the existing message ID instead of sending a duplicate.
+                return msg_id or 0
         except RetryAfter as e:
             _flood.handle_retry_after(e)
             if e.retry_after < 60:
@@ -382,7 +391,7 @@ async def safe_edit_or_send(bot: Any, uid: int, edit_id: Optional[int], text: st
 async def safe_edit(bot: Any, uid: int, msg_id: int, text: str, kb: Optional[InlineKeyboardMarkup] = None,
                     is_user_action: bool = False) -> bool:
     """Безопасно редактирует сообщение."""
-    return await _telegram_request(bot, uid, 'edit', text, msg_id, kb, 'HTML', 10.0, is_user_action) is not None
+    return bool(await _telegram_request(bot, uid, 'edit', text, msg_id, kb, 'HTML', 10.0, is_user_action))
 
 
 async def send_temp_message(bot: Any, uid: int, text: str, delay: int = 3, kb: Optional[InlineKeyboardMarkup] = None) -> None:
