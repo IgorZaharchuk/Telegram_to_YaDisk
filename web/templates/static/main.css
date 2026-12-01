@@ -160,3 +160,26 @@ a .btn,a.btn{text-decoration:none}
     table{font-size:13px}
     th{font-size:12px}
 }
+/* Standalone controls view; scoped to avoid changing the main panel. */
+.controls-page{background:#1a1a2e;color:#eee;font-size:18px;font-weight:600;padding:10px}
+.controls-page .controls-toolbar{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.controls-page .inline-form{display:inline}
+.controls-page .btn{display:inline-block;padding:8px 16px;border:0;border-radius:6px;cursor:pointer;font-size:18px;font-weight:600;text-decoration:none;margin:2px}
+.controls-page .btn-green{background:#00b894;color:#fff}
+.controls-page .btn-red{background:#e17055;color:#fff}
+.controls-page .btn:disabled{opacity:.4;cursor:not-allowed}
+.controls-page .active-item{background:#1a2744;padding:6px 10px;border-radius:6px;border-left:3px solid #e94560;margin:4px 0}
+.controls-page .active-item.download{border-left-color:#00b894}
+.controls-page .active-item.compress{border-left-color:#fdcb6e}
+.controls-page .active-item.upload{border-left-color:#74b9ff}
+.controls-page .progress-bar{height:6px;background:#0f3460;border-radius:3px;margin:3px 0}
+.controls-page .progress-fill{height:100%;border-radius:3px}
+.controls-page .progress-fill.download{background:#00b894}
+.controls-page .progress-fill.compress{background:#fdcb6e}
+.controls-page .progress-fill.upload{background:#74b9ff}
+.controls-page .status-dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:3px}
+.controls-page .status-dot.running{background:#00ff88;box-shadow:0 0 6px #00ff88}
+.controls-page .status-dot.stopped{background:#ff4444}
+.controls-page .controls-heartbeat,.controls-page .active-progress-label{font-size:14px;color:#8892b0}
+.controls-page .active-filename{font-size:16px;font-weight:bold}
+.controls-page .scan-progress-item{font-size:11px;margin:4px 0}
