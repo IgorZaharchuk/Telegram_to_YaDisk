@@ -1073,10 +1073,11 @@ class DatabaseManager:
 
     async def get_chat_ids(self) -> List[int]:
         """Возвращает актуальный список ID чатов."""
-        chat_ids = await self._get_setting_value('chat_ids', [])
+        raw_chat_ids = await self._get_setting_value('chat_ids', [])
+        chat_ids = raw_chat_ids if isinstance(raw_chat_ids, list) else []
         seen: Set[int] = set()
         unique_ids: List[int] = []
-        for value in chat_ids if isinstance(chat_ids, list) else []:
+        for value in chat_ids:
             try:
                 chat_id = int(value)
             except (TypeError, ValueError):
@@ -1084,8 +1085,8 @@ class DatabaseManager:
             if chat_id not in seen:
                 seen.add(chat_id)
                 unique_ids.append(chat_id)
-        if len(unique_ids) != len(chat_ids):
-            logger.warning("Обнаружены некорректные или повторяющиеся chat_ids: %s", chat_ids)
+        if not isinstance(raw_chat_ids, list) or len(unique_ids) != len(chat_ids):
+            logger.warning("Обнаружены некорректные или повторяющиеся chat_ids: %s", raw_chat_ids)
             self._cache['chat_ids'] = unique_ids
             await self._save_key('chat_ids', unique_ids)
         return unique_ids
