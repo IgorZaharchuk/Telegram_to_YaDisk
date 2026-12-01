@@ -2096,6 +2096,9 @@ class CallbackRouter:
     
     def _register(self) -> None:
         """Регистрирует обработчики."""
+        async def noop(*args: Any) -> None:
+            return None
+
         self.routes.update({
             "main": lambda c, b, u, a, e, ctx: show_main(u, b, e),
             "stats": lambda c, b, u, a, e, ctx: show_stats(u, b, e),
@@ -2108,7 +2111,7 @@ class CallbackRouter:
             "logs": lambda c, b, u, a, e, ctx: show_logs(u, b, 1, e),
             "logs_refresh": lambda c, b, u, a, e, ctx: show_logs(u, b, 1, e),
             "logs_page": lambda c, b, u, a, e, ctx: show_logs(u, b, int(a[0]), e),
-            "noop": lambda *a: None,
+            "noop": noop,
             "backup_start": lambda c, b, u, a, e, ctx: handle_backup_start(u, b, e, c),
             "backup_stop": lambda c, b, u, a, e, ctx: handle_backup_stop(u, b, e, c),
             "force_kill": lambda c, b, u, a, e, ctx: handle_force_kill(u, b, e, c),
@@ -2287,7 +2290,6 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     edit_id = q.message.message_id
     await _bot_state.set_msg(uid, edit_id)
     _bot_state._last_user_action = time.time()
-    invalidate_bot_status_cache()
 
     try:
         await q.answer()
