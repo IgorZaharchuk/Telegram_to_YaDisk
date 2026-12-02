@@ -116,6 +116,57 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         operation.assert_not_awaited()
         self.assertNotIn("COMMIT", connection.calls)
 
+    async def test_reselecting_uploaded_or_skipped_file_resets_queue_and_cache(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE files (
+                chat_id INTEGER, message_id INTEGER, state INTEGER, md5 TEXT,
+                PRIMARY KEY (chat_id, message_id)
+            );
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, status TEXT, attempts INTEGER,
+                last_error TEXT, last_attempt_time REAL,
+                local_path TEXT, compressed_path TEXT, updated_at REAL
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            INSERT INTO files VALUES (10, 101, 2, 'uploaded-md5');
+            INSERT INTO files VALUES (10, 102, 3, 'skipped-md5');
+            INSERT INTO queue_items VALUES
+                ('10:101', 'completed', 2, NULL, 123, '/tmp/old-101', '/tmp/old-101-c', 123),
+                ('10:102', 'completed', 1, NULL, 123, '/tmp/old-102', '/tmp/old-102-c', 123);
+            INSERT INTO queue_retry VALUES ('10:101');
+            INSERT INTO queue_retry VALUES ('10:102');
+        """)
+        manager = self.make_manager(connection)
+
+        try:
+            self.assertEqual(await manager.toggle_file_selected(10, 1, 101), database.STATE_SELECTED)
+            self.assertEqual(await manager.toggle_file_selected(10, 1, 102), database.STATE_SELECTED)
+
+            cursor = await connection.execute(
+                "SELECT message_id, state, md5 FROM files ORDER BY message_id"
+            )
+            self.assertEqual(
+                [tuple(row) for row in await cursor.fetchall()],
+                [(101, database.STATE_SELECTED, None), (102, database.STATE_SELECTED, None)],
+            )
+            cursor = await connection.execute(
+                "SELECT key, status, attempts, last_error, local_path, compressed_path "
+                "FROM queue_items ORDER BY key"
+            )
+            self.assertEqual(
+                [tuple(row) for row in await cursor.fetchall()],
+                [
+                    ('10:101', database.STATUS_PENDING_CHECK, 0, None, '', ''),
+                    ('10:102', database.STATUS_PENDING_CHECK, 0, None, '', ''),
+                ],
+            )
+            cursor = await connection.execute("SELECT COUNT(*) FROM queue_retry")
+            self.assertEqual((await cursor.fetchone())[0], 0)
+        finally:
+            await connection.close()
+
     async def test_commit_failure_rolls_back_and_propagates(self):
         connection = FakeConnection(fail_commit=True)
         manager = self.make_manager(connection)
