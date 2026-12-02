@@ -1367,7 +1367,7 @@ def _backup_root_path():
     root = str(configured_root or YA_BASE_PATH or '/tg_backup').strip()
     if not root.startswith('/'):
         root = '/' + root
-    root = root.rstrip('/') or '/tg_backup'
+    root = root.rstrip('/') or '/'
     parts = root.split('/')
     if any(part in ('.', '..') for part in parts) or any(
         ord(char) < 32 for char in root
@@ -1393,13 +1393,18 @@ def _is_within_backup_disk_path(path):
     parts = normalized.split('/')
     if any(part in ('.', '..') for part in parts) or any(ord(char) < 32 for char in normalized):
         return False
+    if root == '/':
+        return True
     return normalized == root or normalized.startswith(root + '/')
 
 def _is_safe_backup_disk_path(path):
     if not isinstance(path, str) or len(path) > 1024:
         return False
     root = _backup_root_path()
-    if not path.startswith(root + '/'):
+    if root == '/':
+        if not path.startswith('/') or path == '/':
+            return False
+    elif not path.startswith(root + '/'):
         return False
     parts = path.split('/')
     root_parts = [part for part in root.split('/') if part]
