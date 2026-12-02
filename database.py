@@ -21,7 +21,7 @@ import aiosqlite
 
 logger = logging.getLogger(__name__)
 
-DB_FILE: str = "backup.db"
+DB_FILE: str = os.getenv("TG2YA_DB_PATH", str(Path(__file__).resolve().with_name("backup.db")))
 SCHEMA_VERSION: int = 5
 
 # ========== КОНСТАНТЫ СОСТОЯНИЙ ФАЙЛОВ ==========
