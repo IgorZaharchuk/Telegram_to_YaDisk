@@ -180,17 +180,35 @@ class ShutdownManager:
         logger.info(f"🛑 Запрошено завершение: {reason}")
         self._event.set()
 
-        if 'queue_system' in self._components:
-            await self._components['queue_system'].stop()
-        if 'comp' in self._components:
-            await self._components['comp'].shutdown()
-        if 'tg' in self._components:
-            await self._components['tg'].disconnect()
-        if 'ya' in self._components:
-            await self._components['ya'].disconnect()
+        # A failure in one component must not prevent the remaining services
+        # from being closed. In particular, keep Telegram/Yandex cleanup running
+        # even if a worker pool or FFmpeg shutdown has already failed.
+        shutdown_steps = (
+            ('queue_system', 'stop'),
+            ('comp', 'shutdown'),
+            ('tg', 'disconnect'),
+            ('ya', 'disconnect'),
+        )
+        failures = []
+        for component_name, method_name in shutdown_steps:
+            component = self._components.get(component_name)
+            if component is None:
+                continue
+            try:
+                await getattr(component, method_name)()
+            except Exception:
+                failures.append(component_name)
+                logger.exception(
+                    "Ошибка при остановке компонента %s", component_name
+                )
 
-        
-        logger.info("✅ Все компоненты остановлены")
+        if failures:
+            logger.error(
+                "⚠️ Завершение выполнено с ошибками компонентов: %s",
+                ", ".join(failures)
+            )
+        else:
+            logger.info("✅ Все компоненты остановлены")
 
     def is_requested(self) -> bool:
         """Проверяет, запрошено ли завершение."""
