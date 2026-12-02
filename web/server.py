@@ -658,8 +658,8 @@ def topic_files(chat_id, topic_id):
         query += " AND state=?"
         params.append(state_map[status_filter])
     elif status_filter == 'unuploaded':
-        query += " AND state IN (?,?,?,?)"
-        params.extend([STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_SKIPPED])
+        query += " AND state IN (?,?,?)"
+        params.extend([STATE_UNLOADED, STATE_NEW, STATE_ERROR])
     
     sort_map = {'date': 'timestamp', 'name': 'filename', 'size': 'size'}
     order = 'DESC' if sort_order == 'desc' else 'ASC'
@@ -1182,7 +1182,7 @@ def select_new_files(chat_id, topic_id):
 def _select_topic_files(chat_id, topic_id, include_uploaded):
     """Atomically select eligible files and reset terminal queue records."""
     conn = get_db()
-    states = [STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_SKIPPED]
+    states = [STATE_UNLOADED, STATE_NEW, STATE_ERROR]
     if include_uploaded:
         states.append(STATE_UPLOADED)
     placeholders = ", ".join("?" for _ in states)
