@@ -130,6 +130,13 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await manager.discard_queue_item_if_unselected(
                 10, 101, "10:101", "worker-a"
             ))
+            self.assertTrue(await manager.discard_queue_item_if_unselected(
+                10, 101, "10:101", "worker-b"
+            ))
+            cursor = await connection.execute(
+                "SELECT COUNT(*) FROM queue_items WHERE key='10:101'"
+            )
+            self.assertEqual((await cursor.fetchone())[0], 1)
             # A deselected file is not deleted by a worker that lost ownership.
             self.assertTrue(await manager.discard_queue_item_if_unselected(
                 10, 102, "10:102", "worker-a"
