@@ -256,6 +256,86 @@ class WebSecurityTests(unittest.TestCase):
             self.assertEqual(file_md5s, [(None,), (None,)])
             self.assertEqual(retry_count, 0)
 
+    def test_select_unuploaded_reselects_terminal_files_and_resets_queue(self):
+        with tempfile.NamedTemporaryFile(suffix=".sqlite3") as database_file:
+            connection = sqlite3.connect(database_file.name)
+            try:
+                connection.executescript("""
+                    CREATE TABLE files (
+                        chat_id INTEGER NOT NULL,
+                        message_id INTEGER NOT NULL,
+                        topic_id INTEGER NOT NULL,
+                        state INTEGER NOT NULL,
+                        md5 TEXT,
+                        PRIMARY KEY (chat_id, message_id)
+                    );
+                    CREATE TABLE queue_items (
+                        key TEXT PRIMARY KEY,
+                        chat_id INTEGER NOT NULL,
+                        topic_id INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        attempts INTEGER DEFAULT 0,
+                        last_error TEXT,
+                        last_attempt_time REAL,
+                        updated_at REAL,
+                        local_path TEXT DEFAULT '',
+                        compressed_path TEXT DEFAULT ''
+                    );
+                    CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+                    CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, errors INTEGER DEFAULT 0);
+                    INSERT INTO files VALUES
+                        (123, 10, 7, 0, NULL),
+                        (123, 20, 7, 1, NULL),
+                        (123, 30, 7, 4, NULL),
+                        (123, 40, 7, 2, 'uploaded-md5'),
+                        (123, 50, 7, 3, 'skipped-md5');
+                    INSERT INTO queue_items VALUES
+                        ('123:30', 123, 7, 'failed', 3, 'old error', 10, 10, '/tmp/error', ''),
+                        ('123:40', 123, 7, 'completed', 2, 'old error', 20, 20, '/tmp/uploaded', '/tmp/compressed-1'),
+                        ('123:50', 123, 7, 'completed', 4, 'old error', 30, 30, '/tmp/skipped', '/tmp/compressed-2');
+                    INSERT INTO queue_retry VALUES ('123:30'), ('123:40'), ('123:50');
+                    INSERT INTO chat_stats VALUES (123, 1);
+                """)
+                connection.commit()
+            finally:
+                connection.close()
+
+            with patch.object(web_server, "DB_PATH", database_file.name):
+                response = self.client.post(
+                    "/backup/topic/123/7/select_unuploaded",
+                    headers={"Origin": "http://localhost"},
+                )
+
+            self.assertEqual(response.status_code, 302)
+            connection = sqlite3.connect(database_file.name)
+            try:
+                states = connection.execute(
+                    "SELECT message_id, state, md5 FROM files ORDER BY message_id"
+                ).fetchall()
+                queue_items = connection.execute(
+                    "SELECT key, status, attempts, last_error, last_attempt_time, "
+                    "local_path, compressed_path FROM queue_items ORDER BY key"
+                ).fetchall()
+                retries = connection.execute("SELECT COUNT(*) FROM queue_retry").fetchone()[0]
+                errors = connection.execute("SELECT errors FROM chat_stats WHERE chat_id=123").fetchone()[0]
+            finally:
+                connection.close()
+
+            self.assertEqual(states, [
+                (10, web_server.STATE_SELECTED, None),
+                (20, web_server.STATE_SELECTED, None),
+                (30, web_server.STATE_SELECTED, None),
+                (40, web_server.STATE_SELECTED, None),
+                (50, web_server.STATE_SELECTED, None),
+            ])
+            self.assertEqual(queue_items, [
+                ("123:30", web_server.STATUS_PENDING_CHECK, 0, None, None, "/tmp/error", ""),
+                ("123:40", web_server.STATUS_PENDING_CHECK, 0, None, None, "", ""),
+                ("123:50", web_server.STATUS_PENDING_CHECK, 0, None, None, "", ""),
+            ])
+            self.assertEqual(retries, 0)
+            self.assertEqual(errors, 0)
+
     def test_chat_ids_setting_is_normalized_before_web_iteration(self):
         cases = (
             ('["123", 123, "bad", null, 456]', [123, 456]),
