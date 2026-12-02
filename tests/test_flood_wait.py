@@ -326,8 +326,10 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
         uid = 987654321
         await _bot_state.set_msg(uid, 55)
         try:
-            with patch("telegram_bot._user_limiter", FakeLimiter()), patch(
-                "telegram_bot._flood", FakeFlood()
+            with (
+                patch("telegram_bot._user_limiter", FakeLimiter()),
+                patch("telegram_bot._watcher_limiter", FakeLimiter()),
+                patch("telegram_bot._flood", FakeFlood()),
             ):
                 result = await safe_edit(bot, uid, 55, "replacement")
 
