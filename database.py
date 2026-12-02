@@ -652,7 +652,15 @@ class DatabaseManager:
         """Выбирает тему для загрузки."""
         async def op(db: aiosqlite.Connection) -> None:
             await db.execute("UPDATE topics SET is_selected = 1 WHERE chat_id = ? AND topic_id = ?", (chat_id, topic_id))
-            await db.execute("UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state NOT IN (?, ?, ?)", (STATE_SELECTED, chat_id, topic_id, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR))
+            await db.execute("UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state != ?", (STATE_SELECTED, chat_id, topic_id, STATE_ERROR))
+            now = time.time()
+            await db.execute("DELETE FROM queue_retry WHERE key IN (SELECT key FROM queue_items WHERE chat_id = ? AND topic_id = ?)", (chat_id, topic_id))
+            await db.execute(
+                """UPDATE queue_items SET status = ?, attempts = 0, last_error = NULL,
+                   last_attempt_time = NULL, updated_at = ?
+                   WHERE chat_id = ? AND topic_id = ? AND status IN (?, ?)""",
+                (STATUS_PENDING_CHECK, now, chat_id, topic_id, STATUS_FAILED, STATUS_COMPLETED)
+            )
         await self._with_transaction(op)
     
     async def deselect_topic(self, chat_id: int, topic_id: int) -> None:
@@ -676,19 +684,15 @@ class DatabaseManager:
             if not row:
                 return -1
             current: int = row['state']
-            if current in (STATE_UNLOADED, STATE_NEW, STATE_ERROR):
+            if current in (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED):
                 new: int = STATE_SELECTED
-                if current == STATE_ERROR:
+                if current in (STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED):
                     key = f"{chat_id}:{message_id}"
-                    await db.execute(
-                        "DELETE FROM queue_retry WHERE key = ? AND EXISTS "
-                        "(SELECT 1 FROM queue_items WHERE key = ? AND status = ?)",
-                        (key, key, STATUS_FAILED)
-                    )
+                    await db.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
                     await db.execute(
                         "UPDATE queue_items SET status = ?, attempts = 0, last_error = NULL, "
-                        "last_attempt_time = NULL, updated_at = ? WHERE key = ? AND status = ?",
-                        (STATUS_PENDING_CHECK, time.time(), key, STATUS_FAILED)
+                        "last_attempt_time = NULL, updated_at = ? WHERE key = ? AND status IN (?, ?)",
+                        (STATUS_PENDING_CHECK, time.time(), key, STATUS_FAILED, STATUS_COMPLETED)
                     )
             elif current == STATE_SELECTED:
                 new = STATE_UNLOADED
@@ -706,19 +710,24 @@ class DatabaseManager:
                 (chat_id, topic_id, STATE_ERROR)
             )
             error_ids = [row["message_id"] for row in await cursor.fetchall()]
+            terminal_cursor = await db.execute(
+                "SELECT message_id FROM files WHERE chat_id = ? AND topic_id = ? AND state IN (?, ?)",
+                (chat_id, topic_id, STATE_UPLOADED, STATE_SKIPPED)
+            )
+            terminal_ids = [row["message_id"] for row in await terminal_cursor.fetchall()]
             cursor = await db.execute(
-                "UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state IN (?, ?, ?)",
-                (STATE_SELECTED, chat_id, topic_id, STATE_UNLOADED, STATE_NEW, STATE_ERROR)
+                "UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state IN (?, ?, ?, ?, ?)",
+                (STATE_SELECTED, chat_id, topic_id, STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED)
             )
             count = cursor.rowcount
             now = time.time()
-            for message_id in error_ids:
+            for message_id in error_ids + terminal_ids:
                 key = f"{chat_id}:{message_id}"
                 await db.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
                 await db.execute(
                     "UPDATE queue_items SET status = ?, attempts = 0, last_error = NULL, "
-                    "last_attempt_time = NULL, updated_at = ? WHERE key = ? AND status = ?",
-                    (STATUS_PENDING_CHECK, now, key, STATUS_FAILED)
+                    "last_attempt_time = NULL, updated_at = ? WHERE key = ? AND status IN (?, ?)",
+                    (STATUS_PENDING_CHECK, now, key, STATUS_FAILED, STATUS_COMPLETED)
                 )
             if error_ids:
                 await db.execute(
