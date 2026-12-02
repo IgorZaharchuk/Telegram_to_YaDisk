@@ -321,6 +321,12 @@ class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
             chat_id=1, message_id=2, filename="video.mp4",
             remote_dir="/backup/chat", status=FileStatus.PENDING_DOWNLOAD
         )
+        connection.execute(
+            "INSERT INTO queue_processing VALUES (?, ?)", (item.key, "worker-1")
+        )
+        connection.execute("INSERT INTO active_progress VALUES (?)", (item.key,))
+        connection.commit()
+
         async def cancelled():
             raise asyncio.CancelledError
 
@@ -369,9 +375,14 @@ class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
             chat_id=1, message_id=2, filename="video.mp4",
             remote_dir="/backup/chat", status=FileStatus.PENDING_CHECK
         )
+        connection.execute(
+            "INSERT INTO queue_processing VALUES (?, ?)", (item.key, "worker-2")
+        )
+        connection.execute("INSERT INTO active_progress VALUES (?)", (item.key,))
+        connection.commit()
         await queue._release_cancelled_claim(item, "worker-1")
         self.assertEqual(
-            connection.execute("SELECT worker_id FROM queue_processing").fetchone()[0],
+            connection.execute("SELECT worker_id FROM queue_processing WHERE key = ?", (item.key,)).fetchone()[0],
             "worker-2"
         )
         self.assertEqual(
