@@ -282,10 +282,6 @@ class CrashRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(queue.db.committed)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_worker_releases_owned_claim_and_progress_atomically(self):
         connection = sqlite3.connect(":memory:")
@@ -385,3 +381,8 @@ class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
             connection.execute("SELECT COUNT(*) FROM active_progress").fetchone()[0], 1
         )
         connection.close()
+
+
+
+if __name__ == "__main__":
+    unittest.main()
