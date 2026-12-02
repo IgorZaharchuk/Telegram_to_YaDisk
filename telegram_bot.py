@@ -426,7 +426,7 @@ async def _telegram_request(bot: Any, uid: int, action: str, text: str, msg_id: 
         except BadRequest as e:
             if "Message is not modified" in str(e):
                 return msg_id if action == 'edit' else 0
-            if action == 'edit' and "message to edit not found" in str(e):
+            if action == 'edit' and "message to edit not found" in str(e).lower():
                 await _bot_state.pop_msg(uid)
                 new_msg_id = await _telegram_request(
                     bot, uid, 'send', text, None, kb, parse_mode, timeout, is_user_action
