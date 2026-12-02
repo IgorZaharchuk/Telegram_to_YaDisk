@@ -1797,9 +1797,11 @@ class DatabaseManager:
             if max_updated > 0 and now_ts - max_updated > 300:
                 paused = True
         selected_snapshot: Any = await self.get_app_state('selected_snapshot', 0)
-        chat_ids: List[int] = self._cache.get('chat_ids', [])
-        windows: List[dict] = self._cache.get('windows', [])
-        auto_enabled: bool = self._cache.get('auto_backup_enabled', False)
+        # The web panel updates settings directly in SQLite. Refresh these
+        # values here instead of reporting the potentially stale startup cache.
+        chat_ids: List[int] = await self.get_chat_ids()
+        windows: List[dict] = await self.get_windows()
+        auto_enabled: bool = await self.is_auto_enabled()
         chat_names: Dict[str, str] = {str(cid): await self.get_chat_name(cid) for cid in chat_ids}
         topics_status: Dict[str, List[dict]] = {str(cid): await self.get_chat_topics_status(cid) for cid in chat_ids}
         active_files: List[dict] = []
