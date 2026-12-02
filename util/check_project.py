@@ -28,6 +28,29 @@ def print_colored(text: str, color: str = '', bold: bool = False) -> None:
     except Exception:
         print(text)
 
+def is_env_configured(values: dict[str, str]) -> bool:
+    """Check only credentials required by the backup worker; bot access is optional."""
+    required = ("API_ID", "API_HASH", "YA_DISK_TOKEN")
+    placeholder_prefixes = (
+        "your_", "your-", "change_me", "replace",
+        "ваш_", "ваша_", "ваш-", "ваша-",
+    )
+    for key in required:
+        value = values.get(key, "").strip()
+        if not value or value.lower().startswith(placeholder_prefixes):
+            return False
+
+    if values["API_ID"] == "12345678":
+        return False
+    if values["API_HASH"] == "a1b2c3d4e5f6g7h8i9j0":
+        return False
+    try:
+        int(values["API_ID"])
+    except ValueError:
+        return False
+    return True
+
+
 def main() -> None:
     """Главная функция проверки"""
     try:
@@ -117,15 +140,7 @@ def main() -> None:
                             if '=' in line and not line.lstrip().startswith('#'):
                                 key, value = line.split('=', 1)
                                 values[key.strip()] = value.strip().strip('"').strip("'")
-                        required = ('API_ID', 'API_HASH', 'BOT_TOKEN', 'YA_DISK_TOKEN')
-                        configured = all(
-                            values.get(key) and not values[key].lower().startswith(('your_', 'your-', 'change_me', 'replace'))
-                            for key in required
-                        )
-                        try:
-                            int(values.get('API_ID', ''))
-                        except ValueError:
-                            configured = False
+                        configured = is_env_configured(values)
                         if configured:
                             status = f"✅ {file:30} {description:20} ({size:6} bytes) - настроен"
                         else:
