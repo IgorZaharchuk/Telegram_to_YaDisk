@@ -345,13 +345,13 @@ class FileProcessor:
         return chat_name, topic_name
 
     async def _discard_if_unselected(self, item: QueueItem, worker_id: str) -> bool:
-        """Удаляет задание, если пользователь снял выбор до текущего этапа."""
-        state = await self.db.get_file_state(item.chat_id, item.message_id)
-        if state == STATE_SELECTED:
-            return False
-        await self.qs._complete_item(item, worker_id)
-        logger.info("⏭️ Задание отменено: файл больше не выбран (%s)", item.filename)
-        return True
+        """Атомарно завершает задание, если файл больше не выбран."""
+        discarded = await self.db.discard_queue_item_if_unselected(
+            item.chat_id, item.message_id, item.key, worker_id
+        )
+        if discarded:
+            logger.info("⏭️ Задание отменено или уже потеряло владельца: %s", item.filename)
+        return discarded
 
     async def _ensure_message_scoped_paths(self, item: QueueItem) -> bool:
         """Мигрирует незавершённые задания со старых общих локальных путей."""
