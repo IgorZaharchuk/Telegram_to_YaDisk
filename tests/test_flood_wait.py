@@ -320,7 +320,7 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
 
             async def edit_message_text(self, **kwargs):
                 self.edit_calls += 1
-                raise BadRequest("Message to edit not found")
+                raise request_globals["BadRequest"]("Message to edit not found")
 
             async def send_message(self, **kwargs):
                 self.send_calls += 1
@@ -331,6 +331,7 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
         # avoids resolving a second module object through a string patch target.
         request_globals = _telegram_request.__globals__
         self.assertIs(safe_edit.__globals__, request_globals)
+        self.assertIs(request_globals["BadRequest"], BadRequest)
         uid = 987654321
         await _bot_state.set_msg(uid, 55)
         try:
