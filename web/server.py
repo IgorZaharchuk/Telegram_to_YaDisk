@@ -1036,10 +1036,52 @@ def refresh_all_cache():
 def select_topic(chat_id, topic_id):
     chat_id = int(chat_id)
     conn = get_db()
-    conn.execute("UPDATE topics SET is_selected=1 WHERE chat_id=? AND topic_id=?", (chat_id, topic_id))
-    conn.execute("UPDATE files SET state=? WHERE chat_id=? AND topic_id=? AND state NOT IN (?,?,?)", (STATE_SELECTED, chat_id, topic_id, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR))
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "UPDATE topics SET is_selected=1 WHERE chat_id=? AND topic_id=?",
+            (chat_id, topic_id)
+        )
+        terminal_cursor = conn.execute(
+            "SELECT message_id FROM files WHERE chat_id=? AND topic_id=? AND state IN (?, ?)",
+            (chat_id, topic_id, STATE_UPLOADED, STATE_SKIPPED)
+        )
+        terminal_ids = [row["message_id"] for row in terminal_cursor.fetchall()]
+        conn.execute(
+            "UPDATE files SET state=? WHERE chat_id=? AND topic_id=? AND state != ?",
+            (STATE_SELECTED, chat_id, topic_id, STATE_ERROR)
+        )
+        conn.execute(
+            """DELETE FROM queue_retry
+               WHERE key IN (
+                   SELECT key FROM queue_items WHERE chat_id=? AND topic_id=?
+               )""",
+            (chat_id, topic_id)
+        )
+        conn.execute(
+            """UPDATE queue_items
+               SET status=?, attempts=0, last_error=NULL,
+                   last_attempt_time=NULL, updated_at=?
+               WHERE chat_id=? AND topic_id=? AND status IN (?, ?)""",
+            (STATUS_PENDING_CHECK, time.time(), chat_id, topic_id,
+             STATUS_FAILED, STATUS_COMPLETED)
+        )
+        for message_id in terminal_ids:
+            key = f"{chat_id}:{message_id}"
+            conn.execute(
+                "UPDATE files SET md5=NULL WHERE chat_id=? AND message_id=?",
+                (chat_id, message_id)
+            )
+            conn.execute(
+                "UPDATE queue_items SET local_path='', compressed_path='' WHERE key=?",
+                (key,)
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
     return redirect(url_for('backup.chat_detail', chat_id=chat_id))
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/deselect', methods=['POST'])
