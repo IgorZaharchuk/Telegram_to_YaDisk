@@ -3,7 +3,7 @@ import json
 import sqlite3
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import aiosqlite
 import database
@@ -46,7 +46,7 @@ class ScheduleTimeValidationTests(unittest.TestCase):
 class MainProcessStatusTests(unittest.TestCase):
     def test_status_uses_configured_json_pid_record(self):
         with patch.dict("os.environ", {"TG2YA_PID_FILE": "/tmp/tg2ya-test.pid"}):
-            with unittest.mock.patch(
+            with patch(
                 "process_control.get_owned_main_pid", return_value=12345
             ) as get_owned:
                 self.assertTrue(database._is_main_process_alive())
@@ -55,7 +55,7 @@ class MainProcessStatusTests(unittest.TestCase):
         self.assertEqual(Path(args[1]).name, "main.py")
 
     def test_status_reports_missing_or_unowned_process(self):
-        with unittest.mock.patch(
+        with patch(
             "process_control.get_owned_main_pid", return_value=None
         ):
             self.assertFalse(database._is_main_process_alive())
