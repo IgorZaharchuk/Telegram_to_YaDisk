@@ -1379,13 +1379,45 @@ class QueueSystem:
             logger.warning("⚠️ Яндекс.Диск отвалился, переподключаю...")
             await self.ya.reconnect()
 
+    async def _release_cancelled_claim(self, item: QueueItem, worker_id: str) -> None:
+        """Atomically release a cancelled worker's claim and progress, if still owned."""
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT worker_id FROM queue_processing WHERE key = ?", (item.key,)
+            )
+            row = await cursor.fetchone()
+            if not row or row['worker_id'] != worker_id:
+                return
+            await db_conn.execute(
+                "DELETE FROM active_progress WHERE key = ?", (item.key,)
+            )
+            await db_conn.execute(
+                "DELETE FROM queue_processing WHERE key = ? AND worker_id = ?",
+                (item.key, worker_id)
+            )
+        await self.db._with_transaction(op)
+
+    async def _run_claimed(
+        self, item: QueueItem, worker_id: str, operation, cleanup_partial: bool = False
+    ) -> bool:
+        """Run one claimed item and release its claim if the worker is cancelled."""
+        try:
+            return await operation()
+        except asyncio.CancelledError:
+            if cleanup_partial:
+                await self.processor.cleanup_partial(item)
+            await self._release_cancelled_claim(item, worker_id)
+            raise
+
     async def _run_check_worker(self, worker_id: str) -> bool:
         """Одноразовый воркер проверки существования на Яндекс.Диске."""
         await self._ensure_ya_connected()
         item = await self._get_next_atomic(FileStatus.PENDING_CHECK, worker_id, 'check')
         if not item:
             return False
-        return await self.processor.check(item, worker_id)
+        return await self._run_claimed(
+            item, worker_id, lambda: self.processor.check(item, worker_id)
+        )
 
     async def _run_download_worker(self, worker_id: str) -> bool:
         """Одноразовый воркер скачивания из Telegram."""
@@ -1394,11 +1426,10 @@ class QueueSystem:
         if not item:
             return False
 
-        try:
-            return await self.processor.download(item, worker_id)
-        except asyncio.CancelledError:
-            await self.processor.cleanup_partial(item)
-            raise
+        return await self._run_claimed(
+            item, worker_id, lambda: self.processor.download(item, worker_id),
+            cleanup_partial=True
+        )
 
     async def _run_compress_photo_worker(self, worker_id: str) -> bool:
         """Одноразовый воркер сжатия фото."""
@@ -1407,7 +1438,9 @@ class QueueSystem:
         )
         if not item:
             return False
-        return await self.processor.compress(item, worker_id)
+        return await self._run_claimed(
+            item, worker_id, lambda: self.processor.compress(item, worker_id)
+        )
 
     async def _run_compress_video_worker(self, worker_id: str) -> bool:
         """Одноразовый воркер сжатия видео."""
@@ -1425,11 +1458,14 @@ class QueueSystem:
         if not item:
             return False
 
-        if await self.processor.upload(item, worker_id):
-            await self._complete_item(item, worker_id)
-            await self.processor.cleanup(item)
-            return True
-        return False
+        async def process_upload():
+            if await self.processor.upload(item, worker_id):
+                await self._complete_item(item, worker_id)
+                await self.processor.cleanup(item)
+                return True
+            return False
+
+        return await self._run_claimed(item, worker_id, process_upload)
 
     # =========================================================================
     # ВОССТАНОВЛЕНИЕ ПОСЛЕ КРАША
