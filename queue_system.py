@@ -1297,6 +1297,16 @@ class QueueSystem:
                 row = await cursor.fetchone()
                 if not row or row['worker_id'] != worker_id:
                     return  # Владелец отсутствует или изменился
+            state_cursor = await db_conn.execute(
+                "SELECT state FROM files WHERE chat_id = ? AND message_id = ?",
+                (item.chat_id, item.message_id)
+            )
+            state_row = await state_cursor.fetchone()
+            if not state_row or state_row['state'] != STATE_SELECTED:
+                # A deselection during processing wins over a later stage error.
+                for table in ('queue_retry', 'active_progress', 'queue_processing', 'queue_items'):
+                    await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (item.key,))
+                return
             await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (item.key,))
             await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (item.key,))
             await db_conn.execute("DELETE FROM queue_processing WHERE key = ?", (item.key,))
