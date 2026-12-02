@@ -62,7 +62,7 @@ class ScanReconciliationTests(unittest.IsolatedAsyncioTestCase):
             ('a.jpg', 'photo', STATE_UPLOADED, 'old-file-id', 'a' * 32, 'a.jpg')
         )
         self.connection.execute(
-            'INSERT INTO queue_items (key, chat_id, topic_id, remote_dir, filename, file_type, file_size, file_info, metadata, local_path, compressed_path, status, attempts) VALUES (?, 1, 0, ?, ?, 'photo', 100, ?, ?, ?, ?, ?, 2)',
+            "INSERT INTO queue_items (key, chat_id, topic_id, remote_dir, filename, file_type, file_size, file_info, metadata, local_path, compressed_path, status, attempts) VALUES (?, 1, 0, ?, ?, 'photo', 100, ?, ?, ?, ?, ?, 2)",
             ('1:7', '/backup/chat/old-topic', 'a.jpg', '{}', '{"topic_id": 0}', '/downloads/old.jpg', '/downloads/old_compressed.jpg', 'failed')
         )
         self.connection.execute('INSERT INTO queue_retry VALUES (?, ?)', ('1:7', 9999999999))
