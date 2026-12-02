@@ -322,7 +322,15 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
             async def edit_message_text(self, **kwargs):
                 self.edit_calls += 1
                 error = request_globals["BadRequest"]("Message to edit not found")
-                self.last_edit_error = (type(error).__module__, type(error).__name__, str(error))
+                self.last_edit_error = (
+                    type(error).__module__,
+                    type(error).__name__,
+                    str(error),
+                    tuple(cls.__name__ for cls in type(error).__mro__),
+                    isinstance(error, request_globals["BadRequest"]),
+                    isinstance(error, request_globals["NetworkError"]),
+                    isinstance(error, request_globals["RetryAfter"]),
+                )
                 raise error
 
             async def send_message(self, **kwargs):
