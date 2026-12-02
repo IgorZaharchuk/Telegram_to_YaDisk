@@ -1057,23 +1057,45 @@ def toggle_file(chat_id, message_id):
     chat_id = int(chat_id)
     topic_id = request.args.get('topic_id', 0, type=int)
     conn = get_db()
-    row = conn.execute("SELECT state FROM files WHERE chat_id=? AND message_id=?", (chat_id, message_id)).fetchone()
-    if row:
-        if row['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_UPLOADED):
-            conn.execute("UPDATE files SET state=? WHERE chat_id=? AND message_id=?", (STATE_SELECTED, chat_id, message_id))
-            if row['state'] == STATE_ERROR:
-                queue_key = f"{chat_id}:{message_id}"
-                conn.execute("DELETE FROM queue_retry WHERE key=? AND key IN (SELECT key FROM queue_items WHERE status=?)", (queue_key, STATUS_FAILED))
+    try:
+        # The state read and all dependent queue/file updates must be one
+        # transaction. Otherwise the worker can change the file between the
+        # SELECT and UPDATE, and this request can overwrite its newer state.
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT state FROM files WHERE chat_id=? AND message_id=?",
+            (chat_id, message_id)
+        ).fetchone()
+        if row:
+            if row['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_UPLOADED):
                 conn.execute(
-                    """UPDATE queue_items
-                       SET status=?, attempts=0, last_error=NULL, updated_at=?
-                       WHERE key=? AND status=?""",
-                    (STATUS_PENDING_CHECK, time.time(), queue_key, STATUS_FAILED)
+                    "UPDATE files SET state=? WHERE chat_id=? AND message_id=?",
+                    (STATE_SELECTED, chat_id, message_id)
                 )
-        elif row['state'] == STATE_SELECTED:
-            conn.execute("UPDATE files SET state=? WHERE chat_id=? AND message_id=?", (STATE_UNLOADED, chat_id, message_id))
+                if row['state'] == STATE_ERROR:
+                    queue_key = f"{chat_id}:{message_id}"
+                    conn.execute(
+                        "DELETE FROM queue_retry WHERE key=? AND key IN "
+                        "(SELECT key FROM queue_items WHERE status=?)",
+                        (queue_key, STATUS_FAILED)
+                    )
+                    conn.execute(
+                        """UPDATE queue_items
+                           SET status=?, attempts=0, last_error=NULL, updated_at=?
+                           WHERE key=? AND status=?""",
+                        (STATUS_PENDING_CHECK, time.time(), queue_key, STATUS_FAILED)
+                    )
+            elif row['state'] == STATE_SELECTED:
+                conn.execute(
+                    "UPDATE files SET state=? WHERE chat_id=? AND message_id=?",
+                    (STATE_UNLOADED, chat_id, message_id)
+                )
         conn.commit()
-    conn.close()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
     return redirect(request.referrer or url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id))
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/deselect_all', methods=['POST'])
