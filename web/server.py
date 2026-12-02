@@ -1184,7 +1184,7 @@ def _select_topic_files(chat_id, topic_id, include_uploaded):
     conn = get_db()
     states = [STATE_UNLOADED, STATE_NEW, STATE_ERROR]
     if include_uploaded:
-        states.append(STATE_UPLOADED)
+        states.extend((STATE_UPLOADED, STATE_SKIPPED))
     placeholders = ", ".join("?" for _ in states)
     try:
         conn.execute("BEGIN IMMEDIATE")
