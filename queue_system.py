@@ -1404,9 +1404,11 @@ class QueueSystem:
         try:
             return await operation()
         except asyncio.CancelledError:
-            if cleanup_partial:
-                await self.processor.cleanup_partial(item)
-            await self._release_cancelled_claim(item, worker_id)
+            try:
+                if cleanup_partial:
+                    await self.processor.cleanup_partial(item)
+            finally:
+                await self._release_cancelled_claim(item, worker_id)
             raise
 
     async def _run_check_worker(self, worker_id: str) -> bool:
@@ -1449,7 +1451,9 @@ class QueueSystem:
         )
         if not item:
             return False
-        return await self.processor.compress(item, worker_id)
+        return await self._run_claimed(
+            item, worker_id, lambda: self.processor.compress(item, worker_id)
+        )
 
     async def _run_upload_worker(self, worker_id: str) -> bool:
         """Одноразовый воркер загрузки на Яндекс.Диск."""
