@@ -51,6 +51,19 @@ def is_env_configured(values: dict[str, str]) -> bool:
     return True
 
 
+def is_bot_configured(values: dict[str, str]) -> bool:
+    """Return whether the optional Telegram bot has usable startup credentials."""
+    token = values.get("BOT_TOKEN", "").strip()
+    raw_users = values.get("ALLOWED_USERS", "").strip()
+    if not token or not raw_users:
+        return False
+    try:
+        user_ids = [int(value.strip()) for value in raw_users.split(",") if value.strip()]
+    except ValueError:
+        return False
+    return bool(user_ids) and all(user_id > 0 for user_id in user_ids)
+
+
 def main() -> None:
     """Главная функция проверки"""
     try:
@@ -63,6 +76,9 @@ def main() -> None:
         if str(project_root) not in sys.path:
             sys.path.insert(0, str(project_root))
         
+        env_values = dict(os.environ)
+        bot_configured = is_bot_configured(env_values)
+
         print_colored("\n🔍 ПРОВЕРКА ПРОЕКТА TELEGRAM TO YADISK", BLUE, bold=True)
         print_colored("=" * 60, BLUE)
         
@@ -140,6 +156,8 @@ def main() -> None:
                             if '=' in line and not line.lstrip().startswith('#'):
                                 key, value = line.split('=', 1)
                                 values[key.strip()] = value.strip().strip('"').strip("'")
+                        env_values.update(values)
+                        bot_configured = is_bot_configured(env_values)
                         configured = is_env_configured(values)
                         if configured:
                             status = f"✅ {file:30} {description:20} ({size:6} bytes) - настроен"
@@ -170,7 +188,6 @@ def main() -> None:
             ('telegram_client', 'Telegram клиент'),
             ('yandex_uploader', 'Яндекс.Диск'),
             ('compressor', 'Сжатие'),
-            ('telegram_bot', 'Telegram бот'),
             ('main', 'Основной скрипт'),
             ('aiolimiter', 'Адаптивный лимитер'),
             ('pyrogram', 'Pyrogram'),
@@ -181,6 +198,11 @@ def main() -> None:
             ('aiosqlite', 'AioSQLite')
         ]
         
+        if bot_configured:
+            modules.append(('telegram_bot', 'Telegram бот'))
+        else:
+            print("  ℹ️ telegram_bot пропущен: BOT_TOKEN/ALLOWED_USERS не настроены (необязательно)")
+
         if sys.version_info < (3, 10):
             print(f"  ❌ Требуется Python 3.10+, текущая версия {sys.version.split()[0]}")
             all_ok = False
