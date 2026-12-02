@@ -294,8 +294,6 @@ class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
             """
             CREATE TABLE queue_processing (key TEXT PRIMARY KEY, worker_id TEXT);
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
-            INSERT INTO queue_processing VALUES ('item-1', 'worker-1');
-            INSERT INTO active_progress VALUES ('item-1');
             """
         )
 
@@ -349,8 +347,6 @@ class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
             """
             CREATE TABLE queue_processing (key TEXT PRIMARY KEY, worker_id TEXT);
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
-            INSERT INTO queue_processing VALUES ('item-1', 'worker-2');
-            INSERT INTO active_progress VALUES ('item-1');
             """
         )
 
