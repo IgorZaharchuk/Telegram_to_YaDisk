@@ -1,9 +1,12 @@
 import asyncio
 import json
 import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
 
 from database import DatabaseManager, STATE_UPLOADED, STATE_UNLOADED, STATUS_PENDING_CHECK
+from telegram_client import _remove_stale_local_file
 
 
 class Cursor:
@@ -21,6 +24,38 @@ class Connection:
         self.connection = connection
     async def execute(self, sql, params=()):
         return Cursor(self.connection.execute(sql, params))
+
+class StaleLocalFileCleanupTests(unittest.TestCase):
+    def test_symlinked_stale_path_does_not_delete_target_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "valid-queued-file.bin"
+            target.write_bytes(b"keep")
+            stale_link = root / "stale-link.part"
+            stale_link.symlink_to(target)
+
+            self.assertFalse(_remove_stale_local_file(str(stale_link), root))
+            self.assertTrue(target.exists())
+            self.assertTrue(stale_link.is_symlink())
+
+    def test_regular_stale_file_inside_download_root_is_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stale = root / "stale.part"
+            stale.write_bytes(b"remove")
+
+            self.assertTrue(_remove_stale_local_file(str(stale), root))
+            self.assertFalse(stale.exists())
+
+    def test_path_outside_download_root_is_preserved(self):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
+            root = Path(directory)
+            outside_file = Path(outside) / "stale.part"
+            outside_file.write_bytes(b"keep")
+
+            self.assertFalse(_remove_stale_local_file(str(outside_file), root))
+            self.assertTrue(outside_file.exists())
+
 
 class ScanReconciliationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
