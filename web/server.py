@@ -159,8 +159,7 @@ def get_backup_pid():
 
 
 def is_running():
-    lock_file = os.path.join(PROJECT_DIR, "backup.lock")
-    return is_instance_locked(lock_file) or get_backup_pid() is not None
+    return is_instance_locked(LOCK_FILE) or get_backup_pid() is not None
 
 def get_heartbeat_age():
     """Возраст последнего heartbeat из active_progress/queue_processing."""
