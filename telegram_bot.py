@@ -64,6 +64,7 @@ if not ALLOWED_USERS or not BOT_TOKEN:
 
 PID_FILE: str = os.getenv("TG2YA_PID_FILE", str(Path(__file__).resolve().with_name("backup.pid")))
 LOCK_FILE: str = os.getenv("TG2YA_LOCK_FILE", str(Path(__file__).resolve().with_name("backup.lock")))
+BOT_LOCK_FILE: str = str(Path(__file__).resolve().with_name("telegram_bot.lock"))
 
 os.makedirs("logs", exist_ok=True)
 file_handler: logging.handlers.RotatingFileHandler = logging.handlers.RotatingFileHandler(
@@ -2491,35 +2492,40 @@ async def post_shutdown(app: Application) -> None:
 
 
 def main() -> None:
-    """Точка входа; PTB управляет polling и полным lifecycle приложения."""
-    logger.info("🔌 Подключение к Telegram API...")
-    app = (
-        Application.builder()
-        .token(BOT_TOKEN)
-        .post_init(post_init)
-        .post_shutdown(post_shutdown)
-        .build()
-    )
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CallbackQueryHandler(callback))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_input))
-    app.add_error_handler(error_handler)
-
-    logger.info("🚀 Бот запущен v%s", __version__)
-    logger.info("✅ Бот готов к приёму команд")
-
+    """Точка входа; блокирует параллельный запуск второго Telegram polling."""
+    bot_lock_fd = acquire_instance_lock(BOT_LOCK_FILE)
+    if bot_lock_fd is None:
+        logger.warning("Другой экземпляр Telegram-бота уже запущен")
+        return
     try:
-        app.run_polling(
-            poll_interval=1.0,
-            timeout=30,
-            bootstrap_retries=-1,
-            allowed_updates=["message", "callback_query"],
-            drop_pending_updates=False,
+        logger.info("🔌 Подключение к Telegram API...")
+        app = (
+            Application.builder()
+            .token(BOT_TOKEN)
+            .post_init(post_init)
+            .post_shutdown(post_shutdown)
+            .build()
         )
-    except KeyboardInterrupt:
-        logger.info("👋 Прервано пользователем")
+        app.add_handler(CommandHandler("start", start))
+        app.add_handler(CallbackQueryHandler(callback))
+        app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_input))
+        app.add_error_handler(error_handler)
+
+        logger.info("🚀 Бот запущен v%s", __version__)
+        logger.info("✅ Бот готов к приёму команд")
+        try:
+            app.run_polling(
+                poll_interval=1.0,
+                timeout=30,
+                bootstrap_retries=-1,
+                allowed_updates=["message", "callback_query"],
+                drop_pending_updates=False,
+            )
+        except KeyboardInterrupt:
+            logger.info("👋 Прервано пользователем")
     finally:
         _shutdown.set()
+        release_instance_lock(bot_lock_fd)
         logger.info("👋 Бот завершён")
 
 
