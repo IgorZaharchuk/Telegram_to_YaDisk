@@ -8,6 +8,7 @@ import importlib
 import sys
 import os
 from pathlib import Path
+from dotenv import load_dotenv
 
 # Цвета для красивого вывода (опционально)
 GREEN = '\033[92m'
@@ -71,6 +72,7 @@ def main() -> None:
         script_path = Path(__file__).absolute()
         project_root = script_path.parent.parent.absolute()
         os.chdir(project_root)
+        load_dotenv(project_root / '.env')
         
         # Добавляем корневую папку в sys.path
         if str(project_root) not in sys.path:
