@@ -745,8 +745,9 @@ def cleanup_temp():
     if lock_fd is None:
         return redirect(url_for('backup.dashboard', msg='Очистка доступна только при остановленном backup/scan'))
     download_dir = os.path.join(PROJECT_DIR, DOWNLOAD_DIR)
-    conn = get_db()
+    conn = None
     try:
+        conn = get_db()
         rows = conn.execute(
             "SELECT local_path, compressed_path FROM queue_items"
         ).fetchall()
@@ -760,7 +761,8 @@ def cleanup_temp():
         logger.exception("Не удалось определить файлы очереди; очистка отменена")
         return redirect(url_for('backup.dashboard', msg='Очистка отменена: не удалось проверить очередь'))
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
         release_instance_lock(lock_fd)
 
     return redirect(url_for('backup.dashboard', msg=f'Удалено {deleted} временных файлов'))
