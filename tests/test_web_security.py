@@ -84,6 +84,30 @@ class WebSecurityTests(unittest.TestCase):
             queued_file + "_orphan.tmp", set()
         ))
 
+    def test_cleanup_uses_database_download_directory(self):
+        with tempfile.NamedTemporaryFile(suffix=".sqlite3") as database_file:
+            connection = sqlite3.connect(database_file.name)
+            try:
+                connection.execute(
+                    "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)"
+                )
+                connection.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?)",
+                    ("paths", json.dumps({"download_dir": "custom-downloads"})),
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            with (
+                patch.object(web_server, "DB_PATH", database_file.name),
+                patch.object(web_server, "DOWNLOAD_DIR", "env-fallback"),
+            ):
+                self.assertEqual(
+                    web_server._download_dir_path(),
+                    os.path.join(PROJECT_DIR, "custom-downloads"),
+                )
+
     def test_yandex_preview_uses_database_upload_root(self):
         with tempfile.NamedTemporaryFile(suffix=".sqlite3") as database_file:
             connection = sqlite3.connect(database_file.name)
