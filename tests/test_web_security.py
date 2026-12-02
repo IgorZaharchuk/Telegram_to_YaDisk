@@ -30,6 +30,23 @@ class WebSecurityTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_add_chat_recovers_from_non_list_chat_ids_setting(self):
+        connection = Mock()
+        select_cursor = Mock()
+        select_cursor.fetchone.return_value = {"value": '{"unexpected": "object"}'}
+        connection.execute.side_effect = [Mock(), select_cursor, Mock()]
+        with patch.object(web_server, "get_db", return_value=connection):
+            response = self.client.post(
+                "/backup/settings/add_chat",
+                data={"chat_id": "12345"},
+                headers={"Origin": "http://localhost"},
+            )
+        self.assertEqual(response.status_code, 302)
+        insert_call = connection.execute.call_args_list[2]
+        self.assertEqual(insert_call.args[1][0], "[12345]")
+        connection.commit.assert_called_once_with()
+        connection.close.assert_called_once_with()
+
     def test_chat_ids_setting_is_normalized_before_web_iteration(self):
         cases = (
             ('["123", 123, "bad", null, 456]', [123, 456]),
