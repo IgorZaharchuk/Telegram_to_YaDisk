@@ -56,8 +56,16 @@ def enforce_same_origin_for_mutations():
 DB_PATH = DB_FILE
 PID_FILE = os.getenv("TG2YA_PID_FILE", os.path.join(PROJECT_DIR, "backup.pid"))
 LOCK_FILE = os.getenv("TG2YA_LOCK_FILE", os.path.join(PROJECT_DIR, "backup.lock"))
-LOG_FILE = os.getenv("TG2YA_LOG_FILE", os.path.join(PROJECT_DIR, "logs", "backup.log"))
-WEB_LOG_FILE = os.getenv("TG2YA_WEB_LOG_FILE", os.path.join(PROJECT_DIR, "logs", "web.log"))
+LOG_FILE = os.path.expanduser(
+    os.getenv("TG2YA_LOG_FILE", os.path.join(PROJECT_DIR, "logs", "backup.log"))
+)
+if not os.path.isabs(LOG_FILE):
+    LOG_FILE = os.path.join(PROJECT_DIR, LOG_FILE)
+WEB_LOG_FILE = os.path.expanduser(
+    os.getenv("TG2YA_WEB_LOG_FILE", os.path.join(PROJECT_DIR, "logs", "web.log"))
+)
+if not os.path.isabs(WEB_LOG_FILE):
+    WEB_LOG_FILE = os.path.join(PROJECT_DIR, WEB_LOG_FILE)
 PYTHON = os.getenv("TG2YA_PYTHON", os.path.join(PROJECT_DIR, "venv", "bin", "python"))
 YA_TOKEN = os.getenv("YA_DISK_TOKEN", "")
 YA_BASE_PATH = os.getenv("YA_DISK_PATH", "/tg_backup")
