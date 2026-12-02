@@ -15,6 +15,7 @@ from process_control import acquire_instance_lock, get_owned_main_pid, is_instan
 from file_cleanup import cleanup_temp_files
 from yandex_uploader import PathSanitizer
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
+from database import DB_FILE
 __version__ = "0.18.3"
 """
 Веб-интерфейс Telegram Backup — ПОЛНЫЙ ФУНКЦИОНАЛ
@@ -52,7 +53,7 @@ def enforce_same_origin_for_mutations():
 
 
 # Пути вычисляются от расположения проекта; их можно переопределить окружением.
-DB_PATH = os.getenv("TG2YA_DB_PATH", os.path.join(PROJECT_DIR, "backup.db"))
+DB_PATH = DB_FILE
 PID_FILE = os.getenv("TG2YA_PID_FILE", os.path.join(PROJECT_DIR, "backup.pid"))
 LOCK_FILE = os.getenv("TG2YA_LOCK_FILE", os.path.join(PROJECT_DIR, "backup.lock"))
 LOG_FILE = os.getenv("TG2YA_LOG_FILE", os.path.join(PROJECT_DIR, "logs", "backup.log"))
