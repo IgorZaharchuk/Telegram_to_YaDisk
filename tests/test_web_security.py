@@ -132,6 +132,33 @@ class WebSecurityTests(unittest.TestCase):
                     "/tg_backup/chat/video.mp4"
                 ))
 
+    def test_yandex_disk_root_is_supported_as_backup_root(self):
+        with tempfile.NamedTemporaryFile(suffix=".sqlite3") as database_file:
+            connection = sqlite3.connect(database_file.name)
+            try:
+                connection.execute(
+                    "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)"
+                )
+                connection.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?)",
+                    ("upload", json.dumps({"base_path": "/"})),
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            with patch.object(web_server, "DB_PATH", database_file.name):
+                self.assertEqual(web_server._backup_root_path(), "/")
+                self.assertTrue(web_server._is_within_backup_disk_path(
+                    "/chat/video.mp4"
+                ))
+                self.assertTrue(web_server._is_safe_backup_disk_path(
+                    "/chat/video.mp4"
+                ))
+                self.assertFalse(web_server._is_within_backup_disk_path(
+                    "/../outside/video.mp4"
+                ))
+
     def test_yandex_preview_rejects_paths_outside_backup_root(self):
         root = web_server._backup_root_path()
         self.assertTrue(web_server._is_safe_backup_disk_path(
