@@ -1,6 +1,9 @@
+import asyncio
 import tempfile
 import hashlib
 import unittest
+
+import yadisk
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -249,6 +252,41 @@ class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
                 )
 
         uploader._do_upload.assert_not_awaited()
+
+
+    async def test_concurrent_directory_creation_is_treated_as_success(self):
+        class FakeClient:
+            def __init__(self):
+                self.directories = set()
+
+            async def exists(self, path):
+                await asyncio.sleep(0)
+                return path in self.directories
+
+            async def mkdir(self, path):
+                await asyncio.sleep(0)
+                if path in self.directories:
+                    raise yadisk.exceptions.DirectoryExistsError(
+                        f"{path} already exists"
+                    )
+                self.directories.add(path)
+
+        uploader = YandexUploader.__new__(YandexUploader)
+        uploader.client = FakeClient()
+        uploader._folder_cache = set()
+        uploader.rate_limiter = SimpleNamespace(acquire=AsyncMock())
+
+        results = await asyncio.gather(
+            uploader.ensure_path("/backup/chat/topic"),
+            uploader.ensure_path("/backup/chat/topic"),
+        )
+
+        self.assertEqual(results, [True, True])
+        self.assertEqual(
+            uploader.client.directories,
+            {"/backup", "/backup/chat", "/backup/chat/topic"},
+        )
+        self.assertIn("/backup/chat/topic", uploader._folder_cache)
 
 
 if __name__ == "__main__":
