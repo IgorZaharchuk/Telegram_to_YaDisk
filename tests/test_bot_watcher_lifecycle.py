@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 os.environ.setdefault("BOT_TOKEN", "123456:test-token")
 os.environ.setdefault("ALLOWED_USERS", "1")
 
-from telegram_bot import MenuRenderer, _bot_state
+from telegram_bot import MenuRenderer, _bot_state, _shutdown, schedule_manager
 
 
 class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
@@ -70,6 +70,32 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(task.done())
         self.assertTrue(finished.is_set())
         self.assertIsNone(await _bot_state.get_watcher_task("menu_1"))
+
+
+    async def test_scheduler_backs_off_after_dependency_errors(self):
+        calls = 0
+
+        async def failing_get_db():
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                _shutdown.set()
+            raise RuntimeError("database temporarily unavailable")
+
+        _shutdown.clear()
+        sleep = AsyncMock()
+        try:
+            with (
+                patch("telegram_bot.get_db", new=failing_get_db),
+                patch("telegram_bot.asyncio.sleep", new=sleep),
+            ):
+                await schedule_manager(object())
+        finally:
+            _shutdown.clear()
+
+        self.assertEqual(calls, 2)
+        self.assertEqual(sleep.await_count, 2)
+        self.assertEqual([call.args for call in sleep.await_args_list], [(60,), (60,)])
 
 
 if __name__ == "__main__":
