@@ -62,7 +62,7 @@ class WebSecurityTests(unittest.TestCase):
             f"{root}/../secret",
             f"{root}/chat//video.mp4",
             f"{root}/chat/topic/..",
-            f"{root}/chat/topic",
+            f"{root}/chat/topic/",
             f"{root}/chat/topic/file\nname.mp4",
         ):
             with self.subTest(path=path):
