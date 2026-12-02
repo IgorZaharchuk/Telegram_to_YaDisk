@@ -1181,25 +1181,58 @@ def select_new_files(chat_id, topic_id):
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select_unuploaded', methods=['POST'])
 def select_unuploaded_files(chat_id, topic_id):
+    """Select all files that can be queued, including terminal files for retry."""
     chat_id = int(chat_id)
     conn = get_db()
-    conn.execute("UPDATE files SET state=? WHERE chat_id=? AND topic_id=? AND state IN (?,?,?)", (STATE_SELECTED, chat_id, topic_id, STATE_UNLOADED, STATE_NEW, STATE_ERROR))
-    conn.execute(
-        """DELETE FROM queue_retry
-           WHERE key IN (
-               SELECT key FROM queue_items
-               WHERE chat_id=? AND topic_id=? AND status=?
-           )""",
-        (chat_id, topic_id, STATUS_FAILED)
-    )
-    conn.execute(
-        """UPDATE queue_items
-           SET status=?, attempts=0, last_error=NULL, updated_at=?
-           WHERE chat_id=? AND topic_id=? AND status=?""",
-        (STATUS_PENDING_CHECK, time.time(), chat_id, topic_id, STATUS_FAILED)
-    )
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        error_ids = [
+            row["message_id"] for row in conn.execute(
+                "SELECT message_id FROM files WHERE chat_id=? AND topic_id=? AND state=?",
+                (chat_id, topic_id, STATE_ERROR)
+            ).fetchall()
+        ]
+        terminal_ids = [
+            row["message_id"] for row in conn.execute(
+                "SELECT message_id FROM files WHERE chat_id=? AND topic_id=? AND state IN (?, ?)",
+                (chat_id, topic_id, STATE_UPLOADED, STATE_SKIPPED)
+            ).fetchall()
+        ]
+        conn.execute(
+            "UPDATE files SET state=? WHERE chat_id=? AND topic_id=? AND state IN (?, ?, ?, ?, ?)",
+            (STATE_SELECTED, chat_id, topic_id, STATE_UNLOADED, STATE_NEW, STATE_ERROR,
+             STATE_UPLOADED, STATE_SKIPPED)
+        )
+        now = time.time()
+        for message_id in error_ids + terminal_ids:
+            key = f"{chat_id}:{message_id}"
+            conn.execute("DELETE FROM queue_retry WHERE key=?", (key,))
+            if message_id in terminal_ids:
+                conn.execute(
+                    "UPDATE files SET md5=NULL WHERE chat_id=? AND message_id=?",
+                    (chat_id, message_id)
+                )
+                conn.execute(
+                    "UPDATE queue_items SET local_path='', compressed_path='' WHERE key=?",
+                    (key,)
+                )
+            conn.execute(
+                """UPDATE queue_items
+                   SET status=?, attempts=0, last_error=NULL, last_attempt_time=NULL, updated_at=?
+                   WHERE key=? AND status IN (?, ?)""",
+                (STATUS_PENDING_CHECK, now, key, STATUS_FAILED, STATUS_COMPLETED)
+            )
+        if error_ids:
+            conn.execute(
+                "UPDATE chat_stats SET errors=MAX(0, errors-?) WHERE chat_id=?",
+                (len(error_ids), chat_id)
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
     type_filter = request.form.get('type', request.args.get('type', 'all'))
     status_filter = request.form.get('status', request.args.get('status', 'all'))
     sort_by = request.form.get('sort', request.args.get('sort', 'date'))
