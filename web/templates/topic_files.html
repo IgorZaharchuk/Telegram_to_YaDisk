@@ -96,9 +96,11 @@
             </div>
         </div>
         <div class="file-actions">
+            {% if f.state not in (2, 3) %}
             <form method="POST" action="{{ url_for('backup.toggle_file', chat_id=chat_id, message_id=f.message_id, topic_id=topic_id) }}">
                 <button class="btn-sm {% if f.state==1 %}btn-gray{% else %}btn-green{% endif %}">{% if f.state==1 %}⬜{% else %}☑️{% endif %}</button>
             </form>
+            {% endif %}
             {% if f.state == 2 or f.state == 3 %}
             <a href="{{ url_for('backup.yadisk_file', path=disk_path + '/' + (f.remote_filename or f.filename)) }}" data-disk-path="{{ disk_path }}/{{ f.remote_filename or f.filename }}" target="_blank" class="btn-sm btn-purple">👁️</a>
             {% endif %}
