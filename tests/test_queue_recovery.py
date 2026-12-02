@@ -141,6 +141,20 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(selected)
 
 
+class QueueStartupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_start_resets_running_when_recovery_fails(self):
+        queue = QueueSystem.__new__(QueueSystem)
+        queue.running = False
+        queue._recover_from_crash = AsyncMock(
+            side_effect=RuntimeError("database unavailable")
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "database unavailable"):
+            await queue.start()
+
+        self.assertFalse(queue.running)
+
+
 class QueueFailureTests(unittest.IsolatedAsyncioTestCase):
     async def test_fail_item_persists_retry_schedule_transactionally(self):
         class Cursor:
