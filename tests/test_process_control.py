@@ -18,6 +18,18 @@ class ProcessControlTests(unittest.TestCase):
             process_control.release_instance_lock(first)
             self.assertFalse(process_control.is_instance_locked(lock))
 
+    def test_legacy_script_process_is_matched_by_exact_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / 'telegram_bot.py'
+            script.write_text('')
+            process = mock.Mock()
+            process.info = {
+                'pid': 12345, 'cmdline': ['python3', 'telegram_bot.py'],
+                'cwd': directory, 'status': process_control.psutil.STATUS_RUNNING
+            }
+            with mock.patch.object(process_control.psutil, 'process_iter', return_value=[process]):
+                self.assertEqual(process_control.find_owned_script_process(script), 12345)
+                self.assertIsNone(process_control.find_owned_script_process(script, exclude_pid=12345))
     def test_pid_file_is_atomic_json_with_owner_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "backup.pid"
