@@ -1,4 +1,6 @@
+import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -81,6 +83,30 @@ class WebSecurityTests(unittest.TestCase):
         self.assertFalse(web_server._is_protected_cleanup_path(
             queued_file + "_orphan.tmp", set()
         ))
+
+    def test_yandex_preview_uses_database_upload_root(self):
+        with tempfile.NamedTemporaryFile(suffix=".sqlite3") as database_file:
+            connection = sqlite3.connect(database_file.name)
+            try:
+                connection.execute(
+                    "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)"
+                )
+                connection.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?)",
+                    ("upload", json.dumps({"base_path": "/custom/archive"})),
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            with patch.object(web_server, "DB_PATH", database_file.name):
+                self.assertEqual(web_server._backup_root_path(), "/custom/archive")
+                self.assertTrue(web_server._is_safe_backup_disk_path(
+                    "/custom/archive/chat/video.mp4"
+                ))
+                self.assertFalse(web_server._is_safe_backup_disk_path(
+                    "/tg_backup/chat/video.mp4"
+                ))
 
     def test_yandex_preview_rejects_paths_outside_backup_root(self):
         root = web_server._backup_root_path()
