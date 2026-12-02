@@ -119,14 +119,17 @@ class WebSecurityTests(unittest.TestCase):
                         status TEXT NOT NULL,
                         attempts INTEGER DEFAULT 0,
                         last_error TEXT,
+                        last_attempt_time REAL,
+                        local_path TEXT DEFAULT '',
+                        compressed_path TEXT DEFAULT '',
                         updated_at REAL
                     );
                     CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
-                    INSERT INTO files (chat_id, message_id, state) VALUES
-                        (123, 456, 2), (123, 789, 3);
-                    INSERT INTO queue_items (key, status, attempts, last_error) VALUES
-                        ('123:456', 'completed', 1, NULL),
-                        ('123:789', 'completed', 2, NULL);
+                    INSERT INTO files (chat_id, message_id, state, md5) VALUES
+                        (123, 456, 2, 'old-md5'), (123, 789, 3, 'old-md5');
+                    INSERT INTO queue_items (key, status, attempts, last_error, local_path, compressed_path) VALUES
+                        ('123:456', 'completed', 1, NULL, '/tmp/partial-1', '/tmp/compressed-1'),
+                        ('123:789', 'completed', 2, NULL, '/tmp/partial-2', '/tmp/compressed-2');
                     INSERT INTO queue_retry (key) VALUES ('123:456'), ('123:789');
                 """)
                 connection.commit()
@@ -147,7 +150,11 @@ class WebSecurityTests(unittest.TestCase):
                     "SELECT message_id, state FROM files ORDER BY message_id"
                 ).fetchall()
                 queue_items = connection.execute(
-                    "SELECT key, status, attempts, last_error FROM queue_items ORDER BY key"
+                    "SELECT key, status, attempts, last_error, local_path, compressed_path "
+                    "FROM queue_items ORDER BY key"
+                ).fetchall()
+                file_md5s = connection.execute(
+                    "SELECT md5 FROM files ORDER BY message_id"
                 ).fetchall()
                 retry_count = connection.execute("SELECT COUNT(*) FROM queue_retry").fetchone()[0]
             finally:
@@ -158,9 +165,10 @@ class WebSecurityTests(unittest.TestCase):
                 (789, web_server.STATE_SELECTED),
             ])
             self.assertEqual(queue_items, [
-                ("123:456", web_server.STATUS_PENDING_CHECK, 0, None),
-                ("123:789", web_server.STATUS_PENDING_CHECK, 0, None),
+                ("123:456", web_server.STATUS_PENDING_CHECK, 0, None, "", ""),
+                ("123:789", web_server.STATUS_PENDING_CHECK, 0, None, "", ""),
             ])
+            self.assertEqual(file_md5s, [(None,), (None,)])
             self.assertEqual(retry_count, 0)
 
     def test_chat_ids_setting_is_normalized_before_web_iteration(self):
