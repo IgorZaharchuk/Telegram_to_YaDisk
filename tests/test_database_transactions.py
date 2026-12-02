@@ -62,6 +62,68 @@ class MainProcessStatusTests(unittest.TestCase):
             self.assertFalse(database._is_main_process_alive())
 
 
+class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unuploaded_excludes_uploaded_but_all_includes_every_file(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE files (
+                chat_id INTEGER, topic_id INTEGER, message_id INTEGER,
+                state INTEGER, md5 TEXT, PRIMARY KEY(chat_id, message_id)
+            );
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, status TEXT, attempts INTEGER,
+                last_error TEXT, last_attempt_time REAL, updated_at REAL,
+                local_path TEXT, compressed_path TEXT
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, errors INTEGER);
+            INSERT INTO files VALUES
+                (123, 7, 10, 5, NULL),
+                (123, 7, 20, 0, NULL),
+                (123, 7, 30, 4, NULL),
+                (123, 7, 40, 2, 'uploaded-md5'),
+                (123, 7, 50, 3, 'skipped-md5');
+            INSERT INTO queue_items VALUES
+                ('123:30', 'failed', 2, 'error', 1, 1, '/error', ''),
+                ('123:40', 'completed', 1, NULL, 2, 2, '/uploaded', '/compressed'),
+                ('123:50', 'completed', 1, NULL, 3, 3, '/skipped', '/compressed');
+            INSERT INTO queue_retry VALUES ('123:30'), ('123:40'), ('123:50');
+            INSERT INTO chat_stats VALUES (123, 1);
+        """)
+        await connection.commit()
+        manager = DatabaseManager.__new__(DatabaseManager)
+        manager._write_lock = asyncio.Lock()
+        manager.get_connection = AsyncMock(return_value=connection)
+        try:
+            count = await manager.select_unuploaded_files(123, 7)
+            self.assertEqual(count, 4)
+            cursor = await connection.execute(
+                "SELECT message_id, state, md5 FROM files ORDER BY message_id"
+            )
+            self.assertEqual(await cursor.fetchall(), [
+                {"message_id": 10, "state": database.STATE_SELECTED, "md5": None},
+                {"message_id": 20, "state": database.STATE_SELECTED, "md5": None},
+                {"message_id": 30, "state": database.STATE_SELECTED, "md5": None},
+                {"message_id": 40, "state": database.STATE_UPLOADED, "md5": "uploaded-md5"},
+                {"message_id": 50, "state": database.STATE_SELECTED, "md5": None},
+            ])
+            count = await manager.select_all_files(123, 7)
+            self.assertEqual(count, 1)
+            cursor = await connection.execute(
+                "SELECT message_id, state, md5 FROM files ORDER BY message_id"
+            )
+            self.assertEqual(await cursor.fetchall(), [
+                {"message_id": 10, "state": database.STATE_SELECTED, "md5": None},
+                {"message_id": 20, "state": database.STATE_SELECTED, "md5": None},
+                {"message_id": 30, "state": database.STATE_SELECTED, "md5": None},
+                {"message_id": 40, "state": database.STATE_SELECTED, "md5": None},
+                {"message_id": 50, "state": database.STATE_SELECTED, "md5": None},
+            ])
+        finally:
+            await connection.close()
+
+
 class DatabaseMigrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_v4_database_migrates_remote_filename_column(self):
         connection = await aiosqlite.connect(":memory:")
