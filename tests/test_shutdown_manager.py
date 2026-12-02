@@ -1,9 +1,27 @@
 import asyncio
+import os
+import tempfile
 import unittest
-from unittest.mock import AsyncMock
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
 
-from main import ShutdownManager
+from main import PROJECT_DIR, ShutdownManager, resolve_log_file
+
+
+class LogPathTests(unittest.TestCase):
+    def test_relative_log_override_uses_project_directory(self):
+        with patch.dict(os.environ, {"TG2YA_LOG_FILE": "custom/logs/backup.log"}):
+            self.assertEqual(
+                resolve_log_file(),
+                Path(PROJECT_DIR) / "custom" / "logs" / "backup.log",
+            )
+
+    def test_absolute_log_override_is_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            configured = str(Path(directory) / "backup.log")
+            with patch.dict(os.environ, {"TG2YA_LOG_FILE": configured}):
+                self.assertEqual(resolve_log_file(), Path(configured))
 
 
 class ShutdownManagerTests(unittest.IsolatedAsyncioTestCase):
