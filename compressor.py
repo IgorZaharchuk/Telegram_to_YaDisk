@@ -197,13 +197,13 @@ class FFmpegRunner:
                 pass
             except Exception as exc:
                 logger.warning(f"Не удалось отправить SIGTERM процессу {process.pid}: {exc}")
-            
+
             try:
                 await asyncio.wait_for(process.wait(), timeout=5.0)
                 return
             except asyncio.TimeoutError:
                 pass
-            
+
             try:
                 if os.name == 'posix':
                     os.killpg(process.pid, signal.SIGKILL)
