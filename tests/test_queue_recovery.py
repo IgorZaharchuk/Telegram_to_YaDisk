@@ -4,7 +4,8 @@ import time
 import unittest
 from unittest.mock import AsyncMock
 
-from queue_system import FileStatus, QueueItem, QueueSystem
+from database import STATE_SELECTED, STATE_UNLOADED
+from queue_system import FileProcessor, FileStatus, QueueItem, QueueSystem
 
 
 class AsyncCursor:
@@ -139,6 +140,44 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertIsNone(selected)
+
+
+class QueueDeselectionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unselected_item_is_completed_without_processing(self):
+        processor = FileProcessor.__new__(FileProcessor)
+        processor.db = type("FakeDB", (), {
+            "get_file_state": AsyncMock(return_value=STATE_UNLOADED)
+        })()
+        processor.qs = type("FakeQueue", (), {
+            "_complete_item": AsyncMock()
+        })()
+        item = QueueItem(
+            chat_id=123, message_id=456, filename="file.mp4",
+            remote_dir="/backup/chat", status=FileStatus.PENDING_DOWNLOAD
+        )
+
+        discarded = await processor._discard_if_unselected(item, "worker-1")
+
+        self.assertTrue(discarded)
+        processor.qs._complete_item.assert_awaited_once_with(item, "worker-1")
+
+    async def test_selected_item_remains_eligible_for_processing(self):
+        processor = FileProcessor.__new__(FileProcessor)
+        processor.db = type("FakeDB", (), {
+            "get_file_state": AsyncMock(return_value=STATE_SELECTED)
+        })()
+        processor.qs = type("FakeQueue", (), {
+            "_complete_item": AsyncMock()
+        })()
+        item = QueueItem(
+            chat_id=123, message_id=456, filename="file.mp4",
+            remote_dir="/backup/chat", status=FileStatus.PENDING_DOWNLOAD
+        )
+
+        discarded = await processor._discard_if_unselected(item, "worker-1")
+
+        self.assertFalse(discarded)
+        processor.qs._complete_item.assert_not_awaited()
 
 
 class QueueStartupTests(unittest.IsolatedAsyncioTestCase):
