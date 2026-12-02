@@ -652,6 +652,11 @@ class DatabaseManager:
         """Выбирает тему для загрузки."""
         async def op(db: aiosqlite.Connection) -> None:
             await db.execute("UPDATE topics SET is_selected = 1 WHERE chat_id = ? AND topic_id = ?", (chat_id, topic_id))
+            terminal_cursor = await db.execute(
+                "SELECT message_id FROM files WHERE chat_id = ? AND topic_id = ? AND state IN (?, ?)",
+                (chat_id, topic_id, STATE_UPLOADED, STATE_SKIPPED)
+            )
+            terminal_ids = [row["message_id"] for row in await terminal_cursor.fetchall()]
             await db.execute("UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state != ?", (STATE_SELECTED, chat_id, topic_id, STATE_ERROR))
             now = time.time()
             await db.execute("DELETE FROM queue_retry WHERE key IN (SELECT key FROM queue_items WHERE chat_id = ? AND topic_id = ?)", (chat_id, topic_id))
@@ -661,6 +666,15 @@ class DatabaseManager:
                    WHERE chat_id = ? AND topic_id = ? AND status IN (?, ?)""",
                 (STATUS_PENDING_CHECK, now, chat_id, topic_id, STATUS_FAILED, STATUS_COMPLETED)
             )
+            if terminal_ids:
+                await db.executemany(
+                    "UPDATE files SET md5 = NULL WHERE chat_id = ? AND message_id = ?",
+                    [(chat_id, message_id) for message_id in terminal_ids]
+                )
+                await db.executemany(
+                    "UPDATE queue_items SET local_path = '', compressed_path = '' WHERE key = ?",
+                    [(f"{chat_id}:{message_id}",) for message_id in terminal_ids]
+                )
         await self._with_transaction(op)
     
     async def deselect_topic(self, chat_id: int, topic_id: int) -> None:
@@ -689,6 +703,15 @@ class DatabaseManager:
                 if current in (STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED):
                     key = f"{chat_id}:{message_id}"
                     await db.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
+                    if current in (STATE_UPLOADED, STATE_SKIPPED):
+                        await db.execute(
+                            "UPDATE files SET md5 = NULL WHERE chat_id = ? AND message_id = ?",
+                            (chat_id, message_id)
+                        )
+                        await db.execute(
+                            "UPDATE queue_items SET local_path = '', compressed_path = '' WHERE key = ?",
+                            (key,)
+                        )
                     await db.execute(
                         "UPDATE queue_items SET status = ?, attempts = 0, last_error = NULL, "
                         "last_attempt_time = NULL, updated_at = ? WHERE key = ? AND status IN (?, ?)",
@@ -724,6 +747,15 @@ class DatabaseManager:
             for message_id in error_ids + terminal_ids:
                 key = f"{chat_id}:{message_id}"
                 await db.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
+                if message_id in terminal_ids:
+                    await db.execute(
+                        "UPDATE files SET md5 = NULL WHERE chat_id = ? AND message_id = ?",
+                        (chat_id, message_id)
+                    )
+                    await db.execute(
+                        "UPDATE queue_items SET local_path = '', compressed_path = '' WHERE key = ?",
+                        (key,)
+                    )
                 await db.execute(
                     "UPDATE queue_items SET status = ?, attempts = 0, last_error = NULL, "
                     "last_attempt_time = NULL, updated_at = ? WHERE key = ? AND status IN (?, ?)",
