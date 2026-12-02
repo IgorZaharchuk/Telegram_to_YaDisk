@@ -334,11 +334,11 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
         uid = 987654321
         await _bot_state.set_msg(uid, 55)
         try:
-            with (
-                patch.object(request_globals, "_user_limiter", FakeLimiter()),
-                patch.object(request_globals, "_watcher_limiter", FakeLimiter()),
-                patch.object(request_globals, "_flood", FakeFlood()),
-            ):
+            with patch.dict(request_globals, {
+                "_user_limiter": FakeLimiter(),
+                "_watcher_limiter": FakeLimiter(),
+                "_flood": FakeFlood(),
+            }):
                 result = await safe_edit(bot, uid, 55, "replacement")
 
             self.assertTrue(result)
