@@ -60,6 +60,7 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         task = asyncio.create_task(watcher())
         await _bot_state.set_watcher_task("menu_1", task)
+        await asyncio.sleep(0)
 
         await _bot_state.clear_watcher_tasks()
 
