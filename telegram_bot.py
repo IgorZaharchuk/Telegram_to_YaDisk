@@ -1703,17 +1703,24 @@ async def handle_clear_queue(uid: int, bot: Any, edit_id: Optional[int] = None, 
 
 async def handle_cleanup_temp(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Очищает временные файлы, не используемые заданиями очереди."""
-    db: DatabaseManager = await get_db()
-    download_dir: str = await db.get_download_dir()
-    cursor = await db.execute("SELECT local_path, compressed_path FROM queue_items")
-    rows = await cursor.fetchall()
-    protected_paths = {
-        path
-        for row in rows
-        for path in (row["local_path"], row["compressed_path"])
-        if path
-    }
-    deleted = cleanup_temp_files(download_dir, protected_paths, base_dir=Path(__file__).resolve().parent)
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        await send_temp_message(bot, uid, "⚠️ Очистка доступна только при остановленном backup/scan")
+        return
+    try:
+        db: DatabaseManager = await get_db()
+        download_dir: str = await db.get_download_dir()
+        cursor = await db.execute("SELECT local_path, compressed_path FROM queue_items")
+        rows = await cursor.fetchall()
+        protected_paths = {
+            path
+            for row in rows
+            for path in (row["local_path"], row["compressed_path"])
+            if path
+        }
+        deleted = cleanup_temp_files(download_dir, protected_paths, base_dir=Path(__file__).resolve().parent)
+    finally:
+        release_instance_lock(lock_fd)
     await safe_edit_or_send(
         bot, uid, edit_id,
         f"🧹 Удалено {deleted} временных файлов",
