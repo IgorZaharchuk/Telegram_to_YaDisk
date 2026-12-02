@@ -2362,6 +2362,9 @@ async def schedule_manager(app: Application) -> None:
             break
         except Exception as e:
             logger.error(f"❌ Ошибка в планировщике: {e}")
+            # Avoid a tight retry/logging loop while SQLite or another
+            # scheduler dependency is unavailable.
+            await asyncio.sleep(check_interval)
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
