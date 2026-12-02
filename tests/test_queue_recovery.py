@@ -95,6 +95,35 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(selected, "ready")
 
+    async def test_cancelled_item_load_releases_claim(self):
+        now = time.time()
+        self.connection.execute(
+            "INSERT INTO queue_items VALUES (?, ?, ?, ?)",
+            ("claimed", FileStatus.PENDING_CHECK.value, "video", now),
+        )
+
+        async def cancel_load(key):
+            raise asyncio.CancelledError
+
+        async def remove_processing(key):
+            self.connection.execute(
+                "DELETE FROM queue_processing WHERE key = ?", (key,)
+            )
+
+        self.queue._load_item = cancel_load
+        self.db.remove_processing = AsyncMock(side_effect=remove_processing)
+
+        with self.assertRaises(asyncio.CancelledError):
+            await self.queue._get_next_atomic(
+                FileStatus.PENDING_CHECK, "worker-1", "check"
+            )
+
+        self.db.remove_processing.assert_awaited_once_with("claimed")
+        remaining = self.connection.execute(
+            "SELECT COUNT(*) FROM queue_processing WHERE key = ?", ("claimed",)
+        ).fetchone()[0]
+        self.assertEqual(remaining, 0)
+
     async def test_queue_returns_empty_when_only_delayed_retry_exists(self):
         now = time.time()
         self.connection.execute(
