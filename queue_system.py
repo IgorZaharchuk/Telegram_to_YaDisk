@@ -344,6 +344,15 @@ class FileProcessor:
         topic_name = await self._get_topic_name(item.chat_id, item.topic_id) if item.topic_id else None
         return chat_name, topic_name
 
+    async def _discard_if_unselected(self, item: QueueItem, worker_id: str) -> bool:
+        """Удаляет задание, если пользователь снял выбор до текущего этапа."""
+        state = await self.db.get_file_state(item.chat_id, item.message_id)
+        if state == STATE_SELECTED:
+            return False
+        await self.qs._complete_item(item, worker_id)
+        logger.info("⏭️ Задание отменено: файл больше не выбран (%s)", item.filename)
+        return True
+
     async def _ensure_message_scoped_paths(self, item: QueueItem) -> bool:
         """Мигрирует незавершённые задания со старых общих локальных путей."""
         local_parts = Path(item.local_path).parts if item.local_path else ()
@@ -623,6 +632,8 @@ class FileProcessor:
     async def check(self, item: QueueItem, worker_id: str) -> bool:
         """Проверяет существование файла на Яндекс.Диске."""
         try:
+            if await self._discard_if_unselected(item, worker_id):
+                return False
             # Быстрая проверка — если уже загружен, не ходим в Яндекс
             current_state = await self.db.get_file_state(item.chat_id, item.message_id)
             if current_state == STATE_UPLOADED:
@@ -692,6 +703,8 @@ class FileProcessor:
     async def download(self, item: QueueItem, worker_id: str) -> bool:
         """Скачивает файл из Telegram с валидацией после загрузки."""
         try:
+            if await self._discard_if_unselected(item, worker_id):
+                return False
             # Skip only when the remote content hash matches the local/database hash.
             local_candidate = (
                 item.local_path if item.local_path and os.path.exists(item.local_path) else None
@@ -781,6 +794,8 @@ class FileProcessor:
         topic_name = None
 
         try:
+            if await self._discard_if_unselected(item, worker_id):
+                return False
             # Skip compression only when the remote hash matches the available source.
             local_candidate = (
                 item.compressed_path if item.compressed_path and os.path.exists(item.compressed_path)
@@ -909,6 +924,8 @@ class FileProcessor:
     async def upload(self, item: QueueItem, worker_id: str) -> bool:
         """Загружает файл на Яндекс.Диск с предварительной валидацией."""
         try:
+            if await self._discard_if_unselected(item, worker_id):
+                return False
             chat_name, topic_name = await self._get_names(item)
             path = item.get_upload_path()
 
