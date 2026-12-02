@@ -233,7 +233,32 @@ class FFmpegRunner:
             process = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         
-        await self.add_process(process)
+        try:
+            await self.add_process(process)
+        except asyncio.CancelledError:
+            # The subprocess exists before it can enter the shared registry.
+            # If registration is cancelled while waiting for the lock, stop it here.
+            try:
+                if process.returncode is None:
+                    if os.name == 'posix':
+                        os.killpg(process.pid, signal.SIGKILL)
+                    else:
+                        process.kill()
+            except ProcessLookupError:
+                pass
+            except Exception as error:
+                logger.warning(
+                    "Не удалось завершить незарегистрированный ffmpeg PID=%s: %s",
+                    process.pid, error
+                )
+            try:
+                await process.wait()
+            except Exception as error:
+                logger.warning(
+                    "Не удалось дождаться незарегистрированного ffmpeg PID=%s: %s",
+                    process.pid, error
+                )
+            raise
         logger.debug(f"🎬 Запущен ffmpeg PID={process.pid} для {os.path.basename(file_path)}")
         
         safe_duration: float = max(total_duration, 0.1)
