@@ -1529,7 +1529,7 @@ class MenuRenderer:
         if status_filter == 'uploaded':
             filtered = [f for f in filtered if f['state'] == STATE_UPLOADED]
         elif status_filter == 'unuploaded':
-            filtered = [f for f in filtered if f['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_SKIPPED)]
+            filtered = [f for f in filtered if f['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR)]
         elif status_filter == 'new':
             filtered = [f for f in filtered if f['state'] == STATE_NEW]
         elif status_filter == 'skipped':
