@@ -170,7 +170,8 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager._cache["windows"], windows)
 
     async def test_bot_status_refreshes_settings_changed_by_web_panel(self):
-        manager = DatabaseManager.__new__(DatabaseManager)
+        # Bypass DatabaseManager.__new__ so this test cannot mutate the shared singleton.
+        manager = object.__new__(DatabaseManager)
         manager._cache = {
             "chat_ids": [1],
             "windows": [{"start": "01:00", "end": "02:00"}],
