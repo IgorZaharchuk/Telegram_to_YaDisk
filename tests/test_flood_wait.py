@@ -314,26 +314,36 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
                 return None
 
         class FakeBot:
+            def __init__(self):
+                self.edit_calls = 0
+                self.send_calls = 0
+
             async def edit_message_text(self, **kwargs):
+                self.edit_calls += 1
                 raise BadRequest("Message to edit not found")
 
             async def send_message(self, **kwargs):
+                self.send_calls += 1
                 return SimpleNamespace(message_id=88)
 
         bot = FakeBot()
-        # Use a dedicated ID so this singleton state cannot collide with menu
-        # watcher tests or any other test sharing the imported telegram_bot module.
+        # Patch the exact globals used by the imported function objects. This
+        # avoids resolving a second module object through a string patch target.
+        request_globals = _telegram_request.__globals__
+        self.assertIs(safe_edit.__globals__, request_globals)
         uid = 987654321
         await _bot_state.set_msg(uid, 55)
         try:
             with (
-                patch("telegram_bot._user_limiter", FakeLimiter()),
-                patch("telegram_bot._watcher_limiter", FakeLimiter()),
-                patch("telegram_bot._flood", FakeFlood()),
+                patch.object(request_globals, "_user_limiter", FakeLimiter()),
+                patch.object(request_globals, "_watcher_limiter", FakeLimiter()),
+                patch.object(request_globals, "_flood", FakeFlood()),
             ):
                 result = await safe_edit(bot, uid, 55, "replacement")
 
             self.assertTrue(result)
+            self.assertEqual(bot.edit_calls, 1)
+            self.assertEqual(bot.send_calls, 1)
             self.assertEqual(await _bot_state.get_msg(uid), 88)
         finally:
             await _bot_state.pop_msg(uid)
