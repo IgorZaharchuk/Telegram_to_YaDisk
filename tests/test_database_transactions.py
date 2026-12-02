@@ -105,6 +105,57 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         manager.get_connection = AsyncMock(return_value=connection)
         return manager
 
+    async def test_deselection_guard_is_atomic_and_respects_worker_ownership(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE files (chat_id INTEGER, message_id INTEGER, state INTEGER);
+            CREATE TABLE queue_items (key TEXT PRIMARY KEY);
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY, worker_id TEXT);
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
+            INSERT INTO files VALUES (10, 101, 2);
+            INSERT INTO files VALUES (10, 102, 5);
+            INSERT INTO queue_items VALUES ('10:101');
+            INSERT INTO queue_items VALUES ('10:102');
+            INSERT INTO queue_processing VALUES ('10:101', 'worker-a');
+            INSERT INTO queue_processing VALUES ('10:102', 'worker-b');
+            INSERT INTO queue_retry VALUES ('10:101');
+            INSERT INTO active_progress VALUES ('10:101');
+        """)
+        manager = self.make_manager(connection)
+
+        try:
+            # A selected file remains queued, even if this worker calls the guard.
+            self.assertFalse(await manager.discard_queue_item_if_unselected(
+                10, 101, "10:101", "worker-a"
+            ))
+            # A deselected file is not deleted by a worker that lost ownership.
+            self.assertTrue(await manager.discard_queue_item_if_unselected(
+                10, 102, "10:102", "worker-a"
+            ))
+            cursor = await connection.execute(
+                "SELECT COUNT(*) FROM queue_items WHERE key='10:102'"
+            )
+            self.assertEqual((await cursor.fetchone())[0], 1)
+
+            # The current owner atomically removes the deselected task and auxiliaries.
+            self.assertTrue(await manager.discard_queue_item_if_unselected(
+                10, 102, "10:102", "worker-b"
+            ))
+            for table in ("queue_items", "queue_processing"):
+                cursor = await connection.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE key='10:102'"
+                )
+                self.assertEqual((await cursor.fetchone())[0], 0)
+            for table in ("queue_retry", "active_progress"):
+                cursor = await connection.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE key='10:101'"
+                )
+                self.assertEqual((await cursor.fetchone())[0], 1)
+        finally:
+            await connection.close()
+
     async def test_begin_failure_is_not_silently_ignored(self):
         connection = FakeConnection(fail_begin=True)
         manager = self.make_manager(connection)
