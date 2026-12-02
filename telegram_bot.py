@@ -2027,14 +2027,10 @@ async def handle_file_toggle_compact(uid: int, bot: Any, chat_id: int, topic_id:
     )
 async def handle_file_toggle(uid: int, bot: Any, chat_id: int, topic_id: str, file_id: int,
                              type_filter: str, status_filter: str, page: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Переключает выбор отдельного файла (включая загруженные для повторной загрузки)."""
+    """Переключает выбор файла; загруженные и пропущенные можно поставить на повтор."""
     db: DatabaseManager = await get_db()
     tid: int = int(topic_id) if topic_id != "0" else 0
-    current_state = await db.get_file_state(chat_id, file_id)
-    if current_state == STATE_UPLOADED:
-        await db.update_file_state(chat_id, file_id, STATE_SELECTED)
-    else:
-        await db.toggle_file_selected(chat_id, tid, file_id)
+    await db.toggle_file_selected(chat_id, tid, file_id)
     invalidate_bot_status_cache()
     state: dict = await _bot_state.get_files_state(f"{uid}_{chat_id}_{topic_id}")
     sort_by: str = state.get('sort_by', 'date')
