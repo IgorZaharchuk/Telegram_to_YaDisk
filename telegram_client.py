@@ -438,31 +438,52 @@ class TelegramDownloader:
             return False
 
     async def connect(self) -> bool:
-        """Подключается к Telegram."""
+        """Подключается к Telegram и освобождает неудачные сессии."""
+        if self.client is not None:
+            try:
+                await self.disconnect()
+            except Exception as cleanup_error:
+                logger.error("❌ Не удалось закрыть предыдущую сессию Telegram: %s", cleanup_error)
+                return False
+
+        client: Optional[Client] = None
         try:
+            client_kwargs = {
+                'name': self.session_file,
+                'api_id': self.api_id,
+                'api_hash': self.api_hash,
+                'in_memory': False,
+                'workdir': self.download_dir
+            }
             if self.session_string:
-                self.client = Client(
-                    name=self.session_file,
-                    api_id=self.api_id,
-                    api_hash=self.api_hash,
-                    session_string=self.session_string,
-                    in_memory=False,
-                    workdir=self.download_dir
-                )
-            else:
-                self.client = Client(
-                    name=self.session_file,
-                    api_id=self.api_id,
-                    api_hash=self.api_hash,
-                    in_memory=False,
-                    workdir=self.download_dir
-                )
-            await self.client.start()
-            self._me = self.client.me
+                client_kwargs['session_string'] = self.session_string
+
+            client = Client(**client_kwargs)
+            self.client = client
+            await client.start()
+            self._me = client.me
             await self._get_dialogs()
             logger.info(f"✅ Подключено к Telegram как {self._me.first_name}")
             return True
+        except asyncio.CancelledError:
+            if client is not None and client.is_connected:
+                try:
+                    await client.stop()
+                except Exception:
+                    logger.exception("Не удалось закрыть Telegram после отмены подключения")
+            if self.client is client:
+                self.client = None
+            self._me = None
+            raise
         except Exception as e:
+            if client is not None and client.is_connected:
+                try:
+                    await client.stop()
+                except Exception as cleanup_error:
+                    logger.error("❌ Ошибка закрытия неудачной сессии Telegram: %s", cleanup_error)
+            if self.client is client:
+                self.client = None
+            self._me = None
             logger.error(f"❌ Ошибка подключения: {e}")
             return False
 
