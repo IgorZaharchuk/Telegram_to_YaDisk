@@ -37,6 +37,7 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
             await first_renderer.render("main")
             first_task = await _bot_state.get_watcher_task(f"menu_{uid}")
             self.assertIsNotNone(first_task)
+            await asyncio.sleep(0)
 
             second_renderer = MenuRenderer(object(), uid)
             second_renderer._render_main = AsyncMock(return_value=("menu", None))
