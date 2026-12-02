@@ -325,15 +325,15 @@ class WebSecurityTests(unittest.TestCase):
                 (10, web_server.STATE_SELECTED, None),
                 (20, web_server.STATE_SELECTED, None),
                 (30, web_server.STATE_SELECTED, None),
-                (40, web_server.STATE_SELECTED, None),
+                (40, web_server.STATE_UPLOADED, "uploaded-md5"),
                 (50, web_server.STATE_SELECTED, None),
             ])
             self.assertEqual(queue_items, [
                 ("123:30", web_server.STATUS_PENDING_CHECK, 0, None, None, "/tmp/error", ""),
-                ("123:40", web_server.STATUS_PENDING_CHECK, 0, None, None, "", ""),
+                ("123:40", web_server.STATUS_COMPLETED, 2, "old error", 20, "/tmp/uploaded", "/tmp/compressed-1"),
                 ("123:50", web_server.STATUS_PENDING_CHECK, 0, None, None, "", ""),
             ])
-            self.assertEqual(retries, 0)
+            self.assertEqual(retries, 1)
             self.assertEqual(errors, 0)
 
     def test_chat_ids_setting_is_normalized_before_web_iteration(self):
