@@ -30,6 +30,33 @@ class WebSecurityTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_chat_ids_setting_is_normalized_before_web_iteration(self):
+        cases = (
+            ('["123", 123, "bad", null, 456]', [123, 456]),
+            ('{"chat": 123}', []),
+            ('123', []),
+            ('null', []),
+            ('not-json', []),
+        )
+        for raw_value, expected in cases:
+            with self.subTest(raw_value=raw_value):
+                connection = Mock()
+                connection.execute.return_value.fetchone.return_value = {"value": raw_value}
+                with patch.object(web_server, "get_db", return_value=connection):
+                    self.assertEqual(web_server.get_chat_ids_from_settings(), expected)
+                connection.close.assert_called_once_with()
+
+    def test_chats_page_handles_malformed_chat_ids_setting(self):
+        connection = Mock()
+        connection.execute.return_value.fetchone.return_value = {"value": '{"unexpected": "object"}'}
+        connection.execute.return_value = Mock()
+        connection.execute.return_value.fetchone.return_value = {"value": '{"unexpected": "object"}'}
+        # The route must normalize malformed persisted data before iterating it.
+        with patch.object(web_server, "get_db", return_value=connection):
+            with patch.object(web_server, "is_running", return_value=False):
+                response = self.client.get("/backup/chats")
+        self.assertNotEqual(response.status_code, 500)
+
     def test_cleanup_protects_files_referenced_by_queue(self):
         queued_file = os.path.join(
             web_server.PROJECT_DIR, "downloads", "100_Chat", "General", "200_video.mp4"
