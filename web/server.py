@@ -13,6 +13,7 @@ if PROJECT_DIR not in sys.path:
 
 from process_control import acquire_instance_lock, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
 from file_cleanup import cleanup_temp_files
+from yandex_uploader import PathSanitizer
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
 __version__ = "0.18.3"
 """
@@ -619,9 +620,11 @@ def topic_files(chat_id, topic_id):
     conn.close()
     
     # Ищем реальный путь на диске
-    sanitized_chat = chat_name.replace(' ', '_')
-    sanitized_topic = topic['topic_name'].replace(' ', '_') if topic.get('topic_name') else ''
-    disk_path = f'{_backup_root_path()}/{sanitized_chat}/{sanitized_topic}'
+    # Match the exact path normalization used by YandexUploader; otherwise
+    # names containing reserved characters or long names produce broken links.
+    disk_path = PathSanitizer.build_path(
+        _backup_root_path(), chat_name, topic.get('topic_name') or "general"
+    )
     disk_paths = [
         f"{disk_path}/{file.get('remote_filename') or file['filename']}"
         for file in files
