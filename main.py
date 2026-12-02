@@ -338,8 +338,7 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
             return 0
         finally:
             try:
-                if not shutdown.is_requested():
-                    await shutdown.request("scan_complete_or_failed")
+                await shutdown.request("scan_complete_or_failed")
             finally:
                 try:
                     await db.checkpoint()
@@ -360,8 +359,9 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
         await db.record_system_error("critical", str(e))
     finally:
         try:
-            if not shutdown.is_requested():
-                await shutdown.request("cleanup")
+            # Always join an in-flight signal-triggered shutdown before closing
+            # the database; checking only the requested flag can race cleanup.
+            await shutdown.request("cleanup")
         finally:
             try:
                 await db.checkpoint()
