@@ -1407,8 +1407,12 @@ class QueueSystem:
             try:
                 if cleanup_partial:
                     await self.processor.cleanup_partial(item)
-            finally:
+            except Exception:
+                logger.exception("Failed to clean partial download after worker cancellation")
+            try:
                 await self._release_cancelled_claim(item, worker_id)
+            except Exception:
+                logger.exception("Failed to release queue claim after worker cancellation")
             raise
 
     async def _run_check_worker(self, worker_id: str) -> bool:
