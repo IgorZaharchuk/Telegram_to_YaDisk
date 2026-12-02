@@ -163,10 +163,7 @@ class QueueDeselectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_each_processing_stage_discards_unselected_items(self):
         processor = FileProcessor.__new__(FileProcessor)
         processor.db = type("FakeDB", (), {
-            "get_file_state": AsyncMock(return_value=STATE_UNLOADED)
-        })()
-        processor.qs = type("FakeQueue", (), {
-            "_complete_item": AsyncMock()
+            "discard_queue_item_if_unselected": AsyncMock(return_value=True)
         })()
         processor.tg = AsyncMock()
         processor.ya = AsyncMock()
