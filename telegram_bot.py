@@ -1529,7 +1529,7 @@ class MenuRenderer:
         if status_filter == 'uploaded':
             filtered = [f for f in filtered if f['state'] == STATE_UPLOADED]
         elif status_filter == 'unuploaded':
-            filtered = [f for f in filtered if f['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR)]
+            filtered = [f for f in filtered if f['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_SKIPPED)]
         elif status_filter == 'new':
             filtered = [f for f in filtered if f['state'] == STATE_NEW]
         elif status_filter == 'skipped':
@@ -1994,7 +1994,7 @@ async def handle_files_select(uid: int, bot: Any, chat_id: int, topic_id: str, s
         count = await db.deselect_all_files(chat_id, tid)
         msg = f"⬜ Выбор снят ({count} файлов)"
     elif select_type == 'unuploaded':
-        count = await db.select_all_files(chat_id, tid)
+        count = await db.select_unuploaded_files(chat_id, tid)
         msg = f"✅ Выбрано {count} нескачанных файлов"
     elif select_type == 'new':
         files = await db.get_files(chat_id, tid)
