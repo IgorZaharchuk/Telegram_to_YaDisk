@@ -1,10 +1,13 @@
+import asyncio
 import subprocess
 import unittest
+from unittest.mock import AsyncMock, patch
 from pathlib import Path
 
 from yandex_uploader import PathSanitizer
 from web import server
 from util.check_project import is_env_configured
+from util.pyro_session_maker import create_session
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,6 +29,41 @@ class HardeningContractTests(unittest.TestCase):
         self.assertFalse(is_env_configured({
             **configured, "API_HASH": "a1b2c3d4e5f6g7h8i9j0"
         }))
+
+    def test_session_maker_does_not_stop_client_when_connect_fails(self):
+        class FakeClient:
+            is_connected = False
+
+            async def connect(self):
+                raise RuntimeError("connection failed")
+
+            stop = AsyncMock()
+
+        client = FakeClient()
+        with patch("builtins.input", side_effect=["123456789", "api-hash", "+123456789"]):
+            with patch("util.pyro_session_maker.Client", return_value=client):
+                with patch("builtins.print"):
+                    asyncio.run(create_session())
+        client.stop.assert_not_awaited()
+
+    def test_session_maker_stops_client_after_successful_connect(self):
+        class FakeClient:
+            is_connected = True
+
+            async def connect(self):
+                return None
+
+            async def send_code(self, phone):
+                raise RuntimeError("send failed")
+
+            stop = AsyncMock()
+
+        client = FakeClient()
+        with patch("builtins.input", side_effect=["123456789", "api-hash", "+123456789"]):
+            with patch("util.pyro_session_maker.Client", return_value=client):
+                with patch("builtins.print"):
+                    asyncio.run(create_session())
+        client.stop.assert_awaited_once()
 
     def test_remote_filename_cannot_create_path_components(self):
         safe = PathSanitizer.sanitize('folder\\nested/file.txt')
