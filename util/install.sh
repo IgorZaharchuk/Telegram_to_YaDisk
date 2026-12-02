@@ -389,7 +389,7 @@ WorkingDirectory="$INSTALL_DIR"
 Environment="HOME=$HOME"
 Environment="USER=$(whoami)"
 ExecStart="$INSTALL_DIR/run_bot.sh"
-Restart=always
+Restart=on-failure
 RestartSec=10
 StandardError="append:$INSTALL_DIR/logs/bot_error.log"
 SyslogIdentifier=tg2ya-bot
