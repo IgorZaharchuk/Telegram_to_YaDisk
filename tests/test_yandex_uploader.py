@@ -25,6 +25,13 @@ class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
             "/backup/general",
         )
 
+    async def test_root_base_path_does_not_add_duplicate_slash(self):
+        self.assertEqual(
+            PathSanitizer.build_path("/", "Chat", "Topic"),
+            "/Chat/Topic",
+        )
+        self.assertEqual(PathSanitizer.build_path("/"), "/")
+
     async def test_general_topic_sentinel_still_maps_to_chat_root(self):
         uploader = YandexUploader.__new__(YandexUploader)
         uploader.base_path = "/backup"
