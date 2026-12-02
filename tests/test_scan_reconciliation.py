@@ -62,13 +62,13 @@ class ScanReconciliationTests(unittest.IsolatedAsyncioTestCase):
             ('a.jpg', 'photo', STATE_UPLOADED, 'old-file-id', 'a' * 32, 'a.jpg')
         )
         self.connection.execute(
-            'INSERT INTO queue_items (key, chat_id, topic_id, filename, file_size, file_info, metadata, local_path, compressed_path, status, attempts) VALUES (?, 1, 0, ?, 100, ?, ?, ?, ?, ?, 2)',
-            ('1:7', 'a.jpg', '{}', '{"topic_id": 0}', '/downloads/old.jpg', '/downloads/old_compressed.jpg', 'failed')
+            'INSERT INTO queue_items (key, chat_id, topic_id, remote_dir, filename, file_type, file_size, file_info, metadata, local_path, compressed_path, status, attempts) VALUES (?, 1, 0, ?, ?, 'photo', 100, ?, ?, ?, ?, ?, 2)',
+            ('1:7', '/backup/chat/old-topic', 'a.jpg', '{}', '{"topic_id": 0}', '/downloads/old.jpg', '/downloads/old_compressed.jpg', 'failed')
         )
         self.connection.execute('INSERT INTO queue_retry VALUES (?, ?)', ('1:7', 9999999999))
-        paths = await self.db.add_files(1, 0, [{'message_id': 7, 'filename': 'a.jpg', 'type': 'photo', 'size': 140, 'file_id': 'new-file-id', 'dc_id': 1, 'timestamp': 123.0}])
+        paths = await self.db.add_files(1, 0, [{'message_id': 7, 'filename': 'a.jpg', 'type': 'photo', 'size': 140, 'file_id': 'new-file-id', 'dc_id': 1, 'timestamp': 123.0}], remote_dir='/backup/chat/new-topic')
         row = self.connection.execute('SELECT state, md5, remote_filename FROM files WHERE chat_id=1 AND message_id=7').fetchone()
-        queued = self.connection.execute('SELECT status, attempts, local_path, compressed_path FROM queue_items WHERE key=?', ('1:7',)).fetchone()
+        queued = self.connection.execute('SELECT status, attempts, local_path, compressed_path, remote_dir FROM queue_items WHERE key=?', ('1:7',)).fetchone()
         self.assertEqual(row['state'], STATE_UNLOADED)
         self.assertIsNone(row['md5'])
         self.assertIsNone(row['remote_filename'])
@@ -76,6 +76,7 @@ class ScanReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(queued['attempts'], 0)
         self.assertEqual(queued['local_path'], '')
         self.assertEqual(queued['compressed_path'], '')
+        self.assertEqual(queued['remote_dir'], '/backup/chat/new-topic')
         self.assertEqual(set(paths), {'/downloads/old.jpg', '/downloads/old_compressed.jpg'})
         self.assertIsNone(self.connection.execute('SELECT key FROM queue_retry WHERE key=?', ('1:7',)).fetchone())
 
