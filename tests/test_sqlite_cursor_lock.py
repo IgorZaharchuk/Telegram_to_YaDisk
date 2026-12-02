@@ -12,6 +12,7 @@ class SharedConnectionLockTests(unittest.IsolatedAsyncioTestCase):
         self.db._loaded = True
         self.db._write_lock = asyncio.Lock()
         self.db._db = await aiosqlite.connect(':memory:')
+        self.db._db.row_factory = aiosqlite.Row
         await self.db._db.execute('CREATE TABLE sample (value INTEGER)')
         await self.db._db.execute('INSERT INTO sample VALUES (0)')
         await self.db._db.commit()
