@@ -190,12 +190,33 @@ def get_session_stats():
 
 def get_chat_ids_from_settings():
     conn = get_db()
-    row = conn.execute("SELECT value FROM settings WHERE key='chat_ids'").fetchone()
-    conn.close()
-    if row:
-        try: return json.loads(row['value'])
-        except: pass
-    return []
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key='chat_ids'").fetchone()
+    finally:
+        conn.close()
+
+    if not row:
+        return []
+
+    try:
+        raw_chat_ids = json.loads(row['value'])
+    except (TypeError, ValueError):
+        return []
+
+    if not isinstance(raw_chat_ids, list):
+        return []
+
+    seen = set()
+    chat_ids = []
+    for value in raw_chat_ids:
+        try:
+            chat_id = int(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if chat_id not in seen:
+            seen.add(chat_id)
+            chat_ids.append(chat_id)
+    return chat_ids
 
 # ==================== API для автообновления ====================
 
