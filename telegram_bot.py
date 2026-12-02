@@ -162,6 +162,7 @@ class BotState:
     _menu: Dict[int, str] = field(default_factory=dict)
     _files_state: Dict[str, dict] = field(default_factory=dict)
     _watcher_tasks: Dict[str, asyncio.Task] = field(default_factory=dict)
+    _background_tasks: Set[asyncio.Task] = field(default_factory=set)
     _edit_in_progress: Dict[int, bool] = field(default_factory=dict)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     
@@ -238,6 +239,22 @@ class BotState:
         async with self._lock:
             tasks = list(self._watcher_tasks.values())
             self._watcher_tasks.clear()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def create_background_task(self, coroutine, *, name: Optional[str] = None) -> asyncio.Task:
+        """Создаёт и учитывает фоновую задачу до завершения или shutdown."""
+        task = asyncio.create_task(coroutine, name=name)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
+
+    async def clear_background_tasks(self) -> None:
+        """Отменяет все фоновые задачи и дожидается их завершения."""
+        tasks = list(self._background_tasks)
         for task in tasks:
             if not task.done():
                 task.cancel()
@@ -504,7 +521,7 @@ async def send_temp_message(bot: Any, uid: int, text: str, delay: int = 3, kb: O
     """Отправляет временное сообщение."""
     msg_id: Optional[int] = await _telegram_request(bot, uid, 'send', text, None, kb, 'HTML', 10.0, is_user_action=True)
     if msg_id:
-        asyncio.create_task(_delete_later(bot, uid, msg_id, delay))
+        _bot_state.create_background_task(_delete_later(bot, uid, msg_id, delay), name=f"delete-temp-{uid}-{msg_id}")
 
 
 async def _delete_later(bot: Any, uid: int, msg_id: int, delay: int) -> None:
@@ -1654,7 +1671,7 @@ async def handle_backup_stop(uid: int, bot: Any, edit_id: Optional[int] = None, 
             await send_temp_message(bot, uid, "⚠️ Не найден принадлежащий этому проекту процесс main.py")
             return
         await send_temp_message(bot, uid, "🛑 Отправлен сигнал остановки")
-        asyncio.create_task(_wait_for_shutdown(uid, bot, edit_id))
+        _bot_state.create_background_task(_wait_for_shutdown(uid, bot, edit_id), name=f"backup-shutdown-{uid}")
     except Exception as e:
         await send_temp_message(bot, uid, f"❌ Ошибка: {e}")
 
@@ -1784,7 +1801,7 @@ async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Option
         msg_id = await _bot_state.get_msg(uid)
         if msg_id:
             await safe_edit(bot, uid, msg_id, text, kb, is_user_action=False)
-    asyncio.create_task(watch_scan())
+    _bot_state.create_background_task(watch_scan(), name=f"scan-watcher-{chat_id}")
 
 
 async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
@@ -1815,7 +1832,7 @@ async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = 
         msg_id = await _bot_state.get_msg(uid)
         if msg_id:
             await safe_edit(bot, uid, msg_id, text, kb, is_user_action=False)
-    asyncio.create_task(watch_scan_all())
+    _bot_state.create_background_task(watch_scan_all(), name="scan-watcher-all")
 
 
 async def handle_remove_chat(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
@@ -2503,6 +2520,7 @@ async def post_shutdown(app: Application) -> None:
         except (asyncio.CancelledError, asyncio.TimeoutError):
             pass
     await _bot_state.clear_watcher_tasks()
+    await _bot_state.clear_background_tasks()
 
 
 def main() -> None:
