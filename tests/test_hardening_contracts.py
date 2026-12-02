@@ -4,11 +4,29 @@ from pathlib import Path
 
 from yandex_uploader import PathSanitizer
 from web import server
+from util.check_project import is_env_configured
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class HardeningContractTests(unittest.TestCase):
+    def test_project_config_check_allows_optional_bot_and_rejects_sample_values(self):
+        configured = {
+            "API_ID": "123456789",
+            "API_HASH": "real-api-hash",
+            "YA_DISK_TOKEN": "real-yandex-token",
+        }
+        self.assertTrue(is_env_configured(configured))
+        self.assertFalse(is_env_configured({
+            **configured, "YA_DISK_TOKEN": "ваш_яндекс_токен"
+        }))
+        self.assertFalse(is_env_configured({
+            **configured, "API_ID": "12345678"
+        }))
+        self.assertFalse(is_env_configured({
+            **configured, "API_HASH": "a1b2c3d4e5f6g7h8i9j0"
+        }))
+
     def test_remote_filename_cannot_create_path_components(self):
         safe = PathSanitizer.sanitize('folder\\nested/file.txt')
         self.assertNotIn('/', safe)
