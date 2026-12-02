@@ -1490,24 +1490,84 @@ class DatabaseManager:
         return ext in file_types.get('video', [])
     
     async def add_chat_id(self, chat_id: int) -> bool:
-        """Добавляет ID чата."""
-        chat_ids = await self.get_chat_ids()
-        if chat_id not in chat_ids:
-            chat_ids.append(chat_id)
-            self._cache['chat_ids'] = chat_ids
-            await self._save_key('chat_ids', chat_ids)
-            return True
-        return False
+        """Добавляет ID чата без потери параллельных изменений из web-панели."""
+        await self.ensure_loaded()
+
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT value FROM settings WHERE key = 'chat_ids'"
+            )
+            row = await cursor.fetchone()
+            try:
+                raw_ids = json.loads(row['value']) if row and row['value'] else []
+            except (TypeError, ValueError):
+                raw_ids = []
+            if not isinstance(raw_ids, list):
+                raw_ids = []
+
+            chat_ids = []
+            seen = set()
+            for value in raw_ids:
+                try:
+                    value = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if value not in seen:
+                    seen.add(value)
+                    chat_ids.append(value)
+
+            added = chat_id not in seen
+            if added:
+                chat_ids.append(chat_id)
+                await db_conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                    ('chat_ids', json.dumps(chat_ids, ensure_ascii=False), time.time())
+                )
+            return chat_ids, added
+
+        chat_ids, added = await self._with_transaction(op)
+        self._cache['chat_ids'] = chat_ids
+        return added
     
     async def remove_chat_id(self, chat_id: int) -> bool:
-        """Удаляет ID чата."""
-        chat_ids = await self.get_chat_ids()
-        if chat_id in chat_ids:
-            chat_ids.remove(chat_id)
-            self._cache['chat_ids'] = chat_ids
-            await self._save_key('chat_ids', chat_ids)
-            return True
-        return False
+        """Удаляет ID чата без потери параллельных изменений из web-панели."""
+        await self.ensure_loaded()
+
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT value FROM settings WHERE key = 'chat_ids'"
+            )
+            row = await cursor.fetchone()
+            try:
+                raw_ids = json.loads(row['value']) if row and row['value'] else []
+            except (TypeError, ValueError):
+                raw_ids = []
+            if not isinstance(raw_ids, list):
+                raw_ids = []
+
+            chat_ids = []
+            seen = set()
+            for value in raw_ids:
+                try:
+                    value = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if value not in seen:
+                    seen.add(value)
+                    chat_ids.append(value)
+
+            removed = chat_id in seen
+            if removed:
+                chat_ids = [value for value in chat_ids if value != chat_id]
+                await db_conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                    ('chat_ids', json.dumps(chat_ids, ensure_ascii=False), time.time())
+                )
+            return chat_ids, removed
+
+        chat_ids, removed = await self._with_transaction(op)
+        self._cache['chat_ids'] = chat_ids
+        return removed
     
     async def delete_chat_completely(self, chat_id: int) -> bool:
         """Атомарно удаляет чат и все связанные данные."""
