@@ -1067,23 +1067,19 @@ def toggle_file(chat_id, message_id):
             (chat_id, message_id)
         ).fetchone()
         if row:
-            if row['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR):
+            if row['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED):
                 conn.execute(
                     "UPDATE files SET state=? WHERE chat_id=? AND message_id=?",
                     (STATE_SELECTED, chat_id, message_id)
                 )
-                if row['state'] == STATE_ERROR:
-                    queue_key = f"{chat_id}:{message_id}"
-                    conn.execute(
-                        "DELETE FROM queue_retry WHERE key=? AND key IN "
-                        "(SELECT key FROM queue_items WHERE status=?)",
-                        (queue_key, STATUS_FAILED)
-                    )
+                queue_key = f"{chat_id}:{message_id}"
+                if row['state'] in (STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED):
+                    conn.execute("DELETE FROM queue_retry WHERE key=?", (queue_key,))
                     conn.execute(
                         """UPDATE queue_items
                            SET status=?, attempts=0, last_error=NULL, updated_at=?
-                           WHERE key=? AND status=?""",
-                        (STATUS_PENDING_CHECK, time.time(), queue_key, STATUS_FAILED)
+                           WHERE key=? AND status IN (?, ?)""",
+                        (STATUS_PENDING_CHECK, time.time(), queue_key, STATUS_FAILED, STATUS_COMPLETED)
                     )
             elif row['state'] == STATE_SELECTED:
                 conn.execute(
