@@ -4,6 +4,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader
+from unittest.mock import patch
+
+from web.server import _build_topic_disk_path
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +72,17 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("renderScan(data.scan_progress)", source)
         self.assertIn("renderChatStats(data.chat_stats)", source)
         self.assertNotIn("location.reload", source)
+
+    def test_topic_preview_uses_upload_path_sanitization(self):
+        with patch("web.server.YA_BASE_PATH", "/tg_backup"):
+            self.assertEqual(
+                _build_topic_disk_path("Chat/Name", "Topic:One"),
+                "/tg_backup/Chat_Name/Topic_One"
+            )
+            self.assertEqual(
+                _build_topic_disk_path("Chat", "general"),
+                "/tg_backup/Chat"
+            )
 
     def test_stylesheet_references_resolve(self):
         for template_path in sorted(TEMPLATE_DIR.glob("*.html")):
