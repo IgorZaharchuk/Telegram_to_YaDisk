@@ -188,21 +188,7 @@ def get_session_stats():
         except: pass
     return {'uploaded': 0, 'downloaded': 0, 'compressed': 0, 'checked': 0, 'skipped': 0}
 
-def get_chat_ids_from_settings():
-    conn = get_db()
-    try:
-        row = conn.execute("SELECT value FROM settings WHERE key='chat_ids'").fetchone()
-    finally:
-        conn.close()
-
-    if not row:
-        return []
-
-    try:
-        raw_chat_ids = json.loads(row['value'])
-    except (TypeError, ValueError):
-        return []
-
+def _normalize_chat_ids(raw_chat_ids):
     if not isinstance(raw_chat_ids, list):
         return []
 
@@ -217,6 +203,23 @@ def get_chat_ids_from_settings():
             seen.add(chat_id)
             chat_ids.append(chat_id)
     return chat_ids
+
+
+def get_chat_ids_from_settings():
+    conn = get_db()
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key='chat_ids'").fetchone()
+    finally:
+        conn.close()
+
+    if not row:
+        return []
+
+    try:
+        raw_chat_ids = json.loads(row['value'])
+    except (TypeError, ValueError):
+        return []
+    return _normalize_chat_ids(raw_chat_ids)
 
 # ==================== API для автообновления ====================
 
@@ -1234,19 +1237,35 @@ def toggle_auto():
 
 @backup_bp.route('/settings/add_chat', methods=['POST'])
 def add_chat():
-    chat_id = request.form.get('chat_id', '').strip()
-    if chat_id:
+    raw_chat_id = request.form.get('chat_id', '').strip()
+    if not raw_chat_id:
+        return redirect(url_for('backup.chats'))
+    try:
+        chat_id = int(raw_chat_id)
+    except ValueError:
+        return redirect(url_for('backup.chats'))
+
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT value FROM settings WHERE key='chat_ids'").fetchone()
         try:
-            cid = int(chat_id)
-            conn = get_db()
-            row = conn.execute("SELECT value FROM settings WHERE key='chat_ids'").fetchone()
-            chat_ids = json.loads(row['value']) if row else []
-            if cid not in chat_ids:
-                chat_ids.append(cid)
-                conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('chat_ids', ?, ?)", (json.dumps(chat_ids), time.time()))
-                conn.commit()
-            conn.close()
-        except ValueError: pass
+            raw_chat_ids = json.loads(row['value']) if row else []
+        except (TypeError, ValueError):
+            raw_chat_ids = []
+        chat_ids = _normalize_chat_ids(raw_chat_ids)
+        if chat_id not in chat_ids:
+            chat_ids.append(chat_id)
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('chat_ids', ?, ?)",
+                (json.dumps(chat_ids), time.time())
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
     return redirect(url_for('backup.chats'))
 
 
