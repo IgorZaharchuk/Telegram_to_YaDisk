@@ -27,6 +27,23 @@ from database import (
 logger = logging.getLogger(__name__)
 
 
+def _remove_stale_local_file(stale_path: str, download_root: str | os.PathLike[str]) -> bool:
+    """Remove a stale regular file without following a symlink target."""
+    root = Path(download_root).resolve()
+    candidate = Path(os.path.abspath(stale_path))
+    try:
+        candidate.relative_to(root)
+        resolved_parent = candidate.parent.resolve()
+        if resolved_parent != root and root not in resolved_parent.parents:
+            return False
+        if candidate.is_symlink() or not candidate.is_file():
+            return False
+        candidate.unlink()
+        return True
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 async def _call_with_timeout(func: Callable, timeout: float, *args, **kwargs) -> Any:
     """Выполняет асинхронную функцию с таймаутом."""
     try:
@@ -754,12 +771,11 @@ class TelegramDownloader:
                 stale_paths = await db.add_files(chat_id, tid, files_info, topic_name, remote_dir=remote_dir)
                 root = Path(self.download_dir).resolve()
                 for stale_path in stale_paths:
-                    try:
-                        candidate = Path(stale_path).resolve()
-                        if root in candidate.parents and candidate.is_file():
-                            candidate.unlink()
-                    except (OSError, RuntimeError):
-                        logger.warning('Не удалось удалить устаревший локальный файл %s', stale_path)
+                    if not _remove_stale_local_file(stale_path, root):
+                        logger.debug(
+                            'Устаревший локальный файл не удалён или уже отсутствует: %s',
+                            stale_path
+                        )
                 total_files += len(files_info)
                 logger.info(f"   ✅ Сохранено {len(files_info)} файлов в тему {tid}")
         
