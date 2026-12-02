@@ -2,9 +2,11 @@ import asyncio
 import json
 import sqlite3
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import aiosqlite
+import database
 
 from database import DatabaseManager
 
@@ -39,6 +41,24 @@ class ScheduleTimeValidationTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     DatabaseManager._time_to_minutes(value)
+
+
+class MainProcessStatusTests(unittest.TestCase):
+    def test_status_uses_configured_json_pid_record(self):
+        with patch.dict("os.environ", {"TG2YA_PID_FILE": "/tmp/tg2ya-test.pid"}):
+            with unittest.mock.patch(
+                "process_control.get_owned_main_pid", return_value=12345
+            ) as get_owned:
+                self.assertTrue(database._is_main_process_alive())
+        args = get_owned.call_args.args
+        self.assertEqual(args[0], "/tmp/tg2ya-test.pid")
+        self.assertEqual(Path(args[1]).name, "main.py")
+
+    def test_status_reports_missing_or_unowned_process(self):
+        with unittest.mock.patch(
+            "process_control.get_owned_main_pid", return_value=None
+        ):
+            self.assertFalse(database._is_main_process_alive())
 
 
 class DatabaseMigrationTests(unittest.IsolatedAsyncioTestCase):
