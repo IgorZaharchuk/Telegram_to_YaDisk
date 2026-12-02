@@ -1022,6 +1022,11 @@ class FileProcessor:
                             'uploaded': current, 'total_size': total
                         }, worker_id=worker_id)
 
+            # Recheck after local validation/progress setup, immediately before
+            # the irreversible remote upload request.
+            if await self._discard_if_unselected(item, worker_id):
+                return False
+
             result = await self.ya.upload(
                 local_path=path,
                 remote_dir=item.remote_dir,
