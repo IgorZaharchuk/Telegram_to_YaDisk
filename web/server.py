@@ -622,8 +622,8 @@ def topic_files(chat_id, topic_id):
     # Ищем реальный путь на диске
     # Match the exact path normalization used by YandexUploader; otherwise
     # names containing reserved characters or long names produce broken links.
-    disk_path = PathSanitizer.build_path(
-        _backup_root_path(), chat_name, topic.get('topic_name') or "general"
+    disk_path = _build_topic_disk_path(
+        chat_name, topic.get('topic_name')
     )
     disk_paths = [
         f"{disk_path}/{file.get('remote_filename') or file['filename']}"
@@ -1265,6 +1265,12 @@ def _backup_root_path():
     if not root.startswith('/'):
         root = '/' + root
     return root.rstrip('/') or '/tg_backup'
+
+def _build_topic_disk_path(chat_name, topic_name=None):
+    """Build the same chat/topic path used by YandexUploader."""
+    return PathSanitizer.build_path(
+        _backup_root_path(), chat_name, topic_name or "general"
+    )
 
 
 def _is_within_backup_disk_path(path):
