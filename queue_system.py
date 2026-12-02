@@ -1129,7 +1129,27 @@ class QueueSystem:
         if not key:
             return None
 
-        item = await self._load_item(key)
+        try:
+            item = await self._load_item(key)
+        except asyncio.CancelledError:
+            try:
+                await self.db.remove_processing(key)
+            except Exception:
+                logger.exception(
+                    "Не удалось освободить блокировку задания %s после отмены",
+                    key
+                )
+            raise
+        except Exception:
+            try:
+                await self.db.remove_processing(key)
+            except Exception:
+                logger.exception(
+                    "Не удалось освободить блокировку задания %s после ошибки загрузки",
+                    key
+                )
+            raise
+
         if item is None:
             # Do not leave a permanent processing lock if the queue row vanished.
             await self.db.remove_processing(key)
