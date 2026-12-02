@@ -1572,11 +1572,32 @@ class DatabaseManager:
     async def delete_chat_completely(self, chat_id: int) -> bool:
         """Атомарно удаляет чат и все связанные данные."""
         await self.ensure_loaded()
-        updated_chat_ids = [
-            value for value in await self.get_chat_ids() if value != chat_id
-        ]
-
         async def op(db_conn):
+            # Read-modify-write chat_ids inside the same transaction so a
+            # concurrent web-panel update cannot be overwritten by this delete.
+            cursor = await db_conn.execute(
+                "SELECT value FROM settings WHERE key = 'chat_ids'"
+            )
+            settings_row = await cursor.fetchone()
+            try:
+                raw_chat_ids = (
+                    json.loads(settings_row['value'])
+                    if settings_row and settings_row['value'] else []
+                )
+            except (TypeError, ValueError):
+                raw_chat_ids = []
+            updated_chat_ids = []
+            seen_chat_ids = set()
+            if isinstance(raw_chat_ids, list):
+                for value in raw_chat_ids:
+                    try:
+                        value = int(value)
+                    except (TypeError, ValueError):
+                        continue
+                    if value != chat_id and value not in seen_chat_ids:
+                        seen_chat_ids.add(value)
+                        updated_chat_ids.append(value)
+
             cursor = await db_conn.execute(
                 "SELECT uploaded, compressed, saved_bytes, total_bytes "
                 "FROM chat_stats WHERE chat_id = ?",
@@ -1657,7 +1678,7 @@ class DatabaseManager:
                     ('selected_snapshot', json.dumps(0), now)
                 )
 
-        await self._with_transaction(op)
+        updated_chat_ids = await self._with_transaction(op)
         self._cache['chat_ids'] = updated_chat_ids
         logger.info(f"🗑️ Чат {chat_id} полностью удалён")
         return True
