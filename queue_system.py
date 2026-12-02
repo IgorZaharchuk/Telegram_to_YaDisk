@@ -2089,10 +2089,18 @@ class QueueSystem:
         """Главный метод обработки выбранных файлов."""
         logger.info("📋 ОБРАБОТКА ВЫБРАННЫХ ФАЙЛОВ")
         await self.db.ensure_loaded()
+        if self._shutdown_manager and self._shutdown_manager.is_requested():
+            return 0
 
         chat_ids = await self.db.get_chat_ids()
+        if self._shutdown_manager and self._shutdown_manager.is_requested():
+            return 0
         all_stats = await self.db.get_all_stats()
+        if self._shutdown_manager and self._shutdown_manager.is_requested():
+            return 0
         await self.db.set_app_state('selected_snapshot', all_stats.get('selected_files', 0))
+        if self._shutdown_manager and self._shutdown_manager.is_requested():
+            return 0
 
         if not self.running:
             await self.start()
