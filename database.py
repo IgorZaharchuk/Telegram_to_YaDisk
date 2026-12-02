@@ -908,6 +908,41 @@ class DatabaseManager:
             (chat_id, message_id))
         row: Optional[aiosqlite.Row] = await cursor.fetchone()
         return row['state'] if row else None
+
+    async def discard_queue_item_if_unselected(
+        self, chat_id: int, message_id: int, key: str, worker_id: str
+    ) -> bool:
+        """Атомарно завершает задание, только если файл всё ещё не выбран."""
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                """SELECT f.state, qp.worker_id
+                   FROM files AS f
+                   LEFT JOIN queue_processing AS qp ON qp.key = ?
+                   WHERE f.chat_id = ? AND f.message_id = ?""",
+                (key, chat_id, message_id),
+            )
+            row = await cursor.fetchone()
+            if row and row['state'] == STATE_SELECTED:
+                return False
+            if not row or row['worker_id'] != worker_id:
+                return True
+
+            await db_conn.execute(
+                "DELETE FROM active_progress WHERE key = ?", (key,)
+            )
+            await db_conn.execute(
+                "DELETE FROM queue_retry WHERE key = ?", (key,)
+            )
+            await db_conn.execute(
+                "DELETE FROM queue_processing WHERE key = ? AND worker_id = ?",
+                (key, worker_id),
+            )
+            await db_conn.execute(
+                "DELETE FROM queue_items WHERE key = ?", (key,)
+            )
+            return True
+
+        return await self._with_transaction(op)
     
     async def add_queue_item(self, item: dict) -> bool:
         """Добавляет элемент в очередь (атомарно)."""
