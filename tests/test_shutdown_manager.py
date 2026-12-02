@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from unittest.mock import AsyncMock
 from types import SimpleNamespace
@@ -31,6 +32,28 @@ class ShutdownManagerTests(unittest.IsolatedAsyncioTestCase):
         telegram.disconnect.assert_awaited_once()
         yandex.disconnect.assert_awaited_once()
         self.assertTrue(manager._shutting_down)
+
+    async def test_concurrent_shutdown_request_waits_for_cleanup(self):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_stop():
+            entered.set()
+            await release.wait()
+
+        queue = SimpleNamespace(stop=slow_stop)
+        manager = ShutdownManager()
+        manager.set_components(queue_system=queue)
+
+        first = asyncio.create_task(manager.request("first"))
+        await entered.wait()
+        second = asyncio.create_task(manager.request("second"))
+        await asyncio.sleep(0)
+        self.assertFalse(second.done())
+
+        release.set()
+        await asyncio.gather(first, second)
+        self.assertTrue(second.done())
 
     async def test_component_failure_does_not_skip_remaining_cleanup(self):
         queue = SimpleNamespace(stop=AsyncMock(side_effect=RuntimeError("pool failure")))
