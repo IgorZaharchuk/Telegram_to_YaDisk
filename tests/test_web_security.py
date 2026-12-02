@@ -336,6 +336,27 @@ class WebSecurityTests(unittest.TestCase):
             self.assertEqual(retries, 1)
             self.assertEqual(errors, 0)
 
+            with patch.object(web_server, "DB_PATH", database_file.name):
+                response = self.client.post(
+                    "/backup/topic/123/7/select_all",
+                    headers={"Origin": "http://localhost"},
+                )
+            self.assertEqual(response.status_code, 302)
+            connection = sqlite3.connect(database_file.name)
+            try:
+                all_states = connection.execute(
+                    "SELECT message_id, state, md5 FROM files ORDER BY message_id"
+                ).fetchall()
+            finally:
+                connection.close()
+            self.assertEqual(all_states, [
+                (10, web_server.STATE_SELECTED, None),
+                (20, web_server.STATE_SELECTED, None),
+                (30, web_server.STATE_SELECTED, None),
+                (40, web_server.STATE_SELECTED, None),
+                (50, web_server.STATE_SELECTED, None),
+            ])
+
     def test_chat_ids_setting_is_normalized_before_web_iteration(self):
         cases = (
             ('["123", 123, "bad", null, 456]', [123, 456]),
