@@ -1398,17 +1398,12 @@ class QueueSystem:
         await self.db._with_transaction(op)
 
     async def _run_claimed(
-        self, item: QueueItem, worker_id: str, operation, cleanup_partial: bool = False
+        self, item: QueueItem, worker_id: str, operation
     ) -> bool:
         """Run one claimed item and release its claim if the worker is cancelled."""
         try:
             return await operation()
         except asyncio.CancelledError:
-            try:
-                if cleanup_partial:
-                    await self.processor.cleanup_partial(item)
-            except Exception:
-                logger.exception("Failed to clean partial download after worker cancellation")
             try:
                 await self._release_cancelled_claim(item, worker_id)
             except Exception:
@@ -1432,9 +1427,10 @@ class QueueSystem:
         if not item:
             return False
 
+        # TelegramDownloader owns and removes its private .part file on cancellation.
+        # Do not delete item.local_path here: it may be a valid cached download.
         return await self._run_claimed(
-            item, worker_id, lambda: self.processor.download(item, worker_id),
-            cleanup_partial=True
+            item, worker_id, lambda: self.processor.download(item, worker_id)
         )
 
     async def _run_compress_photo_worker(self, worker_id: str) -> bool:
