@@ -220,21 +220,25 @@ class BotState:
             return self._watcher_tasks.pop(key, None)
     
     async def cancel_watcher_task(self, key: str) -> bool:
-        """Отменяет задачу watcher."""
+        """Отменяет watcher и дожидается его завершения."""
         async with self._lock:
             task: Optional[asyncio.Task] = self._watcher_tasks.pop(key, None)
-            if task and not task.done():
-                task.cancel()
-                return True
+        if task is None or task.done():
             return False
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return True
     
     async def clear_watcher_tasks(self) -> None:
-        """Отменяет все задачи watcher."""
+        """Отменяет все watcher-задачи и дожидается их завершения."""
         async with self._lock:
-            for task in self._watcher_tasks.values():
-                if not task.done():
-                    task.cancel()
+            tasks = list(self._watcher_tasks.values())
             self._watcher_tasks.clear()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
     
     # Кэш статуса бота
     _status_cache: Optional[dict] = None
@@ -1100,14 +1104,12 @@ class MenuRenderer:
         self._watcher_task: Optional[asyncio.Task] = None
     
     async def _stop_watcher(self) -> None:
-        """Останавливает watcher."""
+        """Останавливает предыдущий watcher этого пользователя."""
+        await _bot_state.cancel_watcher_task(f"menu_{self.uid}")
         if self._watcher_task and not self._watcher_task.done():
             self._watcher_task.cancel()
-            try:
-                await self._watcher_task
-            except asyncio.CancelledError:
-                pass
-            self._watcher_task = None
+            await asyncio.gather(self._watcher_task, return_exceptions=True)
+        self._watcher_task = None
         await _bot_state.set_menu(self.uid, '')
     
     async def render(self, menu_type: str, edit_id: Optional[int] = None, **kwargs) -> Optional[int]:
@@ -1141,8 +1143,14 @@ class MenuRenderer:
             db: DatabaseManager = await get_db()
             format_func: Callable = format_main_menu if menu_type == 'main' else format_stats_menu
             kb_func: Callable = lambda: Keyboard.main(is_backup_running()) if menu_type == 'main' else Keyboard.stats()
-            self._watcher_task = asyncio.create_task(watch_menu(self.uid, self.bot, menu_type, 
-                                                                lambda: format_func(db), kb_func))
+            self._watcher_task = asyncio.create_task(
+                watch_menu(
+                    self.uid, self.bot, menu_type,
+                    lambda: format_func(db), kb_func
+                ),
+                name=f"menu-watcher-{self.uid}",
+            )
+            await _bot_state.set_watcher_task(f"menu_{self.uid}", self._watcher_task)
         
         return msg_id
     
