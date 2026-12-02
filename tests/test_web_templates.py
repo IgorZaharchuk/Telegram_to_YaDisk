@@ -41,6 +41,10 @@ class StructureParser(HTMLParser):
 
 
 class WebTemplateTests(unittest.TestCase):
+    def test_general_chat_name_is_preserved_in_yandex_path(self):
+        self.assertEqual(_build_topic_disk_path("general", "general"), "/tg_backup/general")
+        self.assertEqual(_build_topic_disk_path("Chat", "general"), "/tg_backup/Chat")
+
     @classmethod
     def setUpClass(cls):
         cls.environment = Environment(loader=FileSystemLoader(str(TEMPLATE_DIR)))
