@@ -385,13 +385,13 @@ Wants=network-online.target
 Type=simple
 User=$(whoami)
 Group=$(whoami)
-WorkingDirectory=$INSTALL_DIR
+WorkingDirectory="$INSTALL_DIR"
 Environment="HOME=$HOME"
 Environment="USER=$(whoami)"
-ExecStart=$INSTALL_DIR/run_bot.sh
+ExecStart="$INSTALL_DIR/run_bot.sh"
 Restart=always
 RestartSec=10
-StandardError=append:$INSTALL_DIR/logs/bot_error.log
+StandardError="append:$INSTALL_DIR/logs/bot_error.log"
 SyslogIdentifier=tg2ya-bot
 
 KillMode=mixed
