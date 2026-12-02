@@ -353,8 +353,13 @@ class YandexUploader:
                 if current not in self._folder_cache:
                     await self.rate_limiter.acquire()
                     if not await self.client.exists(current):
-                        await self.client.mkdir(current)
-                        logger.debug(f"📁 Создана папка {current}")
+                        try:
+                            await self.client.mkdir(current)
+                            logger.debug(f"📁 Создана папка {current}")
+                        except yadisk.exceptions.DirectoryExistsError:
+                            # Another upload worker created this directory after
+                            # our exists() check. It is safe to continue.
+                            logger.debug(f"📁 Папка уже создана параллельным воркером: {current}")
                     self._folder_cache.add(current)
             return True
         except Exception as e:
