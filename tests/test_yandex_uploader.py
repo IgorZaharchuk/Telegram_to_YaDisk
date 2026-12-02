@@ -4,12 +4,32 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from yandex_uploader import ProgressReader, YandexUploader
+from yandex_uploader import PathSanitizer, ProgressReader, YandexUploader
 from queue_system import FileProcessor
 from database import build_local_path, build_compressed_path
 
 
 class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_general_is_preserved_as_a_chat_or_file_name(self):
+        self.assertEqual(
+            PathSanitizer.build_path("/backup/chat", "general"),
+            "/backup/chat/general",
+        )
+        uploader = YandexUploader.__new__(YandexUploader)
+        uploader.base_path = "/backup"
+        self.assertEqual(
+            uploader.build_remote_path("general", "general"),
+            "/backup/general",
+        )
+
+    async def test_general_topic_sentinel_still_maps_to_chat_root(self):
+        uploader = YandexUploader.__new__(YandexUploader)
+        uploader.base_path = "/backup"
+        self.assertEqual(
+            uploader.build_remote_path("Chat", "general"),
+            "/backup/Chat",
+        )
+
     async def test_local_paths_are_unique_per_message_id(self):
         first = build_local_path("downloads", "Chat", "Topic", "same.zip", 100)
         second = build_local_path("downloads", "Chat", "Topic", "same.zip", 200)
