@@ -110,6 +110,36 @@ def find_disk_path(chat_name, topic_name=None, filename=None):
 MAIN_PY = os.getenv("TG2YA_MAIN_PY", os.path.join(PROJECT_DIR, "main.py"))
 DOWNLOAD_DIR = os.getenv("TG2YA_DOWNLOAD_DIR", os.path.join(PROJECT_DIR, "downloads"))
 
+
+def _download_dir_path():
+    """Returns the same download directory configured for the main worker."""
+    configured_dir = None
+    if os.path.isfile(DB_PATH):
+        connection = None
+        try:
+            database_uri = Path(DB_PATH).resolve().as_uri() + "?mode=ro"
+            connection = sqlite3.connect(database_uri, uri=True, timeout=1)
+            row = connection.execute(
+                "SELECT value FROM settings WHERE key='paths'"
+            ).fetchone()
+            if row and row[0]:
+                path_settings = json.loads(row[0])
+                if isinstance(path_settings, dict):
+                    candidate = path_settings.get("download_dir")
+                    if isinstance(candidate, str) and candidate.strip():
+                        configured_dir = candidate.strip()
+        except (sqlite3.Error, OSError, ValueError, TypeError):
+            # Keep the environment/default path if settings are unavailable.
+            pass
+        finally:
+            if connection is not None:
+                connection.close()
+
+    path = Path(configured_dir or DOWNLOAD_DIR or "downloads").expanduser()
+    if not path.is_absolute():
+        path = Path(PROJECT_DIR) / path
+    return str(path)
+
 STATE_NEW = 0
 STATE_SELECTED = 1
 STATE_UPLOADED = 2
@@ -771,7 +801,7 @@ def cleanup_temp():
     lock_fd = acquire_instance_lock(LOCK_FILE)
     if lock_fd is None:
         return redirect(url_for('backup.dashboard', msg='Очистка доступна только при остановленном backup/scan'))
-    download_dir = os.path.join(PROJECT_DIR, DOWNLOAD_DIR)
+    download_dir = _download_dir_path()
     conn = None
     try:
         conn = get_db()
