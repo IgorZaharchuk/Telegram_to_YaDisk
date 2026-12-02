@@ -147,8 +147,9 @@ async def create_session():
     except Exception as e:
         print(f"❌ Неожиданная ошибка: {e}")
     finally:
-        await client.stop()
-        print("\n🔒 Соединение закрыто")
+        if client.is_connected:
+            await client.stop()
+            print("\n🔒 Соединение закрыто")
 
 def main():
     """Точка входа с обработкой ошибок"""
