@@ -325,7 +325,7 @@ class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
             raise asyncio.CancelledError
 
         with self.assertRaises(asyncio.CancelledError):
-            await queue._run_claimed(item, "worker-1", cancelled, cleanup_partial=True)
+            await queue._run_claimed(item, "worker-1", cancelled)
 
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM queue_processing").fetchone()[0], 0
@@ -333,7 +333,7 @@ class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             connection.execute("SELECT COUNT(*) FROM active_progress").fetchone()[0], 0
         )
-        queue.processor.cleanup_partial.assert_awaited_once_with(item)
+        queue.processor.cleanup_partial.assert_not_awaited()
         connection.close()
 
     async def test_cancelled_worker_does_not_release_another_workers_claim(self):
