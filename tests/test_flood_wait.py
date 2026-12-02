@@ -317,10 +317,13 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self):
                 self.edit_calls = 0
                 self.send_calls = 0
+                self.last_edit_error = None
 
             async def edit_message_text(self, **kwargs):
                 self.edit_calls += 1
-                raise request_globals["BadRequest"]("Message to edit not found")
+                error = request_globals["BadRequest"]("Message to edit not found")
+                self.last_edit_error = (type(error).__module__, type(error).__name__, str(error))
+                raise error
 
             async def send_message(self, **kwargs):
                 self.send_calls += 1
@@ -343,7 +346,7 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
                 result = await safe_edit(bot, uid, 55, "replacement")
 
             self.assertTrue(result)
-            self.assertEqual(bot.edit_calls, 1)
+            self.assertEqual(bot.edit_calls, 1, f"edit error={bot.last_edit_error!r}")
             self.assertEqual(bot.send_calls, 1)
             self.assertEqual(await _bot_state.get_msg(uid), 88)
         finally:
