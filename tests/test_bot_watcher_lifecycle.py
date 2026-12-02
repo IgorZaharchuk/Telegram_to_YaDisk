@@ -72,6 +72,26 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await _bot_state.get_watcher_task("menu_1"))
 
 
+    async def test_clear_background_tasks_cancels_and_awaits_tasks(self):
+        started = asyncio.Event()
+        finished = asyncio.Event()
+
+        async def background():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                finished.set()
+
+        task = _bot_state.create_background_task(background(), name="test-background")
+        await asyncio.wait_for(started.wait(), timeout=1)
+
+        await _bot_state.clear_background_tasks()
+
+        self.assertTrue(task.done())
+        self.assertTrue(finished.is_set())
+        self.assertNotIn(task, _bot_state._background_tasks)
+
     async def test_scheduler_backs_off_after_dependency_errors(self):
         calls = 0
 
