@@ -110,6 +110,29 @@ def _matches_main(pid: int, script: str, expected_start: Optional[float]) -> boo
         return False
 
 
+def find_owned_script_process(
+    script: str | os.PathLike[str], exclude_pid: Optional[int] = None
+) -> Optional[int]:
+    """Find an existing process executing this exact script from its resolved path."""
+    expected = Path(script).resolve()
+    for process in psutil.process_iter(['pid', 'cmdline', 'cwd', 'status']):
+        try:
+            pid = int(process.info['pid'])
+            if pid <= 1 or pid == exclude_pid or process.info.get('status') == psutil.STATUS_ZOMBIE:
+                continue
+            cwd = Path(process.info.get('cwd') or '/')
+            for argument in process.info.get('cmdline') or ():
+                candidate = Path(argument)
+                if candidate.name != expected.name:
+                    continue
+                if not candidate.is_absolute():
+                    candidate = cwd / candidate
+                if candidate.resolve() == expected:
+                    return pid
+        except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied, OSError, TypeError, ValueError):
+            continue
+    return None
+
 def get_owned_main_pid(pid_file: str | os.PathLike[str], script: str) -> Optional[int]:
     record = _read_record(pid_file)
     if not record:
