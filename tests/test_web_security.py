@@ -81,6 +81,13 @@ class WebSecurityTests(unittest.TestCase):
         finally:
             os.unlink(pid_path)
 
+    def test_running_check_uses_configured_lock_file(self):
+        with patch.object(web_server, "LOCK_FILE", "/tmp/custom-backup.lock"):
+            with patch.object(web_server, "is_instance_locked", return_value=True) as locked:
+                with patch.object(web_server, "get_backup_pid", return_value=None):
+                    self.assertTrue(web_server.is_running())
+        locked.assert_called_once_with("/tmp/custom-backup.lock")
+
     def test_project_paths_are_relative_to_source_tree(self):
         self.assertTrue(PROJECT_DIR.endswith("Telegram_to_YaDisk"))
 
