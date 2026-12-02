@@ -786,10 +786,10 @@ class DatabaseManager:
         )
 
     async def select_unuploaded_files(self, chat_id: int, topic_id: int) -> int:
-        """Выбирает все незагруженные файлы, включая пропущенные и ошибочные."""
+        """Выбирает файлы, ещё не загруженные на Диск, включая ошибки."""
         return await self._select_files_by_states(
             chat_id, topic_id,
-            (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_SKIPPED)
+            (STATE_UNLOADED, STATE_NEW, STATE_ERROR)
         )
 
     async def deselect_all_files(self, chat_id: int, topic_id: int) -> int:
