@@ -428,9 +428,12 @@ async def _telegram_request(bot: Any, uid: int, action: str, text: str, msg_id: 
                 return msg_id if action == 'edit' else 0
             if action == 'edit' and "message to edit not found" in str(e):
                 await _bot_state.pop_msg(uid)
-                return await _telegram_request(
+                new_msg_id = await _telegram_request(
                     bot, uid, 'send', text, None, kb, parse_mode, timeout, is_user_action
                 )
+                if new_msg_id:
+                    await _bot_state.set_msg(uid, new_msg_id)
+                return new_msg_id
             logger.error(f"❌ BadRequest: {str(e)[:100]}")
             return 0
 
