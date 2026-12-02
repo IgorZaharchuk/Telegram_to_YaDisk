@@ -49,6 +49,60 @@ class WebSecurityTests(unittest.TestCase):
         connection.commit.assert_called_once_with()
         connection.close.assert_called_once_with()
 
+    def test_toggle_file_wraps_state_and_queue_updates_in_one_transaction(self):
+        with tempfile.NamedTemporaryFile(suffix=".sqlite3") as database_file:
+            connection = sqlite3.connect(database_file.name)
+            try:
+                connection.executescript("""
+                    CREATE TABLE files (
+                        chat_id INTEGER NOT NULL,
+                        message_id INTEGER NOT NULL,
+                        state INTEGER NOT NULL,
+                        PRIMARY KEY (chat_id, message_id)
+                    );
+                    CREATE TABLE queue_items (
+                        key TEXT PRIMARY KEY,
+                        status TEXT NOT NULL,
+                        attempts INTEGER DEFAULT 0,
+                        last_error TEXT,
+                        updated_at REAL
+                    );
+                    CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+                    INSERT INTO files (chat_id, message_id, state)
+                    VALUES (123, 456, 4);
+                    INSERT INTO queue_items (key, status, attempts, last_error)
+                    VALUES ('123:456', 'failed', 3, 'old error');
+                    INSERT INTO queue_retry (key) VALUES ('123:456');
+                """)
+                connection.commit()
+            finally:
+                connection.close()
+
+            with patch.object(web_server, "DB_PATH", database_file.name):
+                response = self.client.post(
+                    "/backup/file/123/456/toggle?topic_id=1",
+                    headers={"Origin": "http://localhost"},
+                )
+
+            self.assertEqual(response.status_code, 302)
+            connection = sqlite3.connect(database_file.name)
+            try:
+                file_state = connection.execute(
+                    "SELECT state FROM files WHERE chat_id=123 AND message_id=456"
+                ).fetchone()[0]
+                queue_item = connection.execute(
+                    "SELECT status, attempts, last_error FROM queue_items WHERE key='123:456'"
+                ).fetchone()
+                retry_count = connection.execute(
+                    "SELECT COUNT(*) FROM queue_retry WHERE key='123:456'"
+                ).fetchone()[0]
+            finally:
+                connection.close()
+
+            self.assertEqual(file_state, web_server.STATE_SELECTED)
+            self.assertEqual(queue_item, (web_server.STATUS_PENDING_CHECK, 0, None))
+            self.assertEqual(retry_count, 0)
+
     def test_chat_ids_setting_is_normalized_before_web_iteration(self):
         cases = (
             ('["123", 123, "bad", null, 456]', [123, 456]),
