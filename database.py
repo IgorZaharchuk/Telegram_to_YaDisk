@@ -1697,7 +1697,7 @@ class DatabaseManager:
         return True
     
     async def add_window(self, start: str, end: str) -> bool:
-        """Добавляет проверенное окно работы."""
+        """Добавляет окно атомарно относительно изменений из web-панели."""
         await self.ensure_loaded()
         try:
             start_minutes = self._time_to_minutes(start)
@@ -1707,34 +1707,70 @@ class DatabaseManager:
         if start_minutes == end_minutes:
             return False
 
-        windows: List[dict] = await self.get_windows()
-        for window in windows:
-            if not isinstance(window, dict):
-                continue
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT value FROM settings WHERE key = 'windows'"
+            )
+            row = await cursor.fetchone()
             try:
-                if (
-                    self._time_to_minutes(window.get('start')) == start_minutes
-                    and self._time_to_minutes(window.get('end')) == end_minutes
-                ):
-                    return False
+                windows = json.loads(row['value']) if row and row['value'] else []
             except (TypeError, ValueError):
-                continue
+                windows = []
+            if not isinstance(windows, list):
+                windows = []
 
-        windows.append({'start': start, 'end': end})
+            for window in windows:
+                if not isinstance(window, dict):
+                    continue
+                try:
+                    if (
+                        self._time_to_minutes(window.get('start')) == start_minutes
+                        and self._time_to_minutes(window.get('end')) == end_minutes
+                    ):
+                        return windows, False
+                except (TypeError, ValueError):
+                    continue
+
+            windows.append({'start': start, 'end': end})
+            await db_conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                ('windows', json.dumps(windows, ensure_ascii=False), time.time())
+            )
+            return windows, True
+
+        windows, added = await self._with_transaction(op)
         self._cache['windows'] = windows
-        await self._save_key('windows', windows)
-        return True
+        return added
     
     async def remove_window(self, index: int) -> bool:
-        """Удаляет окно работы по индексу."""
+        """Удаляет окно атомарно относительно изменений из web-панели."""
         await self.ensure_loaded()
-        windows: List[dict] = await self.get_windows()
-        if 0 <= index < len(windows):
+
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT value FROM settings WHERE key = 'windows'"
+            )
+            row = await cursor.fetchone()
+            try:
+                windows = json.loads(row['value']) if row and row['value'] else []
+            except (TypeError, ValueError):
+                windows = []
+            if not isinstance(windows, list):
+                windows = []
+
+            if not 0 <= index < len(windows):
+                return windows, False
+
             windows.pop(index)
-            self._cache['windows'] = windows
-            await self._save_key('windows', windows)
-            return True
-        return False
+            await db_conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                ('windows', json.dumps(windows, ensure_ascii=False), time.time())
+            )
+            return windows, True
+
+        windows, removed = await self._with_transaction(op)
+        self._cache['windows'] = windows
+        return removed
     
     async def clear_windows(self) -> None:
         """Очищает все окна работы."""
