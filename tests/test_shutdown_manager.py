@@ -55,6 +55,29 @@ class ShutdownManagerTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(first, second)
         self.assertTrue(second.done())
 
+    async def test_request_after_signal_flag_is_set_still_joins_cleanup(self):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_stop():
+            entered.set()
+            await release.wait()
+
+        manager = ShutdownManager()
+        manager.set_components(queue_system=SimpleNamespace(stop=slow_stop))
+
+        signal_task = asyncio.create_task(manager.request("signal"))
+        await entered.wait()
+        self.assertTrue(manager.is_requested())
+
+        main_cleanup_task = asyncio.create_task(manager.request("main_finally"))
+        await asyncio.sleep(0)
+        self.assertFalse(main_cleanup_task.done())
+
+        release.set()
+        await asyncio.gather(signal_task, main_cleanup_task)
+        self.assertTrue(main_cleanup_task.done())
+
     async def test_component_failure_does_not_skip_remaining_cleanup(self):
         queue = SimpleNamespace(stop=AsyncMock(side_effect=RuntimeError("pool failure")))
         compressor = SimpleNamespace(shutdown=AsyncMock())
