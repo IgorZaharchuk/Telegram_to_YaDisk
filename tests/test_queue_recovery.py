@@ -142,6 +142,28 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class QueueStartupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_start_aborts_if_stop_arrives_during_recovery(self):
+        queue = QueueSystem.__new__(QueueSystem)
+        queue.running = False
+        queue.pools = {}
+        queue._monitor_task = None
+        queue.db = type("FakeDB", (), {
+            "clear_processing": AsyncMock(),
+            "set_app_state": AsyncMock(),
+            "get_queue_settings": AsyncMock(return_value={}),
+        })()
+
+        async def stop_during_recovery():
+            queue.running = False
+
+        queue._recover_from_crash = AsyncMock(side_effect=stop_during_recovery)
+
+        await queue.start()
+
+        self.assertFalse(queue.running)
+        self.assertEqual(queue.pools, {})
+        queue.db.clear_processing.assert_not_awaited()
+
     async def test_start_resets_running_when_recovery_fails(self):
         queue = QueueSystem.__new__(QueueSystem)
         queue.running = False
