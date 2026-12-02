@@ -6,7 +6,7 @@ from pathlib import Path
 
 from yandex_uploader import PathSanitizer
 from web import server
-from util.check_project import is_env_configured
+from util.check_project import is_env_configured, is_bot_configured
 from util.pyro_session_maker import create_session
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +28,21 @@ class HardeningContractTests(unittest.TestCase):
         }))
         self.assertFalse(is_env_configured({
             **configured, "API_HASH": "a1b2c3d4e5f6g7h8i9j0"
+        }))
+
+    def test_optional_bot_module_is_checked_only_with_valid_credentials(self):
+        self.assertFalse(is_bot_configured({}))
+        self.assertFalse(is_bot_configured({
+            "BOT_TOKEN": "123456:test-token",
+            "ALLOWED_USERS": "",
+        }))
+        self.assertFalse(is_bot_configured({
+            "BOT_TOKEN": "123456:test-token",
+            "ALLOWED_USERS": "1,invalid",
+        }))
+        self.assertTrue(is_bot_configured({
+            "BOT_TOKEN": "123456:test-token",
+            "ALLOWED_USERS": "1, 2",
         }))
 
     def test_session_maker_does_not_stop_client_when_connect_fails(self):
