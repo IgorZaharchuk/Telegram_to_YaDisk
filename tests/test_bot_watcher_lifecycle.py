@@ -1,0 +1,71 @@
+import asyncio
+import os
+import unittest
+from unittest.mock import AsyncMock, patch
+
+# telegram_bot validates these values during import; tests never start polling.
+os.environ.setdefault("BOT_TOKEN", "123456:test-token")
+os.environ.setdefault("ALLOWED_USERS", "1")
+
+from telegram_bot import MenuRenderer, _bot_state
+
+
+class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        await _bot_state.clear_watcher_tasks()
+
+    async def asyncTearDown(self):
+        await _bot_state.clear_watcher_tasks()
+
+    async def test_rerender_cancels_previous_menu_watcher(self):
+        uid = 1
+        stopped = []
+
+        async def fake_watch(*args, **kwargs):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.append(True)
+
+        with (
+            patch("telegram_bot.safe_edit_or_send", new=AsyncMock(return_value=123)),
+            patch("telegram_bot.get_db", new=AsyncMock(return_value=object())),
+            patch("telegram_bot.watch_menu", new=fake_watch),
+        ):
+            first_renderer = MenuRenderer(object(), uid)
+            first_renderer._render_main = AsyncMock(return_value=("menu", None))
+            await first_renderer.render("main")
+            first_task = await _bot_state.get_watcher_task(f"menu_{uid}")
+            self.assertIsNotNone(first_task)
+
+            second_renderer = MenuRenderer(object(), uid)
+            second_renderer._render_main = AsyncMock(return_value=("menu", None))
+            await second_renderer.render("main")
+            second_task = await _bot_state.get_watcher_task(f"menu_{uid}")
+
+            self.assertTrue(first_task.done())
+            self.assertEqual(stopped, [True])
+            self.assertIsNotNone(second_task)
+            self.assertIsNot(first_task, second_task)
+
+    async def test_clear_watcher_tasks_waits_for_cancellation(self):
+        finished = asyncio.Event()
+
+        async def watcher():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                finished.set()
+
+        task = asyncio.create_task(watcher())
+        await _bot_state.set_watcher_task("menu_1", task)
+
+        await _bot_state.clear_watcher_tasks()
+
+        self.assertTrue(task.done())
+        self.assertTrue(finished.is_set())
+        self.assertIsNone(await _bot_state.get_watcher_task("menu_1"))
+
+
+if __name__ == "__main__":
+    unittest.main()
