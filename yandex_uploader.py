@@ -89,11 +89,11 @@ class PathSanitizer:
     @classmethod
     def build_path(cls, base: str, *components: str) -> str:
         """Строит полный путь на Яндекс.Диске."""
-        base = base.rstrip('/')
-        if not base.startswith('/'):
-            base = '/' + base
-        parts: list = [base] + [cls.sanitize(c) for c in components if c]
-        return '/'.join(parts)
+        normalized_base = base.strip('/')
+        prefix = f"/{normalized_base}" if normalized_base else ""
+        parts = [cls.sanitize(component) for component in components if component]
+        path = '/'.join([prefix, *parts]) if prefix else '/' + '/'.join(parts)
+        return path or "/"
 
 
 class ProgressReader:
