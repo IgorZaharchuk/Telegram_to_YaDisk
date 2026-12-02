@@ -1268,6 +1268,18 @@ class DatabaseManager:
             owner = await cursor.fetchone()
             if not owner or owner['worker_id'] != worker_id:
                 return False
+            if event_type == 'skipped':
+                file_cursor = await db_conn.execute(
+                    "SELECT state FROM files WHERE chat_id = ? AND message_id = ?",
+                    (event['chat_id'], event['message_id'])
+                )
+                file_row = await file_cursor.fetchone()
+                if not file_row or file_row['state'] != STATE_SELECTED:
+                    # The user deselected the file while this stage was running.
+                    # Discard this stale job without recording a skipped result.
+                    for table in ('active_progress', 'queue_retry', 'queue_processing', 'queue_items'):
+                        await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (key,))
+                    return False
             await db_conn.execute(
                 "UPDATE files SET state = ?, remote_filename = ?, attempts = 0, last_error = NULL "
                 "WHERE chat_id = ? AND message_id = ?",
