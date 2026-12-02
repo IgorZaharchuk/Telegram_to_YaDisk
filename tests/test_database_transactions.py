@@ -1,6 +1,7 @@
 import asyncio
 import json
 import sqlite3
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -205,6 +206,65 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["chat_ids"], [101, 202])
         self.assertEqual(status["windows"], [{"start": "10:00", "end": "18:00"}])
         self.assertTrue(status["auto_enabled"])
+
+    async def test_concurrent_settings_mutations_do_not_overwrite_each_other(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = str(Path(directory) / "settings.db")
+            initial = await aiosqlite.connect(db_path)
+            await initial.execute(
+                "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, updated_at REAL)"
+            )
+            await initial.executemany(
+                "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, 0)",
+                [
+                    ("chat_ids", json.dumps([1, 2])),
+                    ("windows", json.dumps([
+                        {"start": "09:00", "end": "10:00"},
+                        {"start": "11:00", "end": "12:00"},
+                    ])),
+                ],
+            )
+            await initial.commit()
+            await initial.close()
+
+            async def make_manager():
+                connection = await aiosqlite.connect(db_path, timeout=5)
+                connection.row_factory = aiosqlite.Row
+                await connection.execute("PRAGMA busy_timeout=5000")
+                manager = object.__new__(DatabaseManager)
+                manager._write_lock = asyncio.Lock()
+                manager._cache = {}
+                manager.ensure_loaded = AsyncMock()
+                manager.get_connection = AsyncMock(return_value=connection)
+                return manager, connection
+
+            first, first_connection = await make_manager()
+            second, second_connection = await make_manager()
+            try:
+                await asyncio.gather(
+                    first.remove_chat_id(1),
+                    second.add_chat_id(3),
+                    first.remove_window(0),
+                    second.add_window("13:00", "14:00"),
+                )
+
+                verify = await aiosqlite.connect(db_path)
+                try:
+                    cursor = await verify.execute(
+                        "SELECT key, value FROM settings WHERE key IN ('chat_ids', 'windows')"
+                    )
+                    values = {row[0]: json.loads(row[1]) for row in await cursor.fetchall()}
+                finally:
+                    await verify.close()
+
+                self.assertEqual(values["chat_ids"], [2, 3])
+                self.assertEqual(values["windows"], [
+                    {"start": "11:00", "end": "12:00"},
+                    {"start": "13:00", "end": "14:00"},
+                ])
+            finally:
+                await first_connection.close()
+                await second_connection.close()
 
 
 if __name__ == "__main__":
