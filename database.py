@@ -378,19 +378,33 @@ class DatabaseManager:
     async def init(self) -> None:
         """Инициализирует подключение к БД и создаёт таблицы."""
         async with self._lock:
-            if self._db is None:
-                self._db = await aiosqlite.connect(DB_FILE)
-                self._db.row_factory = aiosqlite.Row
-                await self._db.execute("PRAGMA foreign_keys = ON;")
-                await self._db.execute("PRAGMA journal_mode=WAL;")
-                await self._db.execute("PRAGMA synchronous=NORMAL;")
-                await self._db.execute("PRAGMA busy_timeout=15000;")
-                await self._db.execute("PRAGMA cache_size=-8000;")
-                await self._db.execute("PRAGMA temp_store=MEMORY;")
-                await self._db.executescript(DB_SCHEMA)
-                await self._db.commit()
+            if self._db is not None:
+                return
+
+            connection = await aiosqlite.connect(DB_FILE)
+            self._db = connection
+            try:
+                connection.row_factory = aiosqlite.Row
+                await connection.execute("PRAGMA foreign_keys = ON;")
+                await connection.execute("PRAGMA journal_mode=WAL;")
+                await connection.execute("PRAGMA synchronous=NORMAL;")
+                await connection.execute("PRAGMA busy_timeout=15000;")
+                await connection.execute("PRAGMA cache_size=-8000;")
+                await connection.execute("PRAGMA temp_store=MEMORY;")
+                await connection.executescript(DB_SCHEMA)
+                await connection.commit()
                 await self._migrate_schema()
                 logger.info("🗄️ База данных инициализирована")
+            except BaseException:
+                # Do not leave a half-configured connection behind: a later
+                # get_db()/get_connection() call must be able to retry init.
+                if self._db is connection:
+                    self._db = None
+                try:
+                    await connection.close()
+                except Exception:
+                    logger.warning("Не удалось закрыть SQLite после ошибки инициализации", exc_info=True)
+                raise
     
     async def get_connection(self) -> aiosqlite.Connection:
         """Возвращает активное подключение к БД."""
