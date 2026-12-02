@@ -658,8 +658,8 @@ def topic_files(chat_id, topic_id):
         query += " AND state=?"
         params.append(state_map[status_filter])
     elif status_filter == 'unuploaded':
-        query += " AND state IN (?,?,?)"
-        params.extend([STATE_UNLOADED, STATE_NEW, STATE_ERROR])
+        query += " AND state IN (?,?,?,?)"
+        params.extend([STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_SKIPPED])
     
     sort_map = {'date': 'timestamp', 'name': 'filename', 'size': 'size'}
     order = 'DESC' if sort_order == 'desc' else 'ASC'
@@ -1179,35 +1179,32 @@ def select_new_files(chat_id, topic_id):
     page = request.form.get('page', request.args.get('page', 1))
     return redirect(url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id, type=type_filter, status=status_filter, sort=sort_by, order=sort_order, page=page))
 
-@backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select_unuploaded', methods=['POST'])
-def select_unuploaded_files(chat_id, topic_id):
-    """Select all files that can be queued, including terminal files for retry."""
-    chat_id = int(chat_id)
+def _select_topic_files(chat_id, topic_id, include_uploaded):
+    """Atomically select eligible files and reset terminal queue records."""
     conn = get_db()
+    states = [STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_SKIPPED]
+    if include_uploaded:
+        states.append(STATE_UPLOADED)
+    placeholders = ", ".join("?" for _ in states)
     try:
         conn.execute("BEGIN IMMEDIATE")
-        error_ids = [
-            row["message_id"] for row in conn.execute(
-                "SELECT message_id FROM files WHERE chat_id=? AND topic_id=? AND state=?",
-                (chat_id, topic_id, STATE_ERROR)
-            ).fetchall()
-        ]
-        terminal_ids = [
-            row["message_id"] for row in conn.execute(
-                "SELECT message_id FROM files WHERE chat_id=? AND topic_id=? AND state IN (?, ?)",
-                (chat_id, topic_id, STATE_UPLOADED, STATE_SKIPPED)
-            ).fetchall()
-        ]
+        rows = conn.execute(
+            f"SELECT message_id, state FROM files "
+            f"WHERE chat_id=? AND topic_id=? AND state IN ({placeholders})",
+            (chat_id, topic_id, *states)
+        ).fetchall()
+        error_ids = [row["message_id"] for row in rows if row["state"] == STATE_ERROR]
         conn.execute(
-            "UPDATE files SET state=? WHERE chat_id=? AND topic_id=? AND state IN (?, ?, ?, ?, ?)",
-            (STATE_SELECTED, chat_id, topic_id, STATE_UNLOADED, STATE_NEW, STATE_ERROR,
-             STATE_UPLOADED, STATE_SKIPPED)
+            f"UPDATE files SET state=? WHERE chat_id=? AND topic_id=? "
+            f"AND state IN ({placeholders})",
+            (STATE_SELECTED, chat_id, topic_id, *states)
         )
         now = time.time()
-        for message_id in error_ids + terminal_ids:
+        for row in rows:
+            message_id = row["message_id"]
             key = f"{chat_id}:{message_id}"
             conn.execute("DELETE FROM queue_retry WHERE key=?", (key,))
-            if message_id in terminal_ids:
+            if row["state"] in (STATE_UPLOADED, STATE_SKIPPED):
                 conn.execute(
                     "UPDATE files SET md5=NULL WHERE chat_id=? AND message_id=?",
                     (chat_id, message_id)
@@ -1233,12 +1230,31 @@ def select_unuploaded_files(chat_id, topic_id):
         raise
     finally:
         conn.close()
+
+
+def _redirect_topic_files(chat_id, topic_id):
     type_filter = request.form.get('type', request.args.get('type', 'all'))
     status_filter = request.form.get('status', request.args.get('status', 'all'))
     sort_by = request.form.get('sort', request.args.get('sort', 'date'))
     sort_order = request.form.get('order', request.args.get('order', 'desc'))
     page = request.form.get('page', request.args.get('page', 1))
-    return redirect(url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id, type=type_filter, status=status_filter, sort=sort_by, order=sort_order, page=page))
+    return redirect(url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id,
+                             type=type_filter, status=status_filter, sort=sort_by,
+                             order=sort_order, page=page))
+
+
+@backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select_all', methods=['POST'])
+def select_all_topic_files(chat_id, topic_id):
+    chat_id = int(chat_id)
+    _select_topic_files(chat_id, topic_id, include_uploaded=True)
+    return _redirect_topic_files(chat_id, topic_id)
+
+
+@backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select_unuploaded', methods=['POST'])
+def select_unuploaded_files(chat_id, topic_id):
+    chat_id = int(chat_id)
+    _select_topic_files(chat_id, topic_id, include_uploaded=False)
+    return _redirect_topic_files(chat_id, topic_id)
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/reset_errors', methods=['POST'])
 def reset_topic_errors(chat_id, topic_id):
