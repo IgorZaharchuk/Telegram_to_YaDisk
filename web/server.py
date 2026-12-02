@@ -1068,18 +1068,33 @@ def toggle_file(chat_id, message_id):
         ).fetchone()
         if row:
             if row['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED):
-                conn.execute(
-                    "UPDATE files SET state=? WHERE chat_id=? AND message_id=?",
-                    (STATE_SELECTED, chat_id, message_id)
-                )
                 queue_key = f"{chat_id}:{message_id}"
+                if row['state'] in (STATE_UPLOADED, STATE_SKIPPED):
+                    conn.execute(
+                        "UPDATE files SET state=?, md5=NULL WHERE chat_id=? AND message_id=?",
+                        (STATE_SELECTED, chat_id, message_id)
+                    )
+                    conn.execute(
+                        "UPDATE queue_items SET local_path='', compressed_path='' WHERE key=?",
+                        (queue_key,)
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE files SET state=? WHERE chat_id=? AND message_id=?",
+                        (STATE_SELECTED, chat_id, message_id)
+                    )
                 if row['state'] in (STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED):
                     conn.execute("DELETE FROM queue_retry WHERE key=?", (queue_key,))
                     conn.execute(
                         """UPDATE queue_items
-                           SET status=?, attempts=0, last_error=NULL, updated_at=?
+                           SET status=?, attempts=0, last_error=NULL, last_attempt_time=NULL,
+                               local_path=CASE WHEN ? THEN '' ELSE local_path END,
+                               compressed_path=CASE WHEN ? THEN '' ELSE compressed_path END,
+                               updated_at=?
                            WHERE key=? AND status IN (?, ?)""",
-                        (STATUS_PENDING_CHECK, time.time(), queue_key, STATUS_FAILED, STATUS_COMPLETED)
+                        (STATUS_PENDING_CHECK, row['state'] in (STATE_UPLOADED, STATE_SKIPPED),
+                         row['state'] in (STATE_UPLOADED, STATE_SKIPPED), time.time(),
+                         queue_key, STATUS_FAILED, STATUS_COMPLETED)
                     )
             elif row['state'] == STATE_SELECTED:
                 conn.execute(
