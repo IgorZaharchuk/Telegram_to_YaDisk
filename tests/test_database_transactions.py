@@ -167,6 +167,49 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await connection.close()
 
+    async def test_remaining_files_ignores_individually_deselected_files(self):
+        connection = await aiosqlite.connect(":memory:")
+        await connection.executescript("""
+            CREATE TABLE topics (
+                chat_id INTEGER, topic_id INTEGER, is_selected INTEGER,
+                PRIMARY KEY (chat_id, topic_id)
+            );
+            CREATE TABLE files (
+                chat_id INTEGER, topic_id INTEGER, message_id INTEGER, state INTEGER
+            );
+            INSERT INTO topics VALUES (10, 1, 1);
+            INSERT INTO files VALUES (10, 1, 101, 5);
+            INSERT INTO files VALUES (10, 1, 102, 0);
+        """)
+        manager = DatabaseManager.__new__(DatabaseManager)
+
+        async def execute(sql, params=()):
+            return await connection.execute(sql, params)
+
+        manager.execute = execute
+        try:
+            # UNLOADED and NEW files are not queued by _add_selected_files_batch.
+            self.assertFalse(await manager.has_selected_files_remaining([10]))
+            self.assertFalse(await manager.has_selected_files_remaining())
+
+            await connection.execute(
+                "UPDATE files SET state = ? WHERE message_id = 102",
+                (database.STATE_SELECTED,),
+            )
+            await connection.commit()
+            self.assertTrue(await manager.has_selected_files_remaining([10]))
+            self.assertTrue(await manager.has_selected_files_remaining())
+
+            # Once the user deselects the only remaining file, the session can finish.
+            await connection.execute(
+                "UPDATE files SET state = ? WHERE message_id = 102",
+                (database.STATE_UNLOADED,),
+            )
+            await connection.commit()
+            self.assertFalse(await manager.has_selected_files_remaining([10]))
+        finally:
+            await connection.close()
+
     async def test_commit_failure_rolls_back_and_propagates(self):
         connection = FakeConnection(fail_commit=True)
         manager = self.make_manager(connection)
