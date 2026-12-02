@@ -284,3 +284,97 @@ class CrashRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancelled_worker_releases_owned_claim_and_progress_atomically(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.executescript(
+            """
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY, worker_id TEXT);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
+            INSERT INTO queue_processing VALUES ('item-1', 'worker-1');
+            INSERT INTO active_progress VALUES ('item-1');
+            """
+        )
+
+        class DB:
+            async def _with_transaction(self, operation):
+                class Connection:
+                    async def execute(self, sql, params=()):
+                        cursor = connection.execute(sql, params)
+                        class Result:
+                            async def fetchone(self):
+                                row = cursor.fetchone()
+                                return dict(row) if row else None
+                        return Result()
+                result = await operation(Connection())
+                connection.commit()
+                return result
+
+        queue = QueueSystem.__new__(QueueSystem)
+        queue.db = DB()
+        queue.processor = type("Processor", (), {})()
+        queue.processor.cleanup_partial = AsyncMock()
+        item = QueueItem(
+            chat_id=1, message_id=2, filename="video.mp4",
+            remote_dir="/backup/chat", status=FileStatus.PENDING_DOWNLOAD
+        )
+        async def cancelled():
+            raise asyncio.CancelledError
+
+        with self.assertRaises(asyncio.CancelledError):
+            await queue._run_claimed(item, "worker-1", cancelled, cleanup_partial=True)
+
+        self.assertEqual(
+            connection.execute("SELECT COUNT(*) FROM queue_processing").fetchone()[0], 0
+        )
+        self.assertEqual(
+            connection.execute("SELECT COUNT(*) FROM active_progress").fetchone()[0], 0
+        )
+        queue.processor.cleanup_partial.assert_awaited_once_with(item)
+        connection.close()
+
+    async def test_cancelled_worker_does_not_release_another_workers_claim(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.executescript(
+            """
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY, worker_id TEXT);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
+            INSERT INTO queue_processing VALUES ('item-1', 'worker-2');
+            INSERT INTO active_progress VALUES ('item-1');
+            """
+        )
+
+        class DB:
+            async def _with_transaction(self, operation):
+                class Connection:
+                    async def execute(self, sql, params=()):
+                        cursor = connection.execute(sql, params)
+                        class Result:
+                            async def fetchone(self):
+                                row = cursor.fetchone()
+                                return dict(row) if row else None
+                        return Result()
+                result = await operation(Connection())
+                connection.commit()
+                return result
+
+        queue = QueueSystem.__new__(QueueSystem)
+        queue.db = DB()
+        queue.processor = type("Processor", (), {})()
+        item = QueueItem(
+            chat_id=1, message_id=2, filename="video.mp4",
+            remote_dir="/backup/chat", status=FileStatus.PENDING_CHECK
+        )
+        await queue._release_cancelled_claim(item, "worker-1")
+        self.assertEqual(
+            connection.execute("SELECT worker_id FROM queue_processing").fetchone()[0],
+            "worker-2"
+        )
+        self.assertEqual(
+            connection.execute("SELECT COUNT(*) FROM active_progress").fetchone()[0], 1
+        )
+        connection.close()
