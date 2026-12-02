@@ -65,6 +65,9 @@ class WebSecurityTests(unittest.TestCase):
                         status TEXT NOT NULL,
                         attempts INTEGER DEFAULT 0,
                         last_error TEXT,
+                        last_attempt_time REAL,
+                        local_path TEXT DEFAULT '',
+                        compressed_path TEXT DEFAULT '',
                         updated_at REAL
                     );
                     CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
