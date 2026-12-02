@@ -321,17 +321,20 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
                 return SimpleNamespace(message_id=88)
 
         bot = FakeBot()
-        await _bot_state.set_msg(1, 55)
+        # Use a dedicated ID so this singleton state cannot collide with menu
+        # watcher tests or any other test sharing the imported telegram_bot module.
+        uid = 987654321
+        await _bot_state.set_msg(uid, 55)
         try:
             with patch("telegram_bot._user_limiter", FakeLimiter()), patch(
                 "telegram_bot._flood", FakeFlood()
             ):
-                result = await safe_edit(bot, 1, 55, "replacement")
+                result = await safe_edit(bot, uid, 55, "replacement")
 
             self.assertTrue(result)
-            self.assertEqual(await _bot_state.get_msg(1), 88)
+            self.assertEqual(await _bot_state.get_msg(uid), 88)
         finally:
-            await _bot_state.pop_msg(1)
+            await _bot_state.pop_msg(uid)
 
     async def test_request_retries_after_retry_after_instead_of_dropping_long_wait(self):
         class FakeLimiter:
