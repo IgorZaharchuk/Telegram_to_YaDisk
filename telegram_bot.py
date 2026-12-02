@@ -425,21 +425,6 @@ async def _telegram_request(bot: Any, uid: int, action: str, text: str, msg_id: 
             await _flood.wait()
             continue
 
-        except (TimedOut, NetworkError) as e:
-            # The request may have reached Telegram even if its response was
-            # lost. Do not retry sends blindly; edits are idempotent.
-            if action == 'send':
-                logger.warning(
-                    "Telegram send failed with an uncertain network result; "
-                    "not retrying to avoid duplicate messages: %s", e
-                )
-                return 0
-            attempt += 1
-            if attempt < 3:
-                await asyncio.sleep(2 ** (attempt - 1))
-            else:
-                return msg_id or 0
-
         except BadRequest as e:
             if "Message is not modified" in str(e):
                 return msg_id if action == 'edit' else 0
@@ -453,6 +438,22 @@ async def _telegram_request(bot: Any, uid: int, action: str, text: str, msg_id: 
                 return new_msg_id
             logger.error(f"❌ BadRequest: {str(e)[:100]}")
             return 0
+
+        except (TimedOut, NetworkError) as e:
+            # BadRequest also derives from NetworkError in supported PTB
+            # versions, so its specific handling must run first.
+            # Do not retry uncertain sends; edits are idempotent.
+            if action == 'send':
+                logger.warning(
+                    "Telegram send failed with an uncertain network result; "
+                    "not retrying to avoid duplicate messages: %s", e
+                )
+                return 0
+            attempt += 1
+            if attempt < 3:
+                await asyncio.sleep(2 ** (attempt - 1))
+            else:
+                return msg_id or 0
 
         except asyncio.CancelledError:
             raise
