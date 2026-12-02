@@ -161,6 +161,30 @@ class QueueDeselectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(discarded)
         processor.qs._complete_item.assert_awaited_once_with(item, "worker-1")
 
+    async def test_each_processing_stage_discards_unselected_items(self):
+        processor = FileProcessor.__new__(FileProcessor)
+        processor.db = type("FakeDB", (), {
+            "get_file_state": AsyncMock(return_value=STATE_UNLOADED)
+        })()
+        processor.qs = type("FakeQueue", (), {
+            "_complete_item": AsyncMock()
+        })()
+        processor.tg = AsyncMock()
+        processor.ya = AsyncMock()
+        processor.comp = AsyncMock()
+        item = QueueItem(
+            chat_id=123, message_id=456, filename="file.mp4",
+            remote_dir="/backup/chat", status=FileStatus.PENDING_DOWNLOAD
+        )
+
+        for stage in (processor.check, processor.download, processor.compress, processor.upload):
+            self.assertFalse(await stage(item, "worker-1"))
+
+        self.assertEqual(processor.qs._complete_item.await_count, 4)
+        processor.tg.download.assert_not_awaited()
+        processor.ya.upload.assert_not_awaited()
+        processor.comp.compress.assert_not_awaited()
+
     async def test_selected_item_remains_eligible_for_processing(self):
         processor = FileProcessor.__new__(FileProcessor)
         processor.db = type("FakeDB", (), {
