@@ -16,14 +16,21 @@ class CleanupTests(unittest.TestCase):
             old.write_bytes(b"old")
             partial = root / "recent.tmp"
             partial.write_bytes(b"partial")
+            recent_part = root / "recent.part"
+            recent_part.write_bytes(b"partial")
+            old_part = root / "orphan.part"
+            old_part.write_bytes(b"partial")
             old_time = time.time() - 7200
             import os
             os.utime(old, (old_time, old_time))
+            os.utime(old_part, (old_time, old_time))
             deleted = cleanup_temp_files(root, {str(queued)})
-            self.assertEqual(deleted, 1)
+            self.assertEqual(deleted, 2)
             self.assertTrue(queued.exists())
             self.assertTrue(partial.exists())
+            self.assertTrue(recent_part.exists())
             self.assertFalse(old.exists())
+            self.assertFalse(old_part.exists())
 
     def test_does_not_follow_symlink_directories(self):
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
