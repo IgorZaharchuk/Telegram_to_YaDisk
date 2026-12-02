@@ -52,6 +52,9 @@ class WebSecurityTests(unittest.TestCase):
     def test_yandex_preview_rejects_paths_outside_backup_root(self):
         root = web_server._backup_root_path()
         self.assertTrue(web_server._is_safe_backup_disk_path(
+            f"{root}/chat/video.mp4"
+        ))
+        self.assertTrue(web_server._is_safe_backup_disk_path(
             f"{root}/chat/topic/video.mp4"
         ))
         for path in (
