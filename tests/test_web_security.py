@@ -103,6 +103,48 @@ class WebSecurityTests(unittest.TestCase):
             self.assertEqual(queue_item, (web_server.STATUS_PENDING_CHECK, 0, None))
             self.assertEqual(retry_count, 0)
 
+    def test_toggle_file_does_not_select_uploaded_or_skipped_files(self):
+        with tempfile.NamedTemporaryFile(suffix=".sqlite3") as database_file:
+            connection = sqlite3.connect(database_file.name)
+            try:
+                connection.execute("""
+                    CREATE TABLE files (
+                        chat_id INTEGER NOT NULL,
+                        message_id INTEGER NOT NULL,
+                        state INTEGER NOT NULL,
+                        PRIMARY KEY (chat_id, message_id)
+                    )
+                """)
+                connection.executemany(
+                    "INSERT INTO files (chat_id, message_id, state) VALUES (?, ?, ?)",
+                    [(123, 456, web_server.STATE_UPLOADED),
+                     (123, 789, web_server.STATE_SKIPPED)],
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            with patch.object(web_server, "DB_PATH", database_file.name):
+                for message_id in (456, 789):
+                    response = self.client.post(
+                        f"/backup/file/123/{message_id}/toggle?topic_id=1",
+                        headers={"Origin": "http://localhost"},
+                    )
+                    self.assertEqual(response.status_code, 302)
+
+            connection = sqlite3.connect(database_file.name)
+            try:
+                states = connection.execute(
+                    "SELECT message_id, state FROM files ORDER BY message_id"
+                ).fetchall()
+            finally:
+                connection.close()
+
+            self.assertEqual(states, [
+                (456, web_server.STATE_UPLOADED),
+                (789, web_server.STATE_SKIPPED),
+            ])
+
     def test_chat_ids_setting_is_normalized_before_web_iteration(self):
         cases = (
             ('["123", 123, "bad", null, 456]', [123, 456]),
