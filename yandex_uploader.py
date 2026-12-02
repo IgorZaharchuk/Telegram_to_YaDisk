@@ -92,7 +92,7 @@ class PathSanitizer:
         base = base.rstrip('/')
         if not base.startswith('/'):
             base = '/' + base
-        parts: list = [base] + [cls.sanitize(c) for c in components if c and c != 'general']
+        parts: list = [base] + [cls.sanitize(c) for c in components if c]
         return '/'.join(parts)
 
 
@@ -226,7 +226,12 @@ class YandexUploader:
     
     def build_remote_path(self, chat_name: str, topic_name: str) -> str:
         """Строит удалённый путь для загрузки."""
-        return PathSanitizer.build_path(self.base_path, chat_name, topic_name or "general")
+        # "general" is the sentinel for a chat's root (non-topic) folder,
+        # not a filename or chat-name filter inside build_path().
+        components = [chat_name]
+        if topic_name and topic_name != "general":
+            components.append(topic_name)
+        return PathSanitizer.build_path(self.base_path, *components)
 
     async def is_healthy(self) -> bool:
         """Проверяет здоровье подключения."""
