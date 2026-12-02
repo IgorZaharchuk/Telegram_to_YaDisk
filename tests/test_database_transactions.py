@@ -101,25 +101,33 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
             cursor = await connection.execute(
                 "SELECT message_id, state, md5 FROM files ORDER BY message_id"
             )
-            self.assertEqual(await cursor.fetchall(), [
-                {"message_id": 10, "state": database.STATE_SELECTED, "md5": None},
-                {"message_id": 20, "state": database.STATE_SELECTED, "md5": None},
-                {"message_id": 30, "state": database.STATE_SELECTED, "md5": None},
-                {"message_id": 40, "state": database.STATE_UPLOADED, "md5": "uploaded-md5"},
-                {"message_id": 50, "state": database.STATE_SELECTED, "md5": None},
-            ])
+            rows = await cursor.fetchall()
+            self.assertEqual(
+                [(row["message_id"], row["state"], row["md5"]) for row in rows],
+                [
+                    (10, database.STATE_SELECTED, None),
+                    (20, database.STATE_SELECTED, None),
+                    (30, database.STATE_SELECTED, None),
+                    (40, database.STATE_UPLOADED, "uploaded-md5"),
+                    (50, database.STATE_SELECTED, None),
+                ],
+            )
             count = await manager.select_all_files(123, 7)
             self.assertEqual(count, 1)
             cursor = await connection.execute(
                 "SELECT message_id, state, md5 FROM files ORDER BY message_id"
             )
-            self.assertEqual(await cursor.fetchall(), [
-                {"message_id": 10, "state": database.STATE_SELECTED, "md5": None},
-                {"message_id": 20, "state": database.STATE_SELECTED, "md5": None},
-                {"message_id": 30, "state": database.STATE_SELECTED, "md5": None},
-                {"message_id": 40, "state": database.STATE_SELECTED, "md5": None},
-                {"message_id": 50, "state": database.STATE_SELECTED, "md5": None},
-            ])
+            rows = await cursor.fetchall()
+            self.assertEqual(
+                [(row["message_id"], row["state"], row["md5"]) for row in rows],
+                [
+                    (10, database.STATE_SELECTED, None),
+                    (20, database.STATE_SELECTED, None),
+                    (30, database.STATE_SELECTED, None),
+                    (40, database.STATE_SELECTED, None),
+                    (50, database.STATE_SELECTED, None),
+                ],
+            )
         finally:
             await connection.close()
 
