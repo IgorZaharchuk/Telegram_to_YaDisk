@@ -41,7 +41,7 @@ from telegram.ext import (
 from aiolimiter import AsyncLimiter
 from dotenv import load_dotenv
 
-from process_control import acquire_instance_lock, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
+from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
 from file_cleanup import cleanup_temp_files
 
 from database import (
@@ -2493,6 +2493,10 @@ async def post_shutdown(app: Application) -> None:
 
 def main() -> None:
     """Точка входа; блокирует параллельный запуск второго Telegram polling."""
+    existing_bot_pid = find_owned_script_process(__file__, exclude_pid=os.getpid())
+    if existing_bot_pid is not None:
+        logger.warning("Другой экземпляр Telegram-бота уже работает (PID %s)", existing_bot_pid)
+        return
     bot_lock_fd = acquire_instance_lock(BOT_LOCK_FILE)
     if bot_lock_fd is None:
         logger.warning("Другой экземпляр Telegram-бота уже запущен")
