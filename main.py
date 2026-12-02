@@ -175,10 +175,18 @@ class ShutdownManager:
         """Запрашивает завершение."""
         if self._shutting_down:
             return
-        self._shutting_down = True
         self.shutdown = True
         logger.info(f"🛑 Запрошено завершение: {reason}")
         self._event.set()
+
+        # A signal may arrive while startup is still constructing components.
+        # Keep the request pending so main_async can complete shutdown after
+        # registering them instead of permanently marking an empty shutdown done.
+        if not self._components:
+            logger.info("⏳ Остановка отложена до регистрации компонентов")
+            return
+
+        self._shutting_down = True
 
         # A failure in one component must not prevent the remaining services
         # from being closed. In particular, keep Telegram/Yandex cleanup running
@@ -305,6 +313,18 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
     queue_system.set_shutdown_manager(shutdown)
 
     shutdown.set_components(queue_system=queue_system, tg=tg, ya=ya, comp=comp)
+
+    if shutdown.is_requested():
+        await shutdown.request("startup_interrupted")
+        try:
+            await db.checkpoint()
+        except Exception:
+            logger.debug("Не удалось выполнить checkpoint после прерывания запуска", exc_info=True)
+        try:
+            await db.close()
+        finally:
+            remove_pid()
+        return 0
 
     if scan_only:
         mode: str = 'full' if full_scan else ('incremental' if incremental else 'full')
