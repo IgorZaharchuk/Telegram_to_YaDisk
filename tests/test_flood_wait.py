@@ -14,8 +14,8 @@ os.environ.setdefault("ALLOWED_USERS", "1")
 
 import telegram_client as tg_module
 from telegram_client import TelegramDownloader
-from telegram_bot import FloodControl, _telegram_request
-from telegram.error import NetworkError, RetryAfter, TimedOut
+from telegram_bot import FloodControl, _bot_state, _telegram_request, safe_edit
+from telegram.error import BadRequest, NetworkError, RetryAfter, TimedOut
 
 
 class FakeFloodWait(Exception):
@@ -303,6 +303,35 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, 55)
         self.assertEqual(bot.calls, 2)
+
+    async def test_deleted_message_fallback_stores_replacement_message_id(self):
+        class FakeLimiter:
+            async def acquire(self):
+                return None
+
+        class FakeFlood:
+            async def wait(self):
+                return None
+
+        class FakeBot:
+            async def edit_message_text(self, **kwargs):
+                raise BadRequest("Message to edit not found")
+
+            async def send_message(self, **kwargs):
+                return SimpleNamespace(message_id=88)
+
+        bot = FakeBot()
+        await _bot_state.set_msg(1, 55)
+        try:
+            with patch("telegram_bot._user_limiter", FakeLimiter()), patch(
+                "telegram_bot._flood", FakeFlood()
+            ):
+                result = await safe_edit(bot, 1, 55, "replacement")
+
+            self.assertTrue(result)
+            self.assertEqual(await _bot_state.get_msg(1), 88)
+        finally:
+            await _bot_state.pop_msg(1)
 
     async def test_request_retries_after_retry_after_instead_of_dropping_long_wait(self):
         class FakeLimiter:
