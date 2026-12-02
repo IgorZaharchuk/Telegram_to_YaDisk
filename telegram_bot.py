@@ -44,7 +44,11 @@ from dotenv import load_dotenv
 from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
 from file_cleanup import cleanup_temp_files
 
+# Load the project environment before database.py resolves the shared DB path.
+load_dotenv(Path(__file__).resolve().with_name(".env"))
+
 from database import (
+    DB_FILE,
     DatabaseManager, get_db,
     STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
     STATUS_PENDING_CHECK, STATUS_PENDING_DOWNLOAD, STATUS_PENDING_COMPRESS,
@@ -271,7 +275,7 @@ class BotState:
         self._cached_age_time = now
         try:
             import sqlite3
-            conn: sqlite3.Connection = sqlite3.connect("backup.db")
+            conn: sqlite3.Connection = sqlite3.connect(DB_FILE)
             cursor: sqlite3.Cursor = conn.execute(
                 "SELECT MAX(updated_at) FROM ("
                 "  SELECT updated_at FROM queue_processing WHERE started_at > ? "
