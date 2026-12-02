@@ -274,6 +274,10 @@ class QueueFailureTests(unittest.IsolatedAsyncioTestCase):
                 self.params.append(params)
                 if sql.startswith("SELECT worker_id"):
                     return Cursor()
+                if sql.startswith("SELECT state FROM files"):
+                    return type("StateCursor", (), {
+                        "fetchone": AsyncMock(return_value={"state": STATE_SELECTED})
+                    })()
                 return Cursor()
 
             async def _with_transaction(self, operation):
@@ -301,6 +305,47 @@ class QueueFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(retry[0], item.key)
         self.assertGreater(retry[1], time.time())
         self.assertTrue(any("last_attempt_time" in sql for sql in queue.db.sql))
+
+    async def test_fail_item_preserves_deselection_during_processing(self):
+        class Cursor:
+            async def fetchone(self):
+                return {"worker_id": "worker-1"}
+
+        class StateCursor:
+            async def fetchone(self):
+                return {"state": 5}
+
+        class FakeDB:
+            def __init__(self):
+                self.sql = []
+                self.params = []
+
+            async def execute(self, sql, params=()):
+                self.sql.append(sql)
+                self.params.append(params)
+                if sql.startswith("SELECT worker_id"):
+                    return Cursor()
+                if sql.startswith("SELECT state FROM files"):
+                    return StateCursor()
+                return Cursor()
+
+            async def _with_transaction(self, operation):
+                return await operation(self)
+
+        queue = QueueSystem.__new__(QueueSystem)
+        queue.db = FakeDB()
+        queue.session_errors = 0
+        item = QueueItem(
+            chat_id=123, message_id=456, filename="archive.zip",
+            remote_dir="/backup/chat", status=FileStatus.PENDING_DOWNLOAD
+        )
+
+        await queue._fail_item(item, "temporary network failure", "worker-1")
+
+        self.assertEqual(item.attempts, 0)
+        self.assertEqual(item.status, FileStatus.PENDING_DOWNLOAD)
+        self.assertFalse(any(sql.startswith("UPDATE files SET state") for sql in queue.db.sql))
+        self.assertTrue(any(sql.startswith("DELETE FROM queue_items") for sql in queue.db.sql))
 
     async def test_fail_item_does_not_change_item_after_ownership_lost(self):
         class Cursor:
