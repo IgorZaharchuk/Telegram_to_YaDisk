@@ -1583,12 +1583,20 @@ class QueueSystem:
         try:
             # Восстановление после краша
             await self._recover_from_crash()
+            if not self.running:
+                return
 
             # Очистка старых записей processing
             await self.db.clear_processing()
+            if not self.running:
+                return
 
             await self.db.set_app_state("session_stats", {})
+            if not self.running:
+                return
             queue_settings = await self.db.get_queue_settings()
+            if not self.running:
+                return
         except BaseException:
             # Do not leave the start guard set when initialization is interrupted.
             self.running = False
