@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from compressor import FFmpegRunner
+from compressor import Compressor, FFmpegRunner
 
 
 class FFmpegRunnerLifecycleTests(unittest.IsolatedAsyncioTestCase):
@@ -36,6 +36,32 @@ class FFmpegRunnerLifecycleTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "shutdown already requested"):
                 await runner.run(["ffmpeg"], "video.mp4", 10.0)
         spawn.assert_not_awaited()
+
+
+
+    async def test_cancelled_video_does_not_shutdown_shared_runner(self):
+        import tempfile
+
+        compressor = Compressor()
+        compressor.ffmpeg = True
+        compressor.analyze = AsyncMock(return_value=None)
+        compressor._build_ffmpeg_cmd = Mock(return_value=["ffmpeg"])
+        compressor._calculate_timeout = Mock(return_value=120)
+        compressor._ffmpeg_runner.run = AsyncMock(
+            side_effect=asyncio.CancelledError()
+        )
+        compressor._ffmpeg_runner.stop_all = AsyncMock()
+
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as source:
+            with patch(
+                "compressor.os.path.getsize",
+                return_value=20 * 1024 * 1024,
+            ):
+                with self.assertRaises(asyncio.CancelledError):
+                    await compressor.compress_video(source.name)
+
+        compressor._ffmpeg_runner.stop_all.assert_not_awaited()
+        self.assertFalse(compressor._ffmpeg_runner.shutdown_requested)
 
 
 if __name__ == "__main__":
