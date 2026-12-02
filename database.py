@@ -725,50 +725,73 @@ class DatabaseManager:
             return new
         return await self._with_transaction(op)
     
-    async def select_all_files(self, chat_id: int, topic_id: int) -> int:
-        """Выбирает только доступные файлы и возвращает FAILED jobs в очередь."""
+    async def _select_files_by_states(
+        self, chat_id: int, topic_id: int, states: Tuple[int, ...]
+    ) -> int:
+        """Выбирает файлы заданных состояний и возвращает завершённые задания в очередь."""
         async def op(db: aiosqlite.Connection) -> int:
+            placeholders = ", ".join("?" for _ in states)
             cursor = await db.execute(
-                "SELECT message_id FROM files WHERE chat_id = ? AND topic_id = ? AND state = ?",
-                (chat_id, topic_id, STATE_ERROR)
+                f"SELECT message_id, state FROM files "
+                f"WHERE chat_id=? AND topic_id=? AND state IN ({placeholders})",
+                (chat_id, topic_id, *states)
             )
-            error_ids = [row["message_id"] for row in await cursor.fetchall()]
-            terminal_cursor = await db.execute(
-                "SELECT message_id FROM files WHERE chat_id = ? AND topic_id = ? AND state IN (?, ?)",
-                (chat_id, topic_id, STATE_UPLOADED, STATE_SKIPPED)
-            )
-            terminal_ids = [row["message_id"] for row in await terminal_cursor.fetchall()]
+            selected_rows = await cursor.fetchall()
+            selected_ids = [row["message_id"] for row in selected_rows]
+            error_ids = [
+                row["message_id"] for row in selected_rows
+                if row["state"] == STATE_ERROR
+            ]
+            terminal_ids = [
+                row["message_id"] for row in selected_rows
+                if row["state"] in (STATE_UPLOADED, STATE_SKIPPED)
+            ]
             cursor = await db.execute(
-                "UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state IN (?, ?, ?, ?, ?)",
-                (STATE_SELECTED, chat_id, topic_id, STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED)
+                f"UPDATE files SET state=? WHERE chat_id=? AND topic_id=? "
+                f"AND state IN ({placeholders})",
+                (STATE_SELECTED, chat_id, topic_id, *states)
             )
             count = cursor.rowcount
             now = time.time()
-            for message_id in error_ids + terminal_ids:
+            for message_id in selected_ids:
                 key = f"{chat_id}:{message_id}"
-                await db.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
+                await db.execute("DELETE FROM queue_retry WHERE key=?", (key,))
                 if message_id in terminal_ids:
                     await db.execute(
-                        "UPDATE files SET md5 = NULL WHERE chat_id = ? AND message_id = ?",
+                        "UPDATE files SET md5=NULL WHERE chat_id=? AND message_id=?",
                         (chat_id, message_id)
                     )
                     await db.execute(
-                        "UPDATE queue_items SET local_path = '', compressed_path = '' WHERE key = ?",
+                        "UPDATE queue_items SET local_path='', compressed_path='' WHERE key=?",
                         (key,)
                     )
                 await db.execute(
-                    "UPDATE queue_items SET status = ?, attempts = 0, last_error = NULL, "
-                    "last_attempt_time = NULL, updated_at = ? WHERE key = ? AND status IN (?, ?)",
+                    "UPDATE queue_items SET status=?, attempts=0, last_error=NULL, "
+                    "last_attempt_time=NULL, updated_at=? WHERE key=? AND status IN (?, ?)",
                     (STATUS_PENDING_CHECK, now, key, STATUS_FAILED, STATUS_COMPLETED)
                 )
             if error_ids:
                 await db.execute(
-                    "UPDATE chat_stats SET errors = MAX(0, errors - ?) WHERE chat_id = ?",
+                    "UPDATE chat_stats SET errors=MAX(0, errors-?) WHERE chat_id=?",
                     (len(error_ids), chat_id)
                 )
             return count
         return await self._with_transaction(op)
-    
+
+    async def select_all_files(self, chat_id: int, topic_id: int) -> int:
+        """Выбирает все файлы темы, включая уже загруженные и пропущенные."""
+        return await self._select_files_by_states(
+            chat_id, topic_id,
+            (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED)
+        )
+
+    async def select_unuploaded_files(self, chat_id: int, topic_id: int) -> int:
+        """Выбирает все незагруженные файлы, включая пропущенные и ошибочные."""
+        return await self._select_files_by_states(
+            chat_id, topic_id,
+            (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_SKIPPED)
+        )
+
     async def deselect_all_files(self, chat_id: int, topic_id: int) -> int:
         """Снимает выбор со всех файлов в теме."""
         async def op(db: aiosqlite.Connection) -> int:
