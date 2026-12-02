@@ -67,6 +67,18 @@ CREATE INDEX IF NOT EXISTS idx_history_chat ON history(chat_id);
 """
 
 
+def _is_main_process_alive() -> bool:
+    """Checks the configured PID record against the exact main.py process."""
+    from process_control import get_owned_main_pid
+
+    pid_file = os.getenv(
+        "TG2YA_PID_FILE",
+        str(Path(__file__).resolve().with_name("backup.pid")),
+    )
+    main_script = Path(__file__).resolve().with_name("main.py")
+    return get_owned_main_pid(pid_file, str(main_script)) is not None
+
+
 def fmt_size(b: int) -> str:
     """Форматирует размер в байтах в читаемый вид."""
     if b < 1024:
@@ -1682,17 +1694,9 @@ class DatabaseManager:
         }
         active_items: List[dict] = await self.get_active_items()
         now_ts = time.time()
-        # Проверить, жив ли main.py (PID-файл)
-        import os as _os
-        _pid_file = Path('backup.pid')
-        _main_alive = False
-        if _pid_file.exists():
-            try:
-                with open(_pid_file) as _f:
-                    _os.kill(int(_f.read().strip()), 0)
-                _main_alive = True
-            except (OSError, ValueError):
-                pass
+        # PID files are JSON records written by process_control. Validate
+        # process identity and start time instead of parsing a bare PID.
+        _main_alive = _is_main_process_alive()
         paused = False
         if _main_alive and active_items:
             max_updated = 0.0
