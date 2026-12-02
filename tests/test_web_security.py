@@ -103,23 +103,32 @@ class WebSecurityTests(unittest.TestCase):
             self.assertEqual(queue_item, (web_server.STATUS_PENDING_CHECK, 0, None))
             self.assertEqual(retry_count, 0)
 
-    def test_toggle_file_does_not_select_uploaded_or_skipped_files(self):
+    def test_toggle_file_reselects_uploaded_and_skipped_and_requeues_terminal_jobs(self):
         with tempfile.NamedTemporaryFile(suffix=".sqlite3") as database_file:
             connection = sqlite3.connect(database_file.name)
             try:
-                connection.execute("""
+                connection.executescript("""
                     CREATE TABLE files (
                         chat_id INTEGER NOT NULL,
                         message_id INTEGER NOT NULL,
                         state INTEGER NOT NULL,
                         PRIMARY KEY (chat_id, message_id)
-                    )
+                    );
+                    CREATE TABLE queue_items (
+                        key TEXT PRIMARY KEY,
+                        status TEXT NOT NULL,
+                        attempts INTEGER DEFAULT 0,
+                        last_error TEXT,
+                        updated_at REAL
+                    );
+                    CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+                    INSERT INTO files (chat_id, message_id, state) VALUES
+                        (123, 456, 2), (123, 789, 3);
+                    INSERT INTO queue_items (key, status, attempts, last_error) VALUES
+                        ('123:456', 'completed', 1, NULL),
+                        ('123:789', 'completed', 2, NULL);
+                    INSERT INTO queue_retry (key) VALUES ('123:456'), ('123:789');
                 """)
-                connection.executemany(
-                    "INSERT INTO files (chat_id, message_id, state) VALUES (?, ?, ?)",
-                    [(123, 456, web_server.STATE_UPLOADED),
-                     (123, 789, web_server.STATE_SKIPPED)],
-                )
                 connection.commit()
             finally:
                 connection.close()
@@ -137,13 +146,22 @@ class WebSecurityTests(unittest.TestCase):
                 states = connection.execute(
                     "SELECT message_id, state FROM files ORDER BY message_id"
                 ).fetchall()
+                queue_items = connection.execute(
+                    "SELECT key, status, attempts, last_error FROM queue_items ORDER BY key"
+                ).fetchall()
+                retry_count = connection.execute("SELECT COUNT(*) FROM queue_retry").fetchone()[0]
             finally:
                 connection.close()
 
             self.assertEqual(states, [
-                (456, web_server.STATE_UPLOADED),
-                (789, web_server.STATE_SKIPPED),
+                (456, web_server.STATE_SELECTED),
+                (789, web_server.STATE_SELECTED),
             ])
+            self.assertEqual(queue_items, [
+                ("123:456", web_server.STATUS_PENDING_CHECK, 0, None),
+                ("123:789", web_server.STATUS_PENDING_CHECK, 0, None),
+            ])
+            self.assertEqual(retry_count, 0)
 
     def test_chat_ids_setting_is_normalized_before_web_iteration(self):
         cases = (
