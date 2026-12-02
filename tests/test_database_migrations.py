@@ -1,6 +1,8 @@
+import asyncio
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
+import database
 from database import DatabaseManager
 
 
@@ -30,6 +32,39 @@ class _MigrationDatabase:
         if normalized.startswith("PRAGMA TABLE_INFO"):
             return _Cursor(rows=[{"name": "remote_filename"}])
         return _Cursor()
+
+
+class DatabaseInitializationRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_initialization_closes_and_discards_partial_connection(self):
+        class BrokenConnection:
+            row_factory = None
+            execute = AsyncMock()
+            executescript = AsyncMock(side_effect=RuntimeError("schema write failed"))
+            commit = AsyncMock()
+            close = AsyncMock()
+
+        connection = BrokenConnection()
+        manager = DatabaseManager()
+        manager._db = None
+
+        with patch.object(DatabaseManager, "_lock", asyncio.Lock()):
+            with patch("database.aiosqlite.connect", new=AsyncMock(return_value=connection)):
+                with self.assertRaisesRegex(RuntimeError, "schema write failed"):
+                    await manager.init()
+
+        self.assertIsNone(manager._db)
+        connection.close.assert_awaited_once()
+
+    async def test_get_db_retries_initialization_of_existing_manager(self):
+        manager = DatabaseManager()
+        manager.init = AsyncMock()
+        with patch.object(database, "_db_manager", manager):
+            with patch.object(database, "_db_initialized", False):
+                with patch.object(database, "_db_lock", asyncio.Lock()):
+                    result = await database.get_db()
+
+        self.assertIs(result, manager)
+        manager.init.assert_awaited_once()
 
 
 class DatabaseSchemaMigrationTests(unittest.IsolatedAsyncioTestCase):
