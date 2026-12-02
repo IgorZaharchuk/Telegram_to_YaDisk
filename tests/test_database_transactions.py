@@ -114,7 +114,7 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE queue_processing (key TEXT PRIMARY KEY, worker_id TEXT);
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
-            INSERT INTO files VALUES (10, 101, 2);
+            INSERT INTO files VALUES (10, 101, 1);
             INSERT INTO files VALUES (10, 102, 5);
             INSERT INTO queue_items VALUES ('10:101');
             INSERT INTO queue_items VALUES ('10:102');
