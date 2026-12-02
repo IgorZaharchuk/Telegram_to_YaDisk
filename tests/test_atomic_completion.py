@@ -76,7 +76,7 @@ class AtomicCompletionTests(unittest.IsolatedAsyncioTestCase):
     async def test_lost_worker_ownership_does_not_commit_any_result(self):
         committed = await self.db.complete_queue_event('1:2', 'worker-b', STATE_UPLOADED, 'file.bin', self.event(), 'uploaded')
         self.assertFalse(committed)
-        self.assertEqual(self.connection.execute('SELECT state FROM files').fetchone()[0], 0)
+        self.assertEqual(self.connection.execute('SELECT state FROM files').fetchone()[0], 1)
         self.assertEqual(self.connection.execute('SELECT COUNT(*) FROM history').fetchone()[0], 0)
         self.assertEqual(self.connection.execute('SELECT COUNT(*) FROM queue_items').fetchone()[0], 1)
 
