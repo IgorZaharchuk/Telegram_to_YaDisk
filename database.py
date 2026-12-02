@@ -1915,6 +1915,7 @@ async def get_db() -> DatabaseManager:
     async with _db_lock:
         if _db_manager is None:
             _db_manager = DatabaseManager()
+        if not _db_initialized:
             await _db_manager.init()
             _db_initialized = True
             logger.info("🆕 Создан глобальный экземпляр DatabaseManager")
