@@ -47,7 +47,7 @@ class AtomicCompletionTests(unittest.IsolatedAsyncioTestCase):
         self.connection.execute("INSERT INTO queue_items VALUES ('1:2')")
         self.connection.execute("INSERT INTO queue_retry VALUES ('1:2')")
         self.connection.execute("INSERT INTO active_progress VALUES ('1:2')")
-        self.connection.execute("INSERT INTO files VALUES (1, 2, 0, NULL, 0, NULL)")
+        self.connection.execute("INSERT INTO files VALUES (1, 2, 1, NULL, 0, NULL)")
 
     async def asyncTearDown(self):
         self.connection.close()
@@ -79,6 +79,18 @@ class AtomicCompletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.connection.execute('SELECT state FROM files').fetchone()[0], 0)
         self.assertEqual(self.connection.execute('SELECT COUNT(*) FROM history').fetchone()[0], 0)
         self.assertEqual(self.connection.execute('SELECT COUNT(*) FROM queue_items').fetchone()[0], 1)
+
+    async def test_deselected_file_does_not_commit_stale_skipped_result(self):
+        self.connection.execute("UPDATE files SET state = 5 WHERE chat_id = 1 AND message_id = 2")
+        committed = await self.db.complete_queue_event(
+            '1:2', 'worker-a', STATE_SKIPPED, 'file.bin', self.event(), 'skipped'
+        )
+        self.assertFalse(committed)
+        self.assertEqual(self.connection.execute('SELECT state FROM files').fetchone()[0], 5)
+        self.assertEqual(self.connection.execute('SELECT COUNT(*) FROM history').fetchone()[0], 0)
+        self.assertEqual(self.connection.execute('SELECT COUNT(*) FROM chat_stats').fetchone()[0], 0)
+        for table in ('queue_processing', 'queue_items', 'queue_retry', 'active_progress'):
+            self.assertIsNone(self.connection.execute('SELECT key FROM ' + table + " WHERE key='1:2'").fetchone())
 
     async def test_skipped_result_updates_skipped_counters_atomically(self):
         committed = await self.db.complete_queue_event('1:2', 'worker-a', STATE_SKIPPED, 'file.bin', self.event(), 'skipped')
