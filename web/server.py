@@ -1067,7 +1067,7 @@ def toggle_file(chat_id, message_id):
             (chat_id, message_id)
         ).fetchone()
         if row:
-            if row['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_UPLOADED):
+            if row['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR):
                 conn.execute(
                     "UPDATE files SET state=? WHERE chat_id=? AND message_id=?",
                     (STATE_SELECTED, chat_id, message_id)
