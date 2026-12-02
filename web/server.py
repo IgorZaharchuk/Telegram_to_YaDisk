@@ -1374,7 +1374,7 @@ def _backup_root_path():
     ):
         fallback = str(YA_BASE_PATH or '/tg_backup').strip()
         root = fallback if fallback.startswith('/') else '/' + fallback
-        root = root.rstrip('/') or '/tg_backup'
+        root = root.rstrip('/') or '/'
     return root
 
 def _build_topic_disk_path(chat_name, topic_name=None):
