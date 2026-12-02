@@ -741,6 +741,9 @@ def _is_protected_cleanup_path(candidate, protected_paths):
 @backup_bp.route('/cleanup_temp', methods=['POST'])
 def cleanup_temp():
     """Удаляет только временные файлы, не используемые очередью."""
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        return redirect(url_for('backup.dashboard', msg='Очистка доступна только при остановленном backup/scan'))
     download_dir = os.path.join(PROJECT_DIR, DOWNLOAD_DIR)
     conn = get_db()
     try:
@@ -752,13 +755,14 @@ def cleanup_temp():
             for path in (row["local_path"], row["compressed_path"])
             if path
         }
+        deleted = cleanup_temp_files(download_dir, protected_paths, base_dir=PROJECT_DIR)
     except Exception:
         logger.exception("Не удалось определить файлы очереди; очистка отменена")
         return redirect(url_for('backup.dashboard', msg='Очистка отменена: не удалось проверить очередь'))
     finally:
         conn.close()
+        release_instance_lock(lock_fd)
 
-    deleted = cleanup_temp_files(download_dir, protected_paths, base_dir=PROJECT_DIR)
     return redirect(url_for('backup.dashboard', msg=f'Удалено {deleted} временных файлов'))
 
 
