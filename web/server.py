@@ -1268,9 +1268,10 @@ def _backup_root_path():
 
 def _build_topic_disk_path(chat_name, topic_name=None):
     """Build the same chat/topic path used by YandexUploader."""
-    return PathSanitizer.build_path(
-        _backup_root_path(), chat_name, topic_name or "general"
-    )
+    components = [chat_name]
+    if topic_name and topic_name != "general":
+        components.append(topic_name)
+    return PathSanitizer.build_path(_backup_root_path(), *components)
 
 
 def _is_within_backup_disk_path(path):
