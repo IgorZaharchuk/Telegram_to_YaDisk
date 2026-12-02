@@ -21,6 +21,9 @@ from pathlib import Path
 from typing import Optional, Dict, List, Any, Set, Tuple
 from dotenv import load_dotenv
 
+# Load project configuration before resolving PID/lock paths below.
+load_dotenv(Path(__file__).resolve().with_name('.env'))
+
 # ========== НАСТРОЙКА ЛОГИРОВАНИЯ ==========
 os.makedirs("logs", exist_ok=True)
 
