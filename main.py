@@ -25,10 +25,22 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().with_name('.env'))
 
 # ========== НАСТРОЙКА ЛОГИРОВАНИЯ ==========
-os.makedirs("logs", exist_ok=True)
+PROJECT_DIR = Path(__file__).resolve().parent
+
+
+def resolve_log_file() -> Path:
+    """Resolves the shared main/web log path against the project directory."""
+    configured = Path(
+        os.getenv("TG2YA_LOG_FILE", str(PROJECT_DIR / "logs" / "backup.log"))
+    ).expanduser()
+    return configured if configured.is_absolute() else PROJECT_DIR / configured
+
+
+LOG_FILE = resolve_log_file()
+LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
 file_handler: logging.handlers.RotatingFileHandler = logging.handlers.RotatingFileHandler(
-    "logs/backup.log", maxBytes=20*1024*1024, backupCount=3, encoding='utf-8')
+    str(LOG_FILE), maxBytes=20*1024*1024, backupCount=3, encoding='utf-8')
 file_handler.setLevel(logging.DEBUG)
 console_handler: logging.StreamHandler = logging.StreamHandler(sys.stdout)
 console_handler.setLevel(logging.INFO)
