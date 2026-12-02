@@ -29,7 +29,7 @@ class ScanReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.connection.executescript('''
             CREATE TABLE topics (chat_id INTEGER, topic_id INTEGER, topic_name TEXT, is_selected INTEGER DEFAULT 0, PRIMARY KEY(chat_id, topic_id));
             CREATE TABLE files (chat_id INTEGER, topic_id INTEGER, message_id INTEGER, filename TEXT, file_type TEXT, size INTEGER, state INTEGER, attempts INTEGER DEFAULT 0, last_error TEXT, file_id TEXT, dc_id INTEGER, timestamp REAL, md5 TEXT, remote_filename TEXT, PRIMARY KEY(chat_id, message_id));
-            CREATE TABLE queue_items (key TEXT PRIMARY KEY, chat_id INTEGER, topic_id INTEGER, filename TEXT, file_type TEXT, file_size INTEGER, file_info TEXT, metadata TEXT, local_path TEXT, compressed_path TEXT, status TEXT, attempts INTEGER, last_error TEXT, last_attempt_time REAL, updated_at REAL);
+            CREATE TABLE queue_items (key TEXT PRIMARY KEY, chat_id INTEGER, topic_id INTEGER, remote_dir TEXT, filename TEXT, file_type TEXT, file_size INTEGER, file_info TEXT, metadata TEXT, local_path TEXT, compressed_path TEXT, status TEXT, attempts INTEGER, last_error TEXT, last_attempt_time REAL, updated_at REAL);
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY, retry_at REAL);
             CREATE TABLE queue_processing (key TEXT PRIMARY KEY, worker_id TEXT);
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
