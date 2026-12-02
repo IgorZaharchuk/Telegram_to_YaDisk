@@ -359,7 +359,8 @@ def main() -> None:
         # =========================================================
         print_colored("\n🗄️ БАЗА ДАННЫХ:", YELLOW, bold=True)
         
-        db_path = Path('backup.db')
+        from database import DB_FILE
+        db_path = Path(DB_FILE)
         if db_path.exists():
             size = db_path.stat().st_size / (1024 * 1024)
             print(f"  ✅ backup.db: {size:.1f} MB")
