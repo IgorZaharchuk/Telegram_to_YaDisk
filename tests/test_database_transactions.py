@@ -97,7 +97,7 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
         manager.get_connection = AsyncMock(return_value=connection)
         try:
             count = await manager.select_unuploaded_files(123, 7)
-            self.assertEqual(count, 4)
+            self.assertEqual(count, 3)
             cursor = await connection.execute(
                 "SELECT message_id, state, md5 FROM files ORDER BY message_id"
             )
@@ -109,11 +109,11 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
                     (20, database.STATE_SELECTED, None),
                     (30, database.STATE_SELECTED, None),
                     (40, database.STATE_UPLOADED, "uploaded-md5"),
-                    (50, database.STATE_SELECTED, None),
+                    (50, database.STATE_SKIPPED, "skipped-md5"),
                 ],
             )
             count = await manager.select_all_files(123, 7)
-            self.assertEqual(count, 1)
+            self.assertEqual(count, 2)
             cursor = await connection.execute(
                 "SELECT message_id, state, md5 FROM files ORDER BY message_id"
             )
