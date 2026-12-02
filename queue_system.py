@@ -1540,14 +1540,19 @@ class QueueSystem:
         # clear each other's processing locks or create duplicate worker pools.
         self.running = True
 
-        # Восстановление после краша
-        await self._recover_from_crash()
+        try:
+            # Восстановление после краша
+            await self._recover_from_crash()
 
-        # Очистка старых записей processing
-        await self.db.clear_processing()
+            # Очистка старых записей processing
+            await self.db.clear_processing()
 
-        await self.db.set_app_state("session_stats", {})
-        queue_settings = await self.db.get_queue_settings()
+            await self.db.set_app_state("session_stats", {})
+            queue_settings = await self.db.get_queue_settings()
+        except BaseException:
+            # Do not leave the start guard set when initialization is interrupted.
+            self.running = False
+            raise
 
         # Создаём 5 пулов с фабриками одноразовых воркеров
         self.pools = {
