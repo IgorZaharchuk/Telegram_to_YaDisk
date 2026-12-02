@@ -12,6 +12,7 @@ import asyncio
 import logging
 import time
 import re
+import signal
 from pathlib import Path
 from typing import Optional, Dict, List, Any, Tuple, Set, Callable, Awaitable
 
@@ -169,20 +170,85 @@ def is_valid_image(path: str) -> bool:
         return False
 
 
-async def is_valid_video(path: str) -> bool:
-    """Проверяет, является ли файл валидным видео."""
-    import shutil
-    if not shutil.which('ffprobe'):
-        return os.path.getsize(path) > 0
+FFPROBE_TIMEOUT = 30.0
+
+
+async def _stop_ffprobe_process(process: asyncio.subprocess.Process) -> None:
+    """Завершает ffprobe (и его дочерние процессы) и дожидается выхода."""
+    if process.returncode is not None:
+        return
+
     try:
-        cmd: List[str] = ['ffprobe', '-v', 'quiet', '-print_format', 'json', '-show_streams', path]
-        process: asyncio.subprocess.Process = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-        stdout, _ = await process.communicate()
+        if os.name == 'posix':
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+    except ProcessLookupError:
+        pass
+    except OSError:
+        try:
+            process.kill()
+        except OSError:
+            pass
+
+    try:
+        await asyncio.wait_for(process.communicate(), timeout=5.0)
+    except asyncio.TimeoutError:
+        try:
+            process.kill()
+        except OSError:
+            pass
+        await process.wait()
+
+
+async def is_valid_video(path: str) -> bool:
+    """Проверяет видео через ffprobe с ограничением времени и очисткой процесса."""
+    import shutil
+
+    if not shutil.which('ffprobe'):
+        try:
+            return os.path.getsize(path) > 0
+        except OSError:
+            return False
+
+    process: Optional[asyncio.subprocess.Process] = None
+    try:
+        cmd: List[str] = [
+            'ffprobe', '-v', 'quiet', '-print_format', 'json',
+            '-show_streams', path
+        ]
+        process_kwargs = {
+            "stdout": asyncio.subprocess.PIPE,
+            "stderr": asyncio.subprocess.PIPE,
+        }
+        if os.name == 'posix':
+            process_kwargs["start_new_session"] = True
+
+        process = await asyncio.create_subprocess_exec(*cmd, **process_kwargs)
+        stdout, _ = await asyncio.wait_for(
+            process.communicate(), timeout=FFPROBE_TIMEOUT
+        )
         if process.returncode != 0:
             return False
+
         data: dict = json.loads(stdout)
-        return any(s.get('codec_type') == 'video' for s in data.get('streams', []))
+        return any(
+            stream.get('codec_type') == 'video'
+            for stream in data.get('streams', [])
+        )
+
+    except asyncio.TimeoutError:
+        logger.warning("ffprobe timeout для %s", path)
+        if process is not None:
+            await _stop_ffprobe_process(process)
+        return False
+    except asyncio.CancelledError:
+        if process is not None:
+            await _stop_ffprobe_process(process)
+        raise
     except Exception:
+        if process is not None:
+            await _stop_ffprobe_process(process)
         return False
 
 
