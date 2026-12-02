@@ -270,12 +270,11 @@ create_session() {
         if [[ $REPLY =~ ^[Yy]$ ]]; then
             read -r NEW_SESSION
             if [[ -n "$NEW_SESSION" ]]; then
-                python3 -c "
-import re
-s = open('.env').read()
-s = re.sub(r'^STRING_SESSION=.*', 'STRING_SESSION=' + '''"'"'${NEW_SESSION}'"'"''', s, flags=re.M)
-open('.env','w').write(s)
-" 2>/dev/null || echo "STRING_SESSION=$NEW_SESSION" >> .env
+                TG2YA_ENV_VALUE="$NEW_SESSION" python3 -c '
+import os
+from util.env_file import update_env_value
+update_env_value(".env", "STRING_SESSION", os.environ["TG2YA_ENV_VALUE"])
+'
             fi
             print_success "STRING_SESSION обновлена"
         fi
