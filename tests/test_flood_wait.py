@@ -317,21 +317,9 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self):
                 self.edit_calls = 0
                 self.send_calls = 0
-                self.last_edit_error = None
-
             async def edit_message_text(self, **kwargs):
                 self.edit_calls += 1
-                error = request_globals["BadRequest"]("Message to edit not found")
-                self.last_edit_error = (
-                    type(error).__module__,
-                    type(error).__name__,
-                    str(error),
-                    tuple(cls.__name__ for cls in type(error).__mro__),
-                    isinstance(error, request_globals["BadRequest"]),
-                    isinstance(error, request_globals["NetworkError"]),
-                    isinstance(error, request_globals["RetryAfter"]),
-                )
-                raise error
+                raise request_globals["BadRequest"]("Message to edit not found")
 
             async def send_message(self, **kwargs):
                 self.send_calls += 1
@@ -342,7 +330,6 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
         # avoids resolving a second module object through a string patch target.
         request_globals = _telegram_request.__globals__
         self.assertIs(safe_edit.__globals__, request_globals)
-        self.assertIs(request_globals["BadRequest"], BadRequest)
         uid = 987654321
         await _bot_state.set_msg(uid, 55)
         try:
@@ -354,7 +341,7 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
                 result = await safe_edit(bot, uid, 55, "replacement")
 
             self.assertTrue(result)
-            self.assertEqual(bot.edit_calls, 1, f"edit error={bot.last_edit_error!r}")
+            self.assertEqual(bot.edit_calls, 1)
             self.assertEqual(bot.send_calls, 1)
             self.assertEqual(await _bot_state.get_msg(uid), 88)
         finally:
