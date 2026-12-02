@@ -50,17 +50,20 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNot(first_task, second_task)
 
     async def test_clear_watcher_tasks_waits_for_cancellation(self):
+        started = asyncio.Event()
         finished = asyncio.Event()
+        blocked = asyncio.Event()
 
         async def watcher():
+            started.set()
             try:
-                await asyncio.Event().wait()
+                await blocked.wait()
             finally:
                 finished.set()
 
         task = asyncio.create_task(watcher())
         await _bot_state.set_watcher_task("menu_1", task)
-        await asyncio.sleep(0)
+        await asyncio.wait_for(started.wait(), timeout=1)
 
         await _bot_state.clear_watcher_tasks()
 
