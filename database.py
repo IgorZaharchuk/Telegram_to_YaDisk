@@ -1043,29 +1043,29 @@ class DatabaseManager:
         return result
     
     async def has_selected_files_remaining(self, chat_ids: Optional[List[int]] = None) -> bool:
-        """Проверяет, есть ли ещё выбранные файлы для обработки."""
+        """Проверяет, остались ли именно выбранные файлы для обработки."""
         if chat_ids:
             placeholders: str = ','.join('?' * len(chat_ids))
             sql: str = f"""
-                SELECT COUNT(*) FROM files f 
+                SELECT COUNT(*) FROM files f
                 JOIN topics t ON f.chat_id = t.chat_id AND f.topic_id = t.topic_id
-                WHERE t.is_selected = 1 
-                AND f.state IN (?, ?, ?)
+                WHERE t.is_selected = 1
+                AND f.state = ?
                 AND f.chat_id IN ({placeholders})
             """
-            params: List[Any] = [STATE_UNLOADED, STATE_NEW, STATE_SELECTED] + list(chat_ids)
+            params: List[Any] = [STATE_SELECTED] + list(chat_ids)
         else:
             sql = """
-                SELECT COUNT(*) FROM files f 
+                SELECT COUNT(*) FROM files f
                 JOIN topics t ON f.chat_id = t.chat_id AND f.topic_id = t.topic_id
-                WHERE t.is_selected = 1 
-                AND f.state IN (?, ?, ?)
+                WHERE t.is_selected = 1
+                AND f.state = ?
             """
-            params = [STATE_UNLOADED, STATE_NEW, STATE_SELECTED]
+            params = [STATE_SELECTED]
         cursor: aiosqlite.Cursor = await self.execute(sql, tuple(params))
         row: aiosqlite.Row = await cursor.fetchone()
         return (row[0] or 0) > 0
-    
+
     async def add_processing(self, key: str, worker_id: int, worker_type: str) -> bool:
         """Добавляет запись о обработке элемента."""
         try:
