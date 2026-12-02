@@ -1293,7 +1293,8 @@ def _is_safe_backup_disk_path(path):
     parts = path.split('/')
     root_parts = [part for part in root.split('/') if part]
     return (
-        len(parts) >= len(root_parts) + 4
+        # Both root-level (general chat) files and topic files are valid.
+        len(parts) >= len(root_parts) + 3
         and not any(part in ('', '.', '..') for part in parts[1:])
         and not any(ord(char) < 32 for char in path)
     )
