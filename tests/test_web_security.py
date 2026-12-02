@@ -115,6 +115,7 @@ class WebSecurityTests(unittest.TestCase):
                         chat_id INTEGER NOT NULL,
                         message_id INTEGER NOT NULL,
                         state INTEGER NOT NULL,
+                        md5 TEXT,
                         PRIMARY KEY (chat_id, message_id)
                     );
                     CREATE TABLE queue_items (
