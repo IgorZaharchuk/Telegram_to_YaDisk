@@ -1,4 +1,6 @@
 import asyncio
+import importlib
+import os
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -32,6 +34,17 @@ class _MigrationDatabase:
         if normalized.startswith("PRAGMA TABLE_INFO"):
             return _Cursor(rows=[{"name": "remote_filename"}])
         return _Cursor()
+
+
+class DatabasePathConfigurationTests(unittest.TestCase):
+    def test_database_path_uses_shared_environment_override(self):
+        configured_path = "/tmp/tg2ya-custom.sqlite3"
+        previous_path = database.DB_FILE
+        with patch.dict(os.environ, {"TG2YA_DB_PATH": configured_path}):
+            importlib.reload(database)
+            self.assertEqual(database.DB_FILE, configured_path)
+        with patch.dict(os.environ, {"TG2YA_DB_PATH": previous_path}):
+            importlib.reload(database)
 
 
 class DatabaseInitializationRecoveryTests(unittest.IsolatedAsyncioTestCase):
