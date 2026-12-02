@@ -174,6 +174,49 @@ async def is_valid_video(path: str) -> bool:
         return False
 
 
+class _LockedCursor:
+    """Holds the shared connection lock until a read cursor is consumed."""
+    def __init__(self, cursor: aiosqlite.Cursor, lock: asyncio.Lock) -> None:
+        self._cursor = cursor
+        self._lock = lock
+        self._released = False
+
+    def _release(self) -> None:
+        if not self._released:
+            self._released = True
+            self._lock.release()
+
+    async def fetchone(self):
+        try:
+            return await self._cursor.fetchone()
+        finally:
+            self._release()
+
+    async def fetchall(self):
+        try:
+            return await self._cursor.fetchall()
+        finally:
+            self._release()
+
+    async def fetchmany(self, size=None):
+        try:
+            return await self._cursor.fetchmany(size)
+        finally:
+            self._release()
+
+    async def close(self):
+        try:
+            await self._cursor.close()
+        finally:
+            self._release()
+
+    @property
+    def rowcount(self):
+        return self._cursor.rowcount
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
+
 class DatabaseManager:
     """Менеджер базы данных SQLite."""
     
@@ -271,24 +314,38 @@ class DatabaseManager:
         return self._db
     
     async def execute(self, sql: str, params: tuple = ()) -> aiosqlite.Cursor:
-        """Выполняет SQL запрос."""
+        """Выполняет SQL с сериализацией относительно общих транзакций."""
         db: aiosqlite.Connection = await self.get_connection()
-        return await db.execute(sql, params)
-    
+        statement = sql.lstrip().upper()
+        is_read = statement.startswith(("SELECT", "PRAGMA", "WITH", "EXPLAIN"))
+        if is_read:
+            await self._write_lock.acquire()
+            try:
+                cursor = await db.execute(sql, params)
+                return _LockedCursor(cursor, self._write_lock)
+            except BaseException:
+                self._write_lock.release()
+                raise
+        async with self._write_lock:
+            return await db.execute(sql, params)
+
     async def executemany(self, sql: str, params: list) -> aiosqlite.Cursor:
-        """Выполняет множественный SQL запрос."""
+        """Выполняет множественный SQL под общим write lock."""
         db: aiosqlite.Connection = await self.get_connection()
-        return await db.executemany(sql, params)
-    
+        async with self._write_lock:
+            return await db.executemany(sql, params)
+
     async def commit(self) -> None:
-        """Фиксирует транзакцию."""
-        if self._db:
-            await self._db.commit()
-    
+        """Фиксирует транзакцию под общим write lock."""
+        async with self._write_lock:
+            if self._db:
+                await self._db.commit()
+
     async def rollback(self) -> None:
-        """Откатывает транзакцию."""
-        if self._db:
-            await self._db.rollback()
+        """Откатывает транзакцию под общим write lock."""
+        async with self._write_lock:
+            if self._db:
+                await self._db.rollback()
     
     async def close(self) -> None:
         """Закрывает подключение после завершения всех транзакций."""
