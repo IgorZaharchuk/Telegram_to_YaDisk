@@ -39,6 +39,44 @@ class FFmpegRunnerLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+    async def test_cancelled_registration_kills_untracked_process(self):
+        runner = FFmpegRunner()
+        process = SimpleNamespace(
+            pid=12345,
+            returncode=None,
+            wait=AsyncMock(return_value=-signal.SIGKILL),
+            kill=Mock(),
+        )
+        spawned = asyncio.Event()
+
+        async def spawn(*args, **kwargs):
+            spawned.set()
+            return process
+
+        await runner._lock.acquire()
+        try:
+            with (
+                patch("compressor.asyncio.create_subprocess_exec", new=AsyncMock(side_effect=spawn)),
+                patch("compressor.os.killpg") as kill_group,
+            ):
+                task = asyncio.create_task(
+                    runner.run(["ffmpeg"], "video.mp4", 10.0)
+                )
+                await spawned.wait()
+                await asyncio.sleep(0)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+            if __import__("os").name == "posix":
+                kill_group.assert_called_once_with(12345, signal.SIGKILL)
+            else:
+                process.kill.assert_called_once()
+            process.wait.assert_awaited_once()
+            self.assertEqual(runner._active_processes, {})
+        finally:
+            runner._lock.release()
+
     async def test_cancelled_video_does_not_shutdown_shared_runner(self):
         import tempfile
 
