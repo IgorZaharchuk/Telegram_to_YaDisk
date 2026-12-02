@@ -923,10 +923,10 @@ class DatabaseManager:
                 (chat_id, message_id, key),
             )
             row = await cursor.fetchone()
-            if row and row['state'] == STATE_SELECTED:
-                return False
             if not row or row['worker_id'] != worker_id:
                 return True
+            if row['state'] == STATE_SELECTED:
+                return False
 
             await db_conn.execute(
                 "DELETE FROM active_progress WHERE key = ?", (key,)
