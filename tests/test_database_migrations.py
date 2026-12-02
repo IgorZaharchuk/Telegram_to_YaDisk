@@ -2,6 +2,7 @@ import asyncio
 import importlib
 import os
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import database
@@ -43,6 +44,10 @@ class DatabasePathConfigurationTests(unittest.TestCase):
         with patch.dict(os.environ, {"TG2YA_DB_PATH": configured_path}):
             importlib.reload(database)
             self.assertEqual(database.DB_FILE, configured_path)
+        with patch.dict(os.environ, {"TG2YA_DB_PATH": "state/custom.sqlite3"}):
+            importlib.reload(database)
+            expected = Path(database.__file__).resolve().parent / "state/custom.sqlite3"
+            self.assertEqual(Path(database.DB_FILE), expected)
         with patch.dict(os.environ, {"TG2YA_DB_PATH": previous_path}):
             importlib.reload(database)
 
