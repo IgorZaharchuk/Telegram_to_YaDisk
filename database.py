@@ -335,8 +335,14 @@ class DatabaseManager:
         current_version: int = 1
         if row:
             try:
-                current_version = json.loads(row['value'])
-            except Exception:
+                stored_version = json.loads(row['value'])
+                # The schema marker is untrusted persisted data. Only a
+                # positive JSON integer is a valid version; values such as
+                # null, strings, arrays, or booleans must trigger migration
+                # from the oldest supported schema instead of a TypeError.
+                if type(stored_version) is int and stored_version > 0:
+                    current_version = stored_version
+            except (TypeError, ValueError, json.JSONDecodeError):
                 current_version = 1
         
         if current_version >= SCHEMA_VERSION:
