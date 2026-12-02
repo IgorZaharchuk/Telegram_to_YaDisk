@@ -142,6 +142,26 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class QueueStartupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_selected_processing_does_not_start_after_shutdown_request(self):
+        queue = QueueSystem.__new__(QueueSystem)
+        queue.running = False
+        queue.db = type("FakeDB", (), {
+            "ensure_loaded": AsyncMock(),
+            "get_chat_ids": AsyncMock(return_value=[123]),
+            "get_all_stats": AsyncMock(return_value={"selected_files": 5}),
+            "set_app_state": AsyncMock(),
+        })()
+        queue._shutdown_manager = type(
+            "ShutdownState", (), {"is_requested": lambda self: True}
+        )()
+        queue.start = AsyncMock()
+
+        result = await queue.process_selected_files()
+
+        self.assertEqual(result, 0)
+        queue.start.assert_not_awaited()
+        queue.db.get_chat_ids.assert_not_awaited()
+
     async def test_start_aborts_if_stop_arrives_during_recovery(self):
         queue = QueueSystem.__new__(QueueSystem)
         queue.running = False
