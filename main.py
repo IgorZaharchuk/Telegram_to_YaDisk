@@ -166,6 +166,7 @@ class ShutdownManager:
         self._shutting_down: bool = False
         self._components: Dict[str, Any] = {}
         self._event: asyncio.Event = asyncio.Event()
+        self._complete_event: asyncio.Event = asyncio.Event()
 
     def set_components(self, **components: Any) -> None:
         """Устанавливает компоненты для остановки."""
@@ -174,6 +175,7 @@ class ShutdownManager:
     async def request(self, reason: str = "") -> None:
         """Запрашивает завершение."""
         if self._shutting_down:
+            await self._complete_event.wait()
             return
         self.shutdown = True
         logger.info(f"🛑 Запрошено завершение: {reason}")
@@ -198,25 +200,28 @@ class ShutdownManager:
             ('ya', 'disconnect'),
         )
         failures = []
-        for component_name, method_name in shutdown_steps:
-            component = self._components.get(component_name)
-            if component is None:
-                continue
-            try:
-                await getattr(component, method_name)()
-            except Exception:
-                failures.append(component_name)
-                logger.exception(
-                    "Ошибка при остановке компонента %s", component_name
-                )
+        try:
+            for component_name, method_name in shutdown_steps:
+                component = self._components.get(component_name)
+                if component is None:
+                    continue
+                try:
+                    await getattr(component, method_name)()
+                except Exception:
+                    failures.append(component_name)
+                    logger.exception(
+                        "Ошибка при остановке компонента %s", component_name
+                    )
 
-        if failures:
-            logger.error(
-                "⚠️ Завершение выполнено с ошибками компонентов: %s",
-                ", ".join(failures)
-            )
-        else:
-            logger.info("✅ Все компоненты остановлены")
+            if failures:
+                logger.error(
+                    "⚠️ Завершение выполнено с ошибками компонентов: %s",
+                    ", ".join(failures)
+                )
+            else:
+                logger.info("✅ Все компоненты остановлены")
+        finally:
+            self._complete_event.set()
 
     def is_requested(self) -> bool:
         """Проверяет, запрошено ли завершение."""
