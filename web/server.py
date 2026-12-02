@@ -1302,10 +1302,42 @@ def yadisk_browse():
 _disk_link_cache = {}
 
 def _backup_root_path():
-    root = str(YA_BASE_PATH or '/tg_backup').strip()
+    # The uploader reads upload.base_path from SQLite. The web preview must
+    # validate and build paths against that same configured root.
+    configured_root = None
+    if os.path.isfile(DB_PATH):
+        connection = None
+        try:
+            database_uri = Path(DB_PATH).resolve().as_uri() + "?mode=ro"
+            connection = sqlite3.connect(database_uri, uri=True, timeout=1)
+            row = connection.execute(
+                "SELECT value FROM settings WHERE key='upload'"
+            ).fetchone()
+            if row and row[0]:
+                upload_settings = json.loads(row[0])
+                if isinstance(upload_settings, dict):
+                    candidate = upload_settings.get("base_path")
+                    if isinstance(candidate, str) and candidate.strip():
+                        configured_root = candidate.strip()
+        except (sqlite3.Error, OSError, ValueError, TypeError):
+            # Keep the environment/default root if settings are unavailable.
+            pass
+        finally:
+            if connection is not None:
+                connection.close()
+
+    root = str(configured_root or YA_BASE_PATH or '/tg_backup').strip()
     if not root.startswith('/'):
         root = '/' + root
-    return root.rstrip('/') or '/tg_backup'
+    root = root.rstrip('/') or '/tg_backup'
+    parts = root.split('/')
+    if any(part in ('.', '..') for part in parts) or any(
+        ord(char) < 32 for char in root
+    ):
+        fallback = str(YA_BASE_PATH or '/tg_backup').strip()
+        root = fallback if fallback.startswith('/') else '/' + fallback
+        root = root.rstrip('/') or '/tg_backup'
+    return root
 
 def _build_topic_disk_path(chat_name, topic_name=None):
     """Build the same chat/topic path used by YandexUploader."""
