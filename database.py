@@ -916,10 +916,11 @@ class DatabaseManager:
         async def op(db_conn):
             cursor = await db_conn.execute(
                 """SELECT f.state, qp.worker_id
-                   FROM files AS f
-                   LEFT JOIN queue_processing AS qp ON qp.key = ?
-                   WHERE f.chat_id = ? AND f.message_id = ?""",
-                (key, chat_id, message_id),
+                   FROM queue_processing AS qp
+                   LEFT JOIN files AS f
+                     ON f.chat_id = ? AND f.message_id = ?
+                   WHERE qp.key = ?""",
+                (chat_id, message_id, key),
             )
             row = await cursor.fetchone()
             if row and row['state'] == STATE_SELECTED:
