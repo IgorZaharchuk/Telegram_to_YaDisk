@@ -457,7 +457,7 @@ class FileProcessor:
     async def _complete_event(
         self, item: QueueItem, worker_id: str, state: int, event_type: str,
         filename: str, size: int, reason: str = "", compressed_size: int = 0,
-        remote_filename: Optional[str] = None
+        remote_filename: Optional[str] = None, remote_dir: Optional[str] = None
     ) -> bool:
         chat_name, topic_name = await self._get_names(item)
         if remote_filename is None:
@@ -473,7 +473,7 @@ class FileProcessor:
                 'compressed_size': compressed_size, 'stage': event_type,
                 'details': {'reason': reason} if reason else {},
                 'chat_name': chat_name, 'topic_name': topic_name,
-                'remote_dir': item.remote_dir
+                'remote_dir': remote_dir or item.remote_dir
             }, event_type
         )
     # -------------------------------------------------------------------------
@@ -1067,9 +1067,10 @@ class FileProcessor:
             previous_remote_dir, previous_remote_name = await self._manual_overwrite_target(item)
             # Never force an overwrite in a renamed chat/topic directory.
             # Missing legacy path metadata falls back to collision-safe naming.
+            upload_remote_dir = previous_remote_dir or item.remote_dir
             result = await self.ya.upload(
                 local_path=path,
-                remote_dir=previous_remote_dir or item.remote_dir,
+                remote_dir=upload_remote_dir,
                 filename=previous_remote_name or item.filename,
                 check_exists=True,
                 force=bool(previous_remote_dir and previous_remote_name),
@@ -1083,7 +1084,8 @@ class FileProcessor:
                     committed = await self._complete_event(
                         item, worker_id, STATE_SKIPPED, 'skipped', result.filename,
                         result.size, reason="same_content_on_yandex",
-                        remote_filename=result.filename
+                        remote_filename=result.filename,
+                        remote_dir=upload_remote_dir
                     )
                     if not committed:
                         return False
@@ -1095,7 +1097,8 @@ class FileProcessor:
                     item, worker_id, STATE_UPLOADED, 'uploaded', result.filename,
                     result.size,
                     compressed_size=os.path.getsize(path) if path != item.local_path else 0,
-                    remote_filename=result.filename
+                    remote_filename=result.filename,
+                    remote_dir=upload_remote_dir
                 )
                 if not committed:
                     return False
