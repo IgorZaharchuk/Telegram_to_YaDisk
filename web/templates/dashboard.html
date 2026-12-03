@@ -243,7 +243,7 @@ async function refresh() {
         const statusDot = document.querySelector('.status-dot');
         if (statusDot) statusDot.className = 'status-dot ' + (data.running ? 'running' : 'stopped');
         const blinker = document.getElementById('blinker');
-        if (blinker) blinker.textContent = data.running ? '🟢' : '⚪';
+        if (blinker) blinker.textContent = (Math.floor(Date.now() / 4000) % 2 === 0) ? '🟢' : '⚪';
         const heartbeat = document.getElementById('heartbeat-age');
         if (heartbeat) {
             heartbeat.hidden = !data.running;
@@ -266,6 +266,7 @@ async function refresh() {
 }
 refresh();
 setInterval(refresh, 1000);
+window.setInterval(function () { window.location.reload(); }, 4000);
 
 </script>
 </body>
