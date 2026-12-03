@@ -92,6 +92,50 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(finished.is_set())
         self.assertNotIn(task, _bot_state._background_tasks)
 
+    async def test_scheduler_stop_uses_identity_captured_at_scheduled_launch(self):
+        from telegram_bot import _launched_identity, _launched_this_window
+
+        class FakeDB:
+            async def is_auto_enabled(self):
+                return True
+
+            async def get_windows(self):
+                return [{"start": "09:00", "end": "10:00"}]
+
+            async def should_run_now(self):
+                return False
+
+        _shutdown.clear()
+        import telegram_bot
+        telegram_bot._launched_this_window = True
+        telegram_bot._launched_identity = (4321, 123.5)
+
+        async def fake_sleep(seconds):
+            if seconds == 60:
+                _shutdown.set()
+
+        try:
+            with (
+                patch("telegram_bot.get_db", new=AsyncMock(return_value=FakeDB())),
+                patch("telegram_bot.signal_owned_main", return_value=True) as signal_main,
+                patch("telegram_bot.asyncio.sleep", new=fake_sleep),
+            ):
+                await schedule_manager(object())
+        finally:
+            _shutdown.clear()
+            telegram_bot._launched_this_window = False
+            telegram_bot._launched_identity = None
+
+        self.assertEqual(signal_main.call_count, 2)
+        self.assertEqual(
+            signal_main.call_args_list[0].kwargs["expected_identity"],
+            (4321, 123.5),
+        )
+        self.assertEqual(
+            signal_main.call_args_list[1].kwargs["expected_identity"],
+            (4321, 123.5),
+        )
+
     async def test_scheduler_backs_off_after_dependency_errors(self):
         calls = 0
 

@@ -14,6 +14,7 @@ import time
 import logging
 import logging.handlers
 import subprocess
+import psutil
 import hashlib
 import re
 from pathlib import Path
@@ -1652,11 +1653,12 @@ async def show_files(uid: int, bot: Any, chat_id: int, topic_id: str, page: int 
 
 async def handle_backup_start(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Запускает процесс бэкапа."""
-    global _launched_this_window
+    global _launched_this_window, _launched_identity
     if is_backup_running():
         await send_temp_message(bot, uid, "⚠️ Бэкап уже запущен")
         return
     _launched_this_window = False  # ручной запуск — не даём автостопу убить процесс
+    _launched_identity = None
     _schedule_exit_time.clear()
     subprocess.Popen([sys.executable, "main.py"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     await asyncio.sleep(2)
@@ -2335,12 +2337,13 @@ class CallbackRouter:
 
 _schedule_exit_time: Dict[int, float] = {}
 _launched_this_window: bool = False
+_launched_identity: Optional[Tuple[int, float]] = None
 _shutdown: asyncio.Event = asyncio.Event()
 
 
 async def schedule_manager(app: Application) -> None:
     """Менеджер расписания — ТОЛЬКО запуск/остановка main.py, без API запросов."""
-    global _launched_this_window
+    global _launched_this_window, _launched_identity
     check_interval: int = 60
     while not _shutdown.is_set():
         try:
@@ -2358,8 +2361,16 @@ async def schedule_manager(app: Application) -> None:
             if should_run:
                 if not is_backup_running() and not _launched_this_window:
                     logger.info("🕐 Автозапуск бэкапа по расписанию")
-                    subprocess.Popen([sys.executable, "main.py"], stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, start_new_session=True)
+                    process = subprocess.Popen(
+                        [sys.executable, "main.py"], stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, start_new_session=True
+                    )
+                    try:
+                        _launched_identity = (
+                            process.pid, psutil.Process(process.pid).create_time()
+                        )
+                    except (psutil.Error, OSError):
+                        _launched_identity = None
                     invalidate_bot_status_cache()
                     _launched_this_window = True
                     _schedule_exit_time.clear()
@@ -2369,7 +2380,8 @@ async def schedule_manager(app: Application) -> None:
                 if was_launched:
                     logger.info("🕐 Остановка бэкапа (выход из окна)")
                     script = Path(__file__).with_name("main.py")
-                    identity = get_owned_main_identity(PID_FILE, script)
+                    identity = _launched_identity
+                    _launched_identity = None
                     if identity and signal_owned_main(
                         PID_FILE, script, signal.SIGTERM, expected_identity=identity
                     ):
