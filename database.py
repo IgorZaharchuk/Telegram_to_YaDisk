@@ -27,7 +27,7 @@ DB_FILE: str = str(
     if _configured_db_path.is_absolute()
     else Path(__file__).resolve().parent / _configured_db_path
 )
-SCHEMA_VERSION: int = 6
+SCHEMA_VERSION: int = 7
 
 # ========== КОНСТАНТЫ СОСТОЯНИЙ ФАЙЛОВ ==========
 STATE_NEW: int = 0
@@ -48,7 +48,7 @@ STATUS_FAILED: str = "failed"
 # ========== СХЕМА БД ==========
 DB_SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS topics (chat_id INTEGER, topic_id INTEGER, topic_name TEXT, is_selected BOOLEAN DEFAULT 0, PRIMARY KEY (chat_id, topic_id));
-CREATE TABLE IF NOT EXISTS files (chat_id INTEGER, topic_id INTEGER, message_id INTEGER, filename TEXT, remote_filename TEXT, force_overwrite INTEGER DEFAULT 0, file_type TEXT, size INTEGER, state INTEGER DEFAULT 5, attempts INTEGER DEFAULT 0, last_error TEXT, file_id TEXT, dc_id INTEGER, timestamp REAL, md5 TEXT, PRIMARY KEY (chat_id, message_id));
+CREATE TABLE IF NOT EXISTS files (chat_id INTEGER, topic_id INTEGER, message_id INTEGER, filename TEXT, remote_filename TEXT, remote_dir TEXT, force_overwrite INTEGER DEFAULT 0, file_type TEXT, size INTEGER, state INTEGER DEFAULT 5, attempts INTEGER DEFAULT 0, last_error TEXT, file_id TEXT, dc_id INTEGER, timestamp REAL, md5 TEXT, PRIMARY KEY (chat_id, message_id));
 CREATE TABLE IF NOT EXISTS chat_names (chat_id INTEGER PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS queue_items (key TEXT PRIMARY KEY, chat_id INTEGER, message_id INTEGER, topic_id INTEGER, filename TEXT, remote_dir TEXT, local_path TEXT, compressed_path TEXT, file_size INTEGER, file_type TEXT, status TEXT DEFAULT 'pending_check', attempts INTEGER DEFAULT 0, max_attempts INTEGER DEFAULT 3, last_error TEXT, last_attempt_time REAL, created_at REAL, updated_at REAL, metadata TEXT, file_info TEXT);
 CREATE TABLE IF NOT EXISTS queue_processing (key TEXT PRIMARY KEY, worker_id INTEGER, worker_type TEXT, started_at REAL, updated_at REAL, FOREIGN KEY (key) REFERENCES queue_items(key) ON DELETE CASCADE);
@@ -386,6 +386,18 @@ class DatabaseManager:
                     "ALTER TABLE files ADD COLUMN force_overwrite INTEGER NOT NULL DEFAULT 0"
                 )
             current_version = 6
+            await self._db.execute(
+                "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('schema_version', ?, ?)",
+                (json.dumps(current_version), time.time())
+            )
+            await self._db.commit()
+
+        if current_version < 7:
+            cursor = await self._db.execute("PRAGMA table_info(files)")
+            columns = {row['name'] for row in await cursor.fetchall()}
+            if 'remote_dir' not in columns:
+                await self._db.execute("ALTER TABLE files ADD COLUMN remote_dir TEXT")
+            current_version = 7
             await self._db.execute(
                 "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('schema_version', ?, ?)",
                 (json.dumps(current_version), time.time())
@@ -932,6 +944,15 @@ class DatabaseManager:
         row = await cursor.fetchone()
         return row['remote_filename'] if row and row['remote_filename'] else None
 
+    async def get_remote_dir(self, chat_id: int, message_id: int) -> Optional[str]:
+        """Возвращает точный каталог объекта на Яндекс.Диске."""
+        cursor = await self.execute(
+            "SELECT remote_dir FROM files WHERE chat_id = ? AND message_id = ?",
+            (chat_id, message_id)
+        )
+        row = await cursor.fetchone()
+        return row['remote_dir'] if row and row['remote_dir'] else None
+
     async def get_file_size(self, chat_id: int, message_id: int) -> Optional[int]:
         """Возвращает исходный размер файла из Telegram-снимка."""
         cursor = await self.execute(
@@ -1335,9 +1356,9 @@ class DatabaseManager:
                         await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (key,))
                     return False
             await db_conn.execute(
-                "UPDATE files SET state = ?, remote_filename = ?, force_overwrite = 0, attempts = 0, last_error = NULL "
+                "UPDATE files SET state = ?, remote_filename = ?, remote_dir = ?, force_overwrite = 0, attempts = 0, last_error = NULL "
                 "WHERE chat_id = ? AND message_id = ?",
-                (state, remote_filename, event['chat_id'], event['message_id'])
+                (state, remote_filename, event.get('remote_dir'), event['chat_id'], event['message_id'])
             )
             await db_conn.execute(
                 "INSERT INTO history (timestamp, chat_id, topic_id, message_id, filename, status, size, "
