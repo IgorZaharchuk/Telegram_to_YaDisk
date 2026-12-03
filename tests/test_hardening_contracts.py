@@ -32,8 +32,15 @@ class HardeningContractTests(unittest.TestCase):
             "API_ID": "123456789",
             "API_HASH": "real-api-hash",
             "YA_DISK_TOKEN": "real-yandex-token",
+            "STRING_SESSION": "real-session-string",
         }
         self.assertTrue(is_env_configured(configured))
+        without_session = {key: value for key, value in configured.items() if key != "STRING_SESSION"}
+        self.assertFalse(is_env_configured(without_session))
+        self.assertTrue(is_env_configured(without_session, session_available=True))
+        self.assertFalse(is_env_configured({
+            **configured, "STRING_SESSION": "ваша_сессия_от_pyro_session_maker"
+        }))
         self.assertFalse(is_env_configured({
             **configured, "YA_DISK_TOKEN": "ваш_яндекс_токен"
         }))

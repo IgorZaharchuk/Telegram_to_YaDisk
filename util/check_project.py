@@ -31,8 +31,10 @@ def print_colored(text: str, color: str = '', bold: bool = False) -> None:
     except Exception:
         print(text)
 
-def is_env_configured(values: dict[str, str]) -> bool:
-    """Check only credentials required by the backup worker; bot access is optional."""
+def is_env_configured(
+    values: dict[str, str], *, session_available: bool = False
+) -> bool:
+    """Check worker credentials and require a usable Telegram session source."""
     required = ("API_ID", "API_HASH", "YA_DISK_TOKEN")
     placeholder_prefixes = (
         "your_", "your-", "change_me", "replace",
@@ -42,6 +44,13 @@ def is_env_configured(values: dict[str, str]) -> bool:
         value = values.get(key, "").strip()
         if not value or value.lower().startswith(placeholder_prefixes):
             return False
+
+    session_string = values.get("STRING_SESSION", "").strip()
+    if not session_available and (
+        not session_string
+        or session_string.lower().startswith(placeholder_prefixes)
+    ):
+        return False
 
     if values["API_ID"] == "12345678":
         return False
@@ -160,9 +169,10 @@ def main() -> None:
                             if '=' in line and not line.lstrip().startswith('#'):
                                 key, value = line.split('=', 1)
                                 values[key.strip()] = value.strip().strip('"').strip("'")
-                        env_values.update(values)
                         bot_configured = is_bot_configured(env_values)
-                        configured = is_env_configured(values)
+                        session_path = Path('downloads/user_session.session')
+                        session_available = session_path.is_file() and session_path.stat().st_size > 0
+                        configured = is_env_configured(env_values, session_available=session_available)
                         if configured:
                             status = f"✅ {file:30} {description:20} ({size:6} bytes) - настроен"
                         else:
