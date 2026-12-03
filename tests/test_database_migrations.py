@@ -102,7 +102,7 @@ class DatabaseSchemaMigrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_valid_current_schema_marker_skips_migration(self):
         manager = DatabaseManager()
-        fake_db = _MigrationDatabase("5")
+        fake_db = _MigrationDatabase("6")
         manager._db = fake_db
 
         await manager._migrate_schema()
