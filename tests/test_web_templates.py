@@ -78,7 +78,11 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("setInterval(refresh, 1000)", source)
         self.assertIn("window.location.reload()", source)
         self.assertIn("}, 4000)", source)
-        self.assertIn("Math.floor(Date.now() / 4000)", source)
+        self.assertIn("blinker.textContent === '🟢' ? '⚪' : '🟢'", source)
+        self.assertIn("blinker.textContent = '🔴'", source)
+        self.assertIn("Связь с сервером работает", source)
+        self.assertIn("Нет ответа от сервера", source)
+        self.assertNotIn("Math.floor(Date.now() / 4000)", source)
 
     def test_chats_page_polls_global_scan_progress_without_reload(self):
         source = (TEMPLATE_DIR / "chats.html").read_text(encoding="utf-8")
