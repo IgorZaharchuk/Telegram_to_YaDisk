@@ -70,12 +70,14 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("JSON.stringify(diskPaths)", source)
         self.assertNotIn('var fp=[{% for f in files %}', source)
 
-    def test_dashboard_updates_dynamic_sections_without_reload(self):
+    def test_dashboard_updates_dynamic_sections_and_restores_refresh_cadence(self):
         source = (TEMPLATE_DIR / "dashboard.html").read_text(encoding="utf-8")
         self.assertIn("renderActive(data.active)", source)
         self.assertIn("renderScan(data.scan_progress)", source)
         self.assertIn("renderChatStats(data.chat_stats)", source)
-        self.assertNotIn("location.reload", source)
+        self.assertIn("setInterval(refresh, 1000)", source)
+        self.assertIn("window.location.reload()", source)
+        self.assertIn("}, 4000)", source)
 
     def test_topic_preview_uses_upload_path_sanitization(self):
         with patch("web.server.YA_BASE_PATH", "/tg_backup"):
