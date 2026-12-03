@@ -59,25 +59,30 @@ class HardeningContractTests(unittest.TestCase):
             "ALLOWED_USERS": "1, 2",
         }))
 
-    def test_session_maker_does_not_stop_client_when_connect_fails(self):
+    def test_session_maker_does_not_close_client_when_connect_fails(self):
         class FakeClient:
             is_connected = False
+            is_initialized = False
+            disconnect = AsyncMock()
+            stop = AsyncMock()
 
             async def connect(self):
                 raise RuntimeError("connection failed")
-
-            stop = AsyncMock()
 
         client = FakeClient()
         with patch("builtins.input", side_effect=["123456789", "api-hash", "+123456789"]):
             with patch("util.pyro_session_maker.Client", return_value=client):
                 with patch("builtins.print"):
                     asyncio.run(create_session())
+        client.disconnect.assert_not_awaited()
         client.stop.assert_not_awaited()
 
-    def test_session_maker_stops_client_after_successful_connect(self):
+    def test_session_maker_disconnects_manually_connected_client(self):
         class FakeClient:
             is_connected = True
+            is_initialized = False
+            disconnect = AsyncMock()
+            stop = AsyncMock()
 
             async def connect(self):
                 return None
@@ -85,7 +90,26 @@ class HardeningContractTests(unittest.TestCase):
             async def send_code(self, phone):
                 raise RuntimeError("send failed")
 
+        client = FakeClient()
+        with patch("builtins.input", side_effect=["123456789", "api-hash", "+123456789"]):
+            with patch("util.pyro_session_maker.Client", return_value=client):
+                with patch("builtins.print"):
+                    asyncio.run(create_session())
+        client.disconnect.assert_awaited_once()
+        client.stop.assert_not_awaited()
+
+    def test_session_maker_stops_initialized_client(self):
+        class FakeClient:
+            is_connected = True
+            is_initialized = True
+            disconnect = AsyncMock()
             stop = AsyncMock()
+
+            async def connect(self):
+                return None
+
+            async def send_code(self, phone):
+                raise RuntimeError("send failed")
 
         client = FakeClient()
         with patch("builtins.input", side_effect=["123456789", "api-hash", "+123456789"]):
@@ -93,6 +117,44 @@ class HardeningContractTests(unittest.TestCase):
                 with patch("builtins.print"):
                     asyncio.run(create_session())
         client.stop.assert_awaited_once()
+        client.disconnect.assert_not_awaited()
+
+    def test_session_maker_fetches_authenticated_user_after_sign_in(self):
+        from types import SimpleNamespace
+
+        user = SimpleNamespace(
+            first_name="Test", last_name="User", username="testuser", id=123
+        )
+
+        class FakeClient:
+            is_connected = True
+            is_initialized = False
+            disconnect = AsyncMock()
+
+            async def connect(self):
+                return None
+
+            async def send_code(self, phone):
+                return SimpleNamespace(phone_code_hash="hash")
+
+            async def sign_in(self, phone, phone_code_hash, code):
+                return None
+
+            async def export_session_string(self):
+                return "session-string"
+
+            async def get_me(self):
+                return user
+
+        client = FakeClient()
+        with patch(
+            "builtins.input",
+            side_effect=["123456789", "api-hash", "+123456789", "12345", "n"],
+        ):
+            with patch("util.pyro_session_maker.Client", return_value=client):
+                with patch("builtins.print"):
+                    asyncio.run(create_session())
+        client.disconnect.assert_awaited_once()
 
     def test_remote_filename_cannot_create_path_components(self):
         safe = PathSanitizer.sanitize('folder\\nested/file.txt')

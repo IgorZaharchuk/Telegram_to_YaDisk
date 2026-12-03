@@ -14,6 +14,22 @@ from pyrogram.errors import (
     SessionPasswordNeeded, FloodWait
 )
 
+async def _get_authorized_user(client):
+    """Fetch the authenticated account after sign-in or 2FA."""
+    return await client.get_me()
+
+
+async def _close_client(client):
+    """Close a manually connected client using the matching Pyrogram lifecycle."""
+    if not client.is_connected:
+        return False
+    if client.is_initialized:
+        await client.stop()
+    else:
+        await client.disconnect()
+    return True
+
+
 async def create_session():
     print("\n" + "="*60)
     print("🔐 Создание STRING_SESSION для Pyrogram")
@@ -118,7 +134,7 @@ async def create_session():
         print("="*60)
         
         # Информация о пользователе
-        me = client.me
+        me = await _get_authorized_user(client)
         print(f"\n👤 Пользователь: {me.first_name or ''} {me.last_name or ''}".strip())
         if me.username:
             print(f"📧 Username: @{me.username}")
@@ -147,8 +163,7 @@ async def create_session():
     except Exception as e:
         print(f"❌ Неожиданная ошибка: {e}")
     finally:
-        if client.is_connected:
-            await client.stop()
+        if await _close_client(client):
             print("\n🔒 Соединение закрыто")
 
 def main():
