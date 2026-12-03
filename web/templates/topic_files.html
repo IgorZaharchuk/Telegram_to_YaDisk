@@ -34,7 +34,7 @@
         {% endfor %}
     </div>
     <div class="filters actions-toolbar">
-        <strong class="actions-icon" title="Действия" aria-label="Действия">⚙️</strong>
+        <strong class="actions-icon" title="Действия" aria-label="Действия">⚡</strong>
         <form method="POST" action="{{ url_for('backup.deselect_all_files', chat_id=chat_id, topic_id=topic_id) }}">
             <input type="hidden" name="type" value="{{ type_filter }}">
             <input type="hidden" name="status" value="{{ status_filter }}">
