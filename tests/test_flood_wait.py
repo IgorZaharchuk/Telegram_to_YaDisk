@@ -233,6 +233,9 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self):
                 self.saved = {}
 
+            async def get_app_state(self, key, default=None):
+                return self.saved.get(key, default)
+
             async def set_app_state(self, key, value):
                 self.saved[key] = value
 
