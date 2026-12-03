@@ -27,7 +27,7 @@ DB_FILE: str = str(
     if _configured_db_path.is_absolute()
     else Path(__file__).resolve().parent / _configured_db_path
 )
-SCHEMA_VERSION: int = 5
+SCHEMA_VERSION: int = 6
 
 # ========== КОНСТАНТЫ СОСТОЯНИЙ ФАЙЛОВ ==========
 STATE_NEW: int = 0
@@ -48,7 +48,7 @@ STATUS_FAILED: str = "failed"
 # ========== СХЕМА БД ==========
 DB_SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS topics (chat_id INTEGER, topic_id INTEGER, topic_name TEXT, is_selected BOOLEAN DEFAULT 0, PRIMARY KEY (chat_id, topic_id));
-CREATE TABLE IF NOT EXISTS files (chat_id INTEGER, topic_id INTEGER, message_id INTEGER, filename TEXT, remote_filename TEXT, file_type TEXT, size INTEGER, state INTEGER DEFAULT 5, attempts INTEGER DEFAULT 0, last_error TEXT, file_id TEXT, dc_id INTEGER, timestamp REAL, md5 TEXT, PRIMARY KEY (chat_id, message_id));
+CREATE TABLE IF NOT EXISTS files (chat_id INTEGER, topic_id INTEGER, message_id INTEGER, filename TEXT, remote_filename TEXT, force_overwrite INTEGER DEFAULT 0, file_type TEXT, size INTEGER, state INTEGER DEFAULT 5, attempts INTEGER DEFAULT 0, last_error TEXT, file_id TEXT, dc_id INTEGER, timestamp REAL, md5 TEXT, PRIMARY KEY (chat_id, message_id));
 CREATE TABLE IF NOT EXISTS chat_names (chat_id INTEGER PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS queue_items (key TEXT PRIMARY KEY, chat_id INTEGER, message_id INTEGER, topic_id INTEGER, filename TEXT, remote_dir TEXT, local_path TEXT, compressed_path TEXT, file_size INTEGER, file_type TEXT, status TEXT DEFAULT 'pending_check', attempts INTEGER DEFAULT 0, max_attempts INTEGER DEFAULT 3, last_error TEXT, last_attempt_time REAL, created_at REAL, updated_at REAL, metadata TEXT, file_info TEXT);
 CREATE TABLE IF NOT EXISTS queue_processing (key TEXT PRIMARY KEY, worker_id INTEGER, worker_type TEXT, started_at REAL, updated_at REAL, FOREIGN KEY (key) REFERENCES queue_items(key) ON DELETE CASCADE);
@@ -378,6 +378,20 @@ class DatabaseManager:
             )
             await self._db.commit()
 
+        if current_version < 6:
+            cursor = await self._db.execute("PRAGMA table_info(files)")
+            columns = {row['name'] for row in await cursor.fetchall()}
+            if 'force_overwrite' not in columns:
+                await self._db.execute(
+                    "ALTER TABLE files ADD COLUMN force_overwrite INTEGER NOT NULL DEFAULT 0"
+                )
+            current_version = 6
+            await self._db.execute(
+                "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('schema_version', ?, ?)",
+                (json.dumps(current_version), time.time())
+            )
+            await self._db.commit()
+
         logger.info(f"✅ Миграция схемы завершена (v{SCHEMA_VERSION})")
     
     async def init(self) -> None:
@@ -668,7 +682,7 @@ class DatabaseManager:
             )
             if terminal_ids:
                 await db.executemany(
-                    "UPDATE files SET md5 = NULL WHERE chat_id = ? AND message_id = ?",
+                    "UPDATE files SET md5 = NULL, force_overwrite = 1 WHERE chat_id = ? AND message_id = ?",
                     [(chat_id, message_id) for message_id in terminal_ids]
                 )
                 await db.executemany(
@@ -700,6 +714,11 @@ class DatabaseManager:
             current: int = row['state']
             if current in (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED):
                 new: int = STATE_SELECTED
+                if current in (STATE_UPLOADED, STATE_SKIPPED):
+                    await db.execute(
+                        "UPDATE files SET force_overwrite = 1 WHERE chat_id = ? AND message_id = ?",
+                        (chat_id, message_id)
+                    )
                 if current in (STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED):
                     key = f"{chat_id}:{message_id}"
                     await db.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
@@ -719,6 +738,10 @@ class DatabaseManager:
                     )
             elif current == STATE_SELECTED:
                 new = STATE_UNLOADED
+                await db.execute(
+                    "UPDATE files SET force_overwrite = 0 WHERE chat_id = ? AND message_id = ?",
+                    (chat_id, message_id)
+                )
             else:
                 return current
             await db.execute("UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?", (new, chat_id, message_id))
@@ -758,7 +781,7 @@ class DatabaseManager:
                 await db.execute("DELETE FROM queue_retry WHERE key=?", (key,))
                 if message_id in terminal_ids:
                     await db.execute(
-                        "UPDATE files SET md5=NULL WHERE chat_id=? AND message_id=?",
+                        "UPDATE files SET md5=NULL, force_overwrite=1 WHERE chat_id=? AND message_id=?",
                         (chat_id, message_id)
                     )
                     await db.execute(
@@ -931,6 +954,14 @@ class DatabaseManager:
             (chat_id, message_id))
         row: Optional[aiosqlite.Row] = await cursor.fetchone()
         return row['state'] if row else None
+
+    async def get_force_overwrite(self, chat_id: int, message_id: int) -> bool:
+        cursor = await self.execute(
+            "SELECT force_overwrite FROM files WHERE chat_id = ? AND message_id = ?",
+            (chat_id, message_id)
+        )
+        row = await cursor.fetchone()
+        return bool(row and row['force_overwrite'])
 
     async def discard_queue_item_if_unselected(
         self, chat_id: int, message_id: int, key: str, worker_id: str
@@ -1304,7 +1335,7 @@ class DatabaseManager:
                         await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (key,))
                     return False
             await db_conn.execute(
-                "UPDATE files SET state = ?, remote_filename = ?, attempts = 0, last_error = NULL "
+                "UPDATE files SET state = ?, remote_filename = ?, force_overwrite = 0, attempts = 0, last_error = NULL "
                 "WHERE chat_id = ? AND message_id = ?",
                 (state, remote_filename, event['chat_id'], event['message_id'])
             )
