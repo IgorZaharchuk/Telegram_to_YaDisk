@@ -650,7 +650,10 @@ class FileProcessor:
                 else item.local_path if item.local_path and os.path.exists(item.local_path)
                 else None
             )
-            exists, size, same_content = await self._remote_file_matches(item, candidate)
+            if item.metadata.get('force_overwrite'):
+                exists, size, same_content = False, 0, False
+            else:
+                exists, size, same_content = await self._remote_file_matches(item, candidate)
             if (
                 not same_content and item.compressed_path and os.path.exists(item.compressed_path)
                 and item.local_path and os.path.exists(item.local_path)
@@ -709,7 +712,13 @@ class FileProcessor:
             local_candidate = (
                 item.local_path if item.local_path and os.path.exists(item.local_path) else None
             )
-            exists, size, same_content = await self._remote_file_matches(item, local_candidate)
+            if item.metadata.get('force_overwrite'):
+                exists, size, same_content = False, 0, False
+            else:
+                if item.metadata.get('force_overwrite'):
+                exists, size, same_content = False, 0, False
+            else:
+                exists, size, same_content = await self._remote_file_matches(item, local_candidate)
             if (
                 not same_content and item.compressed_path and os.path.exists(item.compressed_path)
                 and item.local_path and os.path.exists(item.local_path)
@@ -1027,11 +1036,19 @@ class FileProcessor:
             if await self._discard_if_unselected(item, worker_id):
                 return False
 
+            force_overwrite = bool(item.metadata.get('force_overwrite'))
+            previous_remote_name = (
+                await self.db.get_remote_filename(item.chat_id, item.message_id)
+                if force_overwrite else None
+            )
+            # Only overwrite a precisely recorded remote object. If its name is
+            # unknown, keep the uploader's safe collision handling.
             result = await self.ya.upload(
                 local_path=path,
                 remote_dir=item.remote_dir,
-                filename=item.filename,
+                filename=previous_remote_name or item.filename,
                 check_exists=True,
+                force=bool(force_overwrite and previous_remote_name),
                 progress_callback=up_progress
             )
 
@@ -1855,6 +1872,18 @@ class QueueSystem:
             logger.debug(f"🔄 Файл {filename} уже в очереди")
             return False
         
+        force_overwrite = await self.db.get_force_overwrite(chat_id, message_id)
+
+        # A manually reselected terminal file must be fetched again, not reused
+        # from a previous local/compressed cache.
+        if force_overwrite:
+            for cached_path in (local_path, compressed_path):
+                try:
+                    if os.path.isfile(cached_path) and not os.path.islink(cached_path):
+                        os.unlink(cached_path)
+                except OSError:
+                    logger.warning("Не удалось удалить локальный кэш перед ручной перекачкой: %s", cached_path)
+
         # Проверка 2: уже загружен (смотрим в files, а не queue_items)
         current_state = await self.db.get_file_state(chat_id, message_id)
         if current_state == STATE_UPLOADED:
@@ -1950,6 +1979,8 @@ class QueueSystem:
         )
         if topic_id is not None:
             item.metadata['topic_id'] = topic_id
+        if force_overwrite:
+            item.metadata['force_overwrite'] = True
 
         success = await self.db.add_queue_item({
             'chat_id': item.chat_id, 'message_id': item.message_id,
