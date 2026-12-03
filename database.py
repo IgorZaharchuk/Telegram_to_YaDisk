@@ -382,9 +382,13 @@ class DatabaseManager:
             cursor = await self._db.execute("PRAGMA table_info(files)")
             columns = {row['name'] for row in await cursor.fetchall()}
             if 'force_overwrite' not in columns:
-                await self._db.execute(
-                    "ALTER TABLE files ADD COLUMN force_overwrite INTEGER NOT NULL DEFAULT 0"
-                )
+                try:
+                    await self._db.execute(
+                        "ALTER TABLE files ADD COLUMN force_overwrite INTEGER NOT NULL DEFAULT 0"
+                    )
+                except sqlite3.OperationalError as error:
+                    if "duplicate column name" not in str(error).lower():
+                        raise
             current_version = 6
             await self._db.execute(
                 "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('schema_version', ?, ?)",
@@ -396,7 +400,11 @@ class DatabaseManager:
             cursor = await self._db.execute("PRAGMA table_info(files)")
             columns = {row['name'] for row in await cursor.fetchall()}
             if 'remote_dir' not in columns:
-                await self._db.execute("ALTER TABLE files ADD COLUMN remote_dir TEXT")
+                try:
+                    await self._db.execute("ALTER TABLE files ADD COLUMN remote_dir TEXT")
+                except sqlite3.OperationalError as error:
+                    if "duplicate column name" not in str(error).lower():
+                        raise
             current_version = 7
             await self._db.execute(
                 "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('schema_version', ?, ?)",
