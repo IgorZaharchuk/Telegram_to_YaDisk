@@ -613,5 +613,51 @@ class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+class QueueCleanupSafetyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_session_cleanup_preserves_user_files_and_failed_retry_artifacts(self):
+        import os
+        import tempfile
+        import time
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            unrelated = root / "notes.txt"
+            original = root / "photo.jpg"
+            session = root / "user_session.session"
+            orphan_compressed = root / "orphan.compressed.jpg"
+            queued_compressed = root / "queued.compressed.jpg"
+            failed_compressed = root / "failed.compressed.jpg"
+            stale_part = root / "orphan.part"
+            for path in (
+                unrelated, original, session, orphan_compressed,
+                queued_compressed, failed_compressed, stale_part
+            ):
+                path.write_bytes(b"keep")
+            old_time = time.time() - 7200
+            os.utime(stale_part, (old_time, old_time))
+
+            class FakeDB:
+                async def get_queue_items(self, status=None):
+                    if status == STATUS_FAILED:
+                        return [{"local_path": "", "compressed_path": str(failed_compressed)}]
+                    return [{"local_path": str(original), "compressed_path": str(queued_compressed)}]
+
+            queue = QueueSystem.__new__(QueueSystem)
+            queue.download_dir = directory
+            queue.db = FakeDB()
+
+            await queue.cleanup_all_downloads(force=True)
+
+            self.assertTrue(unrelated.exists())
+            self.assertTrue(original.exists())
+            self.assertTrue(session.exists())
+            self.assertFalse(orphan_compressed.exists())
+            self.assertTrue(queued_compressed.exists())
+            self.assertTrue(failed_compressed.exists())
+            self.assertFalse(stale_part.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
+

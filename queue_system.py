@@ -18,6 +18,8 @@ from typing import Optional, Dict, List, Any, Set, Callable, Tuple
 from enum import Enum
 from pathlib import Path
 
+from file_cleanup import cleanup_temp_files
+
 from database import (
     DatabaseManager, get_db,
     STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
@@ -2278,23 +2280,28 @@ class QueueSystem:
         return self.session_uploaded
 
     async def cleanup_all_downloads(self, force: bool = False) -> None:
-        """Очищает папку downloads."""
-        if not os.path.exists(self.download_dir):
+        """Очищает только временные артефакты, не удаляя пользовательские файлы."""
+        if not os.path.isdir(self.download_dir):
             return
 
-        logger.info("🧹 Очистка папки downloads...")
-        download_path = Path(self.download_dir)
+        # Failed queue entries can be retried manually, so their compressed
+        # artifacts must survive the end-of-session cleanup as well.
+        queued_items = await self.db.get_queue_items()
+        failed_items = await self.db.get_queue_items(status=STATUS_FAILED)
+        protected_paths = {
+            path
+            for item in (*queued_items, *failed_items)
+            for path in (item.get('local_path'), item.get('compressed_path'))
+            if path
+        }
 
-        for item in download_path.iterdir():
-            if item.name.endswith('.session') or item.name.endswith('.session-journal'):
-                continue
-
-            try:
-                if item.is_dir():
-                    shutil.rmtree(item)
-                else:
-                    item.unlink()
-            except Exception as e:
-                logger.warning(f"⚠️ Не удалось удалить {item.name}: {e}")
-
-        logger.info("✅ Очистка завершена")
+        deleted = cleanup_temp_files(
+            self.download_dir,
+            protected_paths,
+            base_dir=Path(__file__).resolve().parent
+        )
+        logger.info(
+            "🧹 Очистка временных файлов завершена: удалено %s, "
+            "пользовательские и исходные файлы сохранены",
+            deleted
+        )
