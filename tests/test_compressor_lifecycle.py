@@ -7,6 +7,22 @@ from unittest.mock import AsyncMock, Mock, patch
 from compressor import Compressor, FFmpegRunner
 
 
+class FFmpegCommandTests(unittest.TestCase):
+    def test_x265_parameters_are_before_output_file(self):
+        compressor = Compressor({
+            "use_cpulimit": False,
+            "low_priority": False,
+            "video_threads": 2,
+        })
+        command = compressor._build_ffmpeg_cmd(
+            "/tmp/input.mp4", "/tmp/output.mp4"
+        )
+        self.assertLess(
+            command.index("-x265-params"),
+            command.index("/tmp/output.mp4"),
+        )
+
+
 class FFmpegRunnerLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_process_created_after_shutdown_is_killed_and_rejected(self):
         runner = FFmpegRunner()

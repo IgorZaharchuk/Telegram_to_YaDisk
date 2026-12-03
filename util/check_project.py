@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
+MIN_PYTHON_VERSION = (3, 10)
+
 # Цвета для красивого вывода (опционально)
 GREEN = '\033[92m'
 RED = '\033[91m'
@@ -205,7 +207,7 @@ def main() -> None:
         else:
             print("  ℹ️ telegram_bot пропущен: BOT_TOKEN/ALLOWED_USERS не настроены (необязательно)")
 
-        if sys.version_info < (3, 10):
+        if sys.version_info < MIN_PYTHON_VERSION:
             print(f"  ❌ Требуется Python 3.10+, текущая версия {sys.version.split()[0]}")
             all_ok = False
         for module, description in modules:
@@ -270,7 +272,7 @@ def main() -> None:
         # =========================================================
         print_colored("\n🐍 СОВМЕСТИМОСТЬ PYTHON:", YELLOW, bold=True)
         
-        required_version = (3, 8)
+        required_version = MIN_PYTHON_VERSION
         current_version = sys.version_info[:2]
         if current_version >= required_version:
             print(f"  ✅ Python {current_version[0]}.{current_version[1]} (требуется {required_version[0]}.{required_version[1]}+)")

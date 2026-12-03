@@ -770,11 +770,12 @@ class Compressor:
             'ffmpeg', '-y', '-nostdin', '-i', input_path,
             '-c:v', 'libx265', '-preset', self.video_preset, '-crf', str(self.video_crf),
             '-threads', str(self.video_threads), '-c:a', 'copy',
-            '-movflags', '+faststart', '-pix_fmt', 'yuv420p', '-progress', 'pipe:2', output_path])
+            '-movflags', '+faststart', '-pix_fmt', 'yuv420p'])
         
         if self.video_threads > 1:
             cmd.extend(['-x265-params', f'frame-threads={min(self.video_threads, 3)}:slice-threads=1:no-wpp=1'])
         
+        cmd.extend(['-progress', 'pipe:2', output_path])
         return cmd
     
     async def compress_video(self, file_path: str, progress_callback: Optional[Callable] = None) -> CompressionResult:

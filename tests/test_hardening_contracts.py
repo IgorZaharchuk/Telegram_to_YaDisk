@@ -6,13 +6,26 @@ from pathlib import Path
 
 from yandex_uploader import PathSanitizer
 from web import server
-from util.check_project import is_env_configured, is_bot_configured
+from util.check_project import MIN_PYTHON_VERSION, is_env_configured, is_bot_configured
 from util.pyro_session_maker import create_session
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class HardeningContractTests(unittest.TestCase):
+    def test_project_python_minimum_is_consistent(self):
+        self.assertEqual(MIN_PYTHON_VERSION, (3, 10))
+
+    def test_validation_workflow_avoids_duplicate_push_and_pr_runs(self):
+        workflow = (ROOT / ".github/workflows/python-validation.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "  push:\\n    branches:\\n      - main\\n  pull_request:\\n    branches:\\n      - main",
+            workflow,
+        )
+        self.assertIn("group: python-validation-${{ github.event.pull_request.number || github.ref }}", workflow)
+        self.assertIn("cancel-in-progress: true", workflow)
+        self.assertNotIn('      - "**"', workflow)
+
     def test_project_config_check_allows_optional_bot_and_rejects_sample_values(self):
         configured = {
             "API_ID": "123456789",
