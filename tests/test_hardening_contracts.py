@@ -19,6 +19,14 @@ class HardeningContractTests(unittest.TestCase):
     def test_project_python_minimum_is_consistent(self):
         self.assertEqual(MIN_PYTHON_VERSION, (3, 10))
 
+    def test_scheduler_uses_database_always_on_policy_for_empty_windows(self):
+        source = (ROOT / "telegram_bot.py").read_text(encoding="utf-8")
+        start = source.index("async def schedule_manager(")
+        end = source.index("\n\nasync def start(", start)
+        scheduler = source[start:end]
+        self.assertIn("should_run: bool = await db.should_run_now()", scheduler)
+        self.assertNotIn("if not windows:", scheduler)
+
     def test_validation_workflow_avoids_duplicate_push_and_pr_runs(self):
         workflow = (ROOT / ".github/workflows/python-validation.yml").read_text(encoding="utf-8")
         lines = workflow.splitlines()
