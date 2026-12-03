@@ -639,7 +639,7 @@ class QueueCleanupSafetyTests(unittest.IsolatedAsyncioTestCase):
 
             class FakeDB:
                 async def get_queue_items(self, status=None):
-                    if status == STATUS_FAILED:
+                    if status is not None:
                         return [{"local_path": "", "compressed_path": str(failed_compressed)}]
                     return [{"local_path": str(original), "compressed_path": str(queued_compressed)}]
 
