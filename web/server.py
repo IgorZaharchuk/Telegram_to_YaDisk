@@ -29,6 +29,7 @@ from flask import Flask, abort, render_template, request, redirect, url_for, Blu
 
 app = Flask(__name__, static_folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates/static'), static_url_path='/backup/static')
 backup_bp = Blueprint('backup', __name__, url_prefix='/backup')
+logger = app.logger
 
 
 @app.before_request
@@ -90,8 +91,8 @@ def find_disk_path(chat_name, topic_name=None, filename=None):
                     if item_name == db_name or item_name == chat_name:
                         chat_path = item['path']
                         break
-    except:
-        pass
+    except (requests.RequestException, ValueError, TypeError, KeyError) as error:
+        app.logger.warning("Не удалось найти чат на Яндекс.Диске: %s", error)
     
     if not chat_path or not topic_name:
         return chat_path
@@ -99,7 +100,12 @@ def find_disk_path(chat_name, topic_name=None, filename=None):
     # Ищем тему внутри чата
     topic_path = None
     try:
-        r = requests.get(f'https://cloud-api.yandex.net/v1/disk/resources?path={chat_path}&limit=200', headers=headers, timeout=10)
+        r = requests.get(
+            'https://cloud-api.yandex.net/v1/disk/resources',
+            params={'path': chat_path, 'limit': 200},
+            headers=headers,
+            timeout=10
+        )
         if r.status_code == 200:
             for item in r.json().get('_embedded', {}).get('items', []):
                 if item['type'] == 'dir':
@@ -108,8 +114,8 @@ def find_disk_path(chat_name, topic_name=None, filename=None):
                     if item_name == db_name or item_name == topic_name:
                         topic_path = item['path']
                         break
-    except:
-        pass
+    except (requests.RequestException, ValueError, TypeError, KeyError) as error:
+        app.logger.warning("Не удалось найти тему на Яндекс.Диске: %s", error)
     
     if not topic_path or not filename:
         return topic_path
@@ -738,7 +744,7 @@ def settings():
         for row in c.execute("SELECT key, value FROM settings"):
             try:
                 settings_dict[row['key']] = json.loads(row['value'])
-            except:
+            except (TypeError, ValueError):
                 settings_dict[row['key']] = row['value']
         raw_windows = settings_dict.get('windows', [])
         windows = [
@@ -749,8 +755,10 @@ def settings():
         ] if isinstance(raw_windows, list) else []
         raw_auto = settings_dict.get('auto_backup_enabled', False)
         auto = raw_auto if isinstance(raw_auto, bool) else str(raw_auto).lower() in ('1', 'true', 'yes', 'on')
-    except: pass
-    conn.close()
+    except sqlite3.Error:
+        app.logger.exception("Не удалось загрузить настройки веб-панели")
+    finally:
+        conn.close()
     return render_template('settings.html',
         windows=windows, auto=auto, settings=settings_dict)
 
@@ -1496,8 +1504,15 @@ def yadisk_browse():
         elif r.status_code == 404:
             error = f"Путь не найден: {path}"
         return render_template("yadisk.html", error=error, files=[], path=path, backup_root=root)
-    except Exception as e:
-        return render_template("yadisk.html", error=f"Ошибка подключения: {str(e)}", files=[], path=path, backup_root=root)
+    except Exception:
+        app.logger.exception("Не удалось загрузить содержимое Яндекс.Диска")
+        return render_template(
+            "yadisk.html",
+            error="Не удалось подключиться к Яндекс.Диску",
+            files=[],
+            path=path,
+            backup_root=root
+        )
 
 # Кэш прямых ссылок (путь -> (url, expires))
 _disk_link_cache = {}
