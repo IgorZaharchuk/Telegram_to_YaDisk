@@ -185,6 +185,15 @@ def get_db():
                 "ALTER TABLE files ADD COLUMN force_overwrite INTEGER NOT NULL DEFAULT 0"
             )
             conn.commit()
+            columns.add("force_overwrite")
+        except sqlite3.OperationalError as error:
+            if "duplicate column name" not in str(error).lower():
+                conn.close()
+                raise
+    if columns and "remote_dir" not in columns:
+        try:
+            conn.execute("ALTER TABLE files ADD COLUMN remote_dir TEXT")
+            conn.commit()
         except sqlite3.OperationalError as error:
             if "duplicate column name" not in str(error).lower():
                 conn.close()
