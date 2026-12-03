@@ -343,6 +343,11 @@ def api_status():
     for row in c.execute("SELECT cs.*, cn.name FROM chat_stats cs LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id ORDER BY cs.uploaded DESC LIMIT 10"):
         chat_stats.append(dict(row))
     
+    chat_overview = [dict(row) for row in c.execute(
+        "SELECT cs.chat_id, cn.name, cs.total, cs.uploaded, cs.errors, cs.compressed, cs.uploaded_bytes, cs.total_bytes "
+        "FROM chat_stats cs LEFT JOIN chat_names cn ON cs.chat_id=cn.chat_id"
+    )]
+
     conn.close()
     # Cache system metrics before reading procfs or disk metadata.
     global _sys_cache
@@ -402,7 +407,7 @@ def api_status():
         'sys_err_count': sys_err_count,
         'scan_progress': scan_progress,
         'chat_stats': chat_stats,
-        'chat_overview': [dict(row) for row in c.execute("SELECT cs.chat_id, cn.name, cs.total, cs.uploaded, cs.errors, cs.compressed, cs.uploaded_bytes, cs.total_bytes FROM chat_stats cs LEFT JOIN chat_names cn ON cs.chat_id=cn.chat_id")],
+        'chat_overview': chat_overview,
         'system': sys_data
     })
 
