@@ -655,7 +655,8 @@ class FileProcessor:
             else:
                 exists, size, same_content = await self._remote_file_matches(item, candidate)
             if (
-                not same_content and item.compressed_path and os.path.exists(item.compressed_path)
+                not item.metadata.get('force_overwrite')
+                and not same_content and item.compressed_path and os.path.exists(item.compressed_path)
                 and item.local_path and os.path.exists(item.local_path)
                 and candidate != item.local_path
             ):
@@ -720,7 +721,8 @@ class FileProcessor:
             else:
                 exists, size, same_content = await self._remote_file_matches(item, local_candidate)
             if (
-                not same_content and item.compressed_path and os.path.exists(item.compressed_path)
+                not item.metadata.get('force_overwrite')
+                and not same_content and item.compressed_path and os.path.exists(item.compressed_path)
                 and item.local_path and os.path.exists(item.local_path)
                 and local_candidate != item.local_path
             ):
@@ -1874,16 +1876,6 @@ class QueueSystem:
         
         force_overwrite = await self.db.get_force_overwrite(chat_id, message_id)
 
-        # A manually reselected terminal file must be fetched again, not reused
-        # from a previous local/compressed cache.
-        if force_overwrite:
-            for cached_path in (local_path, compressed_path):
-                try:
-                    if os.path.isfile(cached_path) and not os.path.islink(cached_path):
-                        os.unlink(cached_path)
-                except OSError:
-                    logger.warning("Не удалось удалить локальный кэш перед ручной перекачкой: %s", cached_path)
-
         # Проверка 2: уже загружен (смотрим в files, а не queue_items)
         current_state = await self.db.get_file_state(chat_id, message_id)
         if current_state == STATE_UPLOADED:
@@ -1898,6 +1890,16 @@ class QueueSystem:
         compressed_path = build_compressed_path(
             self.download_dir, chat_name, topic_name, filename, message_id, chat_id
         )
+
+        # A manually reselected terminal file must be fetched again, not reused
+        # from a previous local/compressed cache.
+        if force_overwrite:
+            for cached_path in (local_path, compressed_path):
+                try:
+                    if os.path.isfile(cached_path) and not os.path.islink(cached_path):
+                        os.unlink(cached_path)
+                except OSError:
+                    logger.warning("Не удалось удалить локальный кэш перед ручной перекачкой: %s", cached_path)
 
         file_size = 0
         if file_info:
