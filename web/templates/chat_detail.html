@@ -7,7 +7,7 @@
 </head>
 <body>
 {% include "_nav.html" %}
-<div class="container" id="chat-detail" data-status-url="{{ url_for('backup.chat_status', chat_id=chat_id) }}">
+<div class="container" id="chat-detail" data-chat-id="{{ chat_id }}" data-status-url="{{ url_for('backup.chat_status', chat_id=chat_id) }}">
     <div class="flex">
         <h1>📁 {{ name }} <small>(ID: {{ chat_id }})</small></h1>
         <a href="{{ url_for('backup.chats') }}" class="btn btn-blue">◀ Назад</a>
@@ -37,10 +37,10 @@
 
         <div id="scan-status" aria-live="polite">
             {% if scan and not scan.completed %}
-            <strong>🔄 Сканирование:</strong>
+            <strong id="scan-heading">🔄 Сканирование:</strong>
             <span id="scan-topic">{{ scan.current_topic or name }}</span>
             <span>📊 Найдено: <strong id="scan-found">{{ scan.files_found or 0 }}</strong></span>
-            <div class="progress-bar"><div class="progress-fill download" id="scan-progress-fill" style="width:{{ scan.percent or 0 }}%"></div></div>
+            <div class="progress-bar" id="scan-progress-bar"><div class="progress-fill download" id="scan-progress-fill" style="width:{{ scan.percent or 0 }}%"></div></div>
             <span id="scan-percent">{{ "%.0f"|format(scan.percent or 0) }}%</span>
             {% else %}
             <span id="scan-idle">Сканирование не выполняется</span>
@@ -125,7 +125,9 @@
         const fill = document.getElementById('scan-progress-fill');
         const percent = document.getElementById('scan-percent');
         const bar = document.getElementById('scan-progress-bar');
+        const heading = document.getElementById('scan-heading');
         if (idle) idle.hidden = !!active;
+        if (heading) heading.hidden = !active;
         if (topic) {
             topic.hidden = !active;
             topic.textContent = scan.current_topic || scan.chat_name || {{ name|tojson }};
@@ -139,18 +141,6 @@
         if (percent) {
             percent.hidden = !active;
             percent.textContent = (Number(scan.percent) || 0).toFixed(0) + '%';
-        }
-        const status = document.getElementById('scan-status');
-        if (status && active) {
-            if (!topic.previousElementSibling || topic.previousElementSibling.id !== 'scan-heading') {
-                const heading = document.createElement('strong');
-                heading.id = 'scan-heading';
-                heading.textContent = '🔄 Сканирование: ';
-                status.insertBefore(heading, topic);
-            }
-        } else {
-            const heading = document.getElementById('scan-heading');
-            if (heading) heading.remove();
         }
     }
     function renderTopics(topics) {
@@ -174,8 +164,8 @@
             const actions = document.createElement('td');
             const form = document.createElement('form');
             form.method = 'POST';
-            form.action = '/backup/chat/' + encodeURIComponent(root.dataset.chatId || '') +
-                '/topic/' + encodeURIComponent(topic.topic_id) +
+            form.action = '/backup/topic/' + encodeURIComponent(root.dataset.chatId || '') +
+                '/' + encodeURIComponent(topic.topic_id) +
                 (topic.is_selected ? '/deselect' : '/select');
             const button = document.createElement('button');
             button.className = 'btn ' + (topic.is_selected ? 'btn-gray' : 'btn-green');
