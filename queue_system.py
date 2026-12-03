@@ -472,7 +472,8 @@ class FileProcessor:
                 'message_id': item.message_id, 'filename': filename, 'size': size,
                 'compressed_size': compressed_size, 'stage': event_type,
                 'details': {'reason': reason} if reason else {},
-                'chat_name': chat_name, 'topic_name': topic_name
+                'chat_name': chat_name, 'topic_name': topic_name,
+                'remote_dir': item.remote_dir
             }, event_type
         )
     # -------------------------------------------------------------------------
@@ -947,6 +948,16 @@ class FileProcessor:
             await self.qs._update_item(item, FileStatus.PENDING_UPLOAD, worker_id=worker_id)
             return True
 
+    async def _manual_overwrite_target(self, item: QueueItem) -> Tuple[Optional[str], Optional[str]]:
+        """Разрешает overwrite только по сохранённому полному адресу объекта."""
+        if not item.metadata.get('force_overwrite'):
+            return None, None
+        remote_name = await self.db.get_remote_filename(item.chat_id, item.message_id)
+        remote_dir = await self.db.get_remote_dir(item.chat_id, item.message_id)
+        if not remote_name or not remote_dir:
+            return None, None
+        return remote_dir, remote_name
+
     async def upload(self, item: QueueItem, worker_id: str) -> bool:
         """Загружает файл на Яндекс.Диск с предварительной валидацией."""
         try:
@@ -1053,19 +1064,15 @@ class FileProcessor:
             if await self._discard_if_unselected(item, worker_id):
                 return False
 
-            force_overwrite = bool(item.metadata.get('force_overwrite'))
-            previous_remote_name = (
-                await self.db.get_remote_filename(item.chat_id, item.message_id)
-                if force_overwrite else None
-            )
-            # Only overwrite a precisely recorded remote object. If its name is
-            # unknown, keep the uploader's safe collision handling.
+            previous_remote_dir, previous_remote_name = await self._manual_overwrite_target(item)
+            # Never force an overwrite in a renamed chat/topic directory.
+            # Missing legacy path metadata falls back to collision-safe naming.
             result = await self.ya.upload(
                 local_path=path,
-                remote_dir=item.remote_dir,
+                remote_dir=previous_remote_dir or item.remote_dir,
                 filename=previous_remote_name or item.filename,
                 check_exists=True,
-                force=bool(force_overwrite and previous_remote_name),
+                force=bool(previous_remote_dir and previous_remote_name),
                 progress_callback=up_progress
             )
 
