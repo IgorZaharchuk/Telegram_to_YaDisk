@@ -118,6 +118,13 @@ class HardeningContractTests(unittest.TestCase):
 
     def test_optional_bot_module_is_checked_only_with_valid_credentials(self):
         self.assertFalse(is_bot_configured({}))
+        for placeholder in (
+            "ваш_токен_бота_от_BotFather", "your_bot_token_here", "replace_me",
+        ):
+            self.assertFalse(is_bot_configured({
+                "BOT_TOKEN": placeholder,
+                "ALLOWED_USERS": "1, 2",
+            }))
         self.assertFalse(is_bot_configured({
             "BOT_TOKEN": "123456:test-token",
             "ALLOWED_USERS": "",

@@ -69,7 +69,11 @@ def is_bot_configured(values: dict[str, str]) -> bool:
     """Return whether the optional Telegram bot has usable startup credentials."""
     token = values.get("BOT_TOKEN", "").strip()
     raw_users = values.get("ALLOWED_USERS", "").strip()
-    if not token or not raw_users:
+    placeholder_prefixes = (
+        "your_", "your-", "change_me", "replace",
+        "ваш_", "ваша_", "ваш-", "ваша-",
+    )
+    if not token or token.lower().startswith(placeholder_prefixes) or not raw_users:
         return False
     try:
         user_ids = [int(value.strip()) for value in raw_users.split(",") if value.strip()]
