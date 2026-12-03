@@ -265,7 +265,8 @@ async function refresh() {
     }
 }
 refresh();
-setInterval(refresh, 3000);
+setInterval(refresh, 1000);
+setInterval(function () { window.location.reload(); }, 4000);
 </script>
 </body>
 </html>
