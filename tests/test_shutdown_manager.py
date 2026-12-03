@@ -3,7 +3,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from types import SimpleNamespace
 
 import main as main_module
@@ -60,7 +60,10 @@ class StartupCancellationTests(unittest.IsolatedAsyncioTestCase):
             disconnect=AsyncMock(),
         )
         yandex = SimpleNamespace(connect=AsyncMock(return_value=False))
-        backoff = SimpleNamespace(wait=AsyncMock(side_effect=asyncio.CancelledError))
+        backoff = SimpleNamespace(
+            wait=AsyncMock(side_effect=asyncio.CancelledError),
+            reset=Mock(),
+        )
 
         with patch.object(main_module, "ExponentialBackoff", return_value=backoff):
             with self.assertRaises(asyncio.CancelledError):
