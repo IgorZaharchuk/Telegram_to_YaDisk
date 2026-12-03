@@ -47,7 +47,10 @@ class AtomicCompletionTests(unittest.IsolatedAsyncioTestCase):
         self.connection.execute("INSERT INTO queue_items VALUES ('1:2')")
         self.connection.execute("INSERT INTO queue_retry VALUES ('1:2')")
         self.connection.execute("INSERT INTO active_progress VALUES ('1:2')")
-        self.connection.execute("INSERT INTO files VALUES (1, 2, 1, NULL, 0, NULL)")
+        self.connection.execute(
+            "INSERT INTO files (chat_id, message_id, state, remote_filename, force_overwrite, attempts, last_error) "
+            "VALUES (1, 2, 1, NULL, 0, 0, NULL)"
+        )
 
     async def asyncTearDown(self):
         self.connection.close()
