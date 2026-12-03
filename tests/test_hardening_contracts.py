@@ -143,8 +143,7 @@ class HardeningContractTests(unittest.TestCase):
             async def export_session_string(self):
                 return "session-string"
 
-            async def get_me(self):
-                return user
+            get_me = AsyncMock(return_value=user)
 
         client = FakeClient()
         with patch(
@@ -154,6 +153,7 @@ class HardeningContractTests(unittest.TestCase):
             with patch("util.pyro_session_maker.Client", return_value=client):
                 with patch("builtins.print"):
                     asyncio.run(create_session())
+        client.get_me.assert_awaited_once()
         client.disconnect.assert_awaited_once()
 
     def test_remote_filename_cannot_create_path_components(self):
