@@ -21,8 +21,8 @@ a{color:var(--blue);text-decoration:none}
 a:hover{text-decoration:underline}
 button,input,select{font:inherit;max-width:100%}
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-nav{position:relative;z-index:2;display:flex;flex-wrap:wrap;gap:4px;padding:5px 8px;background:var(--panel)}
-nav a{padding:7px 8px;border-radius:4px;color:#a8b2d1;font-size:12px;font-weight:700;white-space:nowrap}
+nav{position:relative;z-index:2;display:flex;flex-wrap:wrap;gap:1px;padding:0 2px;background:var(--panel)}
+nav a{padding:3px 1px 1px;border-radius:4px;color:#a8b2d1;font-size:9px;font-weight:700;white-space:nowrap}
 nav a:hover,nav a.active{background:var(--border);color:#e94560;text-decoration:none}
 .container{width:100%;max-width:900px;margin:4px auto;padding:3px 0}
 h1,h2,h3{color:var(--heading);font-weight:800;line-height:1.25}
@@ -123,8 +123,8 @@ a .btn,a.btn{text-decoration:none}
 @media(max-width:600px){
     body{font-size:12px}
     .container{margin:4px auto;padding:3px 0}
-    nav{gap:2px;padding:3px 4px}
-    nav a{padding:6px 5px;font-size:11px}
+    nav{gap:1px;padding:0 2px}
+    nav a{padding:3px 1px 1px;font-size:9px}
     h1{font-size:14px}h2{font-size:14px}h3{font-size:13px}
     .cards{grid-template-columns:repeat(5,minmax(0,1fr));gap:2px}
     .card{padding:4px}
@@ -156,7 +156,7 @@ a .btn,a.btn{text-decoration:none}
 }
 @media(min-width:1200px){
     .container{max-width:900px}
-    nav a{padding:8px 10px;font-size:13px}
+    nav a{padding:6px 8px;font-size:14px}
     table{font-size:13px}
     th{font-size:12px}
 }
