@@ -265,20 +265,27 @@ async def _init_components() -> Optional[Tuple[DatabaseManager, TelegramDownload
         return None
 
     db: DatabaseManager = await get_db()
-    download_dir: str = await db.get_download_dir()
-    os.makedirs(download_dir, exist_ok=True)
+    try:
+        download_dir: str = await db.get_download_dir()
+        os.makedirs(download_dir, exist_ok=True)
 
-    file_types: Dict[str, List[str]] = await db.get_file_types()
+        file_types: Dict[str, List[str]] = await db.get_file_types()
 
-    tg: TelegramDownloader = TelegramDownloader({
-        'api_id': api_id, 'api_hash': api_hash, 'session_string': session_string,
-        'session_file': 'user_session', 'download_dir': download_dir,
-        **await db.get_telegram_client_settings(), 'file_types': file_types})
+        tg: TelegramDownloader = TelegramDownloader({
+            'api_id': api_id, 'api_hash': api_hash, 'session_string': session_string,
+            'session_file': 'user_session', 'download_dir': download_dir,
+            **await db.get_telegram_client_settings(), 'file_types': file_types})
 
-    ya: YandexUploader = YandexUploader({'token': ya_token, **await db.get_upload_settings()})
-    comp: Compressor = Compressor({**await db.get_compression_settings(), 'file_types': file_types})
-    
-    return db, tg, ya, comp
+        ya: YandexUploader = YandexUploader({'token': ya_token, **await db.get_upload_settings()})
+        comp: Compressor = Compressor({**await db.get_compression_settings(), 'file_types': file_types})
+
+        return db, tg, ya, comp
+    except BaseException:
+        try:
+            await db.close()
+        except Exception:
+            logger.exception("Не удалось закрыть БД после ошибки инициализации компонентов")
+        raise
 
 
 async def _connect_services(tg: TelegramDownloader, ya: YandexUploader) -> bool:
@@ -311,7 +318,11 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, lambda s=sig: signal_handler(s, None))
 
-    components: Optional[Tuple] = await _init_components()
+    try:
+        components: Optional[Tuple] = await _init_components()
+    except BaseException:
+        remove_pid()
+        raise
     if not components:
         remove_pid()
         return 1
