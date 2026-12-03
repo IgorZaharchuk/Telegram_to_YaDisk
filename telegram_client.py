@@ -633,13 +633,15 @@ class TelegramDownloader:
         return self._topics_cache[chat_id].get(topic_id)
 
     def get_topic_id_from_message(self, message: Message) -> Optional[int]:
-        """Извлекает ID темы из сообщения."""
+        """Извлекает ID темы, предпочитая корневое сообщение forum thread."""
         if not message:
             return None
-        if hasattr(message, 'reply_to_top_id') and message.reply_to_top_id:
-            return message.reply_to_top_id
-        if hasattr(message, 'reply_to_message_id') and message.reply_to_message_id:
-            return message.reply_to_message_id
+        top_message_id = getattr(message, 'reply_to_top_message_id', None)
+        if top_message_id:
+            return top_message_id
+        reply_message_id = getattr(message, 'reply_to_message_id', None)
+        if reply_message_id:
+            return reply_message_id
         return 0
 
     # ========================================================================

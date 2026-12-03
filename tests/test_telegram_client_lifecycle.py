@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from telegram_client import SimpleAdaptiveDownloader, TelegramDownloader
@@ -62,6 +63,33 @@ class TelegramClientLifecycleTests(unittest.IsolatedAsyncioTestCase):
         old_client.stop.assert_awaited_once()
         new_client.start.assert_awaited_once()
         self.assertIs(downloader.client, new_client)
+
+
+
+class TelegramTopicIdTests(unittest.TestCase):
+    def setUp(self):
+        self.downloader = TelegramDownloader({"api_id": 1, "api_hash": "test"})
+
+    def test_forum_root_id_takes_precedence_over_direct_reply_id(self):
+        message = SimpleNamespace(
+            reply_to_top_message_id=120,
+            reply_to_message_id=145,
+        )
+        self.assertEqual(self.downloader.get_topic_id_from_message(message), 120)
+
+    def test_direct_reply_id_is_used_when_no_forum_root_is_available(self):
+        message = SimpleNamespace(
+            reply_to_top_message_id=None,
+            reply_to_message_id=145,
+        )
+        self.assertEqual(self.downloader.get_topic_id_from_message(message), 145)
+
+    def test_message_without_reply_is_in_general_topic(self):
+        message = SimpleNamespace(
+            reply_to_top_message_id=None,
+            reply_to_message_id=None,
+        )
+        self.assertEqual(self.downloader.get_topic_id_from_message(message), 0)
 
 
 if __name__ == "__main__":
