@@ -169,7 +169,7 @@ class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
             INSERT INTO queue_retry VALUES ('10:101'), ('10:102'), ('10:201');
         """)
         await connection.commit()
-        manager = DatabaseManager.__new__(DatabaseManager)
+        manager = object.__new__(DatabaseManager)
         manager._write_lock = asyncio.Lock()
         manager.get_connection = AsyncMock(return_value=connection)
         try:
