@@ -244,7 +244,9 @@ async function refresh() {
         if (statusDot) statusDot.className = 'status-dot ' + (data.running ? 'running' : 'stopped');
         const blinker = document.getElementById('blinker');
         if (blinker) {
-            blinker.textContent = blinker.textContent === '🟢' ? '⚪' : '🟢';
+            blinker.textContent = '🟢';
+            blinker.style.transition = 'opacity 0.15s ease';
+            blinker.style.opacity = blinker.style.opacity === '0.35' ? '1' : '0.35';
             blinker.title = 'Связь с сервером работает';
         }
         const heartbeat = document.getElementById('heartbeat-age');
@@ -265,6 +267,7 @@ async function refresh() {
         const blinker = document.getElementById('blinker');
         if (blinker) {
             blinker.textContent = '🔴';
+            blinker.style.opacity = '1';
             blinker.title = 'Нет ответа от сервера';
         }
         console.warn('Не удалось обновить состояние дашборда:', error);
