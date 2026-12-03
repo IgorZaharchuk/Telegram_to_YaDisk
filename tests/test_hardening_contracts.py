@@ -90,6 +90,24 @@ class HardeningContractTests(unittest.TestCase):
                 download_dir / "user_session.session",
             )
 
+    def test_local_session_path_rejects_non_object_paths_setting(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            db_path = root / "backup.db"
+            connection = sqlite3.connect(db_path)
+            connection.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
+            connection.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?)",
+                ("paths", json.dumps([])),
+            )
+            connection.commit()
+            connection.close()
+
+            self.assertEqual(
+                get_local_session_path(root, db_path),
+                root / ".invalid-session-path",
+            )
+
     def test_optional_bot_module_is_checked_only_with_valid_credentials(self):
         self.assertFalse(is_bot_configured({}))
         self.assertFalse(is_bot_configured({

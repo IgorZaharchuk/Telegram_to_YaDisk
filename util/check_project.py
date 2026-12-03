@@ -95,6 +95,8 @@ def get_local_session_path(project_root: Path, db_path: Path | None = None) -> P
                 connection.close()
             if row and row[0]:
                 settings = json.loads(row[0])
+                if not isinstance(settings, dict):
+                    raise ValueError("Invalid paths setting")
                 configured_dir = settings.get("download_dir", "downloads")
                 if not isinstance(configured_dir, str) or not configured_dir.strip():
                     raise ValueError("Invalid configured download directory")
