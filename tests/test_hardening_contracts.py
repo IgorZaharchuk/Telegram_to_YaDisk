@@ -241,18 +241,24 @@ class HardeningContractTests(unittest.TestCase):
         self.assertNotIn('\\', safe)
 
     def test_yandex_browser_is_confined_to_configured_backup_root(self):
-        previous = server.YA_BASE_PATH
-        server.YA_BASE_PATH = '/private-backups'
-        try:
-            self.assertTrue(server._is_within_backup_disk_path('/private-backups'))
-            self.assertTrue(server._is_within_backup_disk_path('/private-backups/chat/topic'))
-            self.assertFalse(server._is_within_backup_disk_path('/private'))
-            self.assertFalse(server._is_within_backup_disk_path('/private-backups-elsewhere'))
-            self.assertFalse(server._is_within_backup_disk_path('/private-backups/../private'))
-            response = server.app.test_client().get('/backup/yadisk?path=%2Fprivate')
-            self.assertEqual(response.status_code, 400)
-        finally:
-            server.YA_BASE_PATH = previous
+        previous_base_path = server.YA_BASE_PATH
+        previous_db_path = server.DB_PATH
+        with tempfile.TemporaryDirectory() as temp_dir:
+            # Isolate the test from a real production DB that may define
+            # upload.base_path and intentionally override YA_BASE_PATH.
+            server.DB_PATH = str(Path(temp_dir) / "backup.db")
+            server.YA_BASE_PATH = '/private-backups'
+            try:
+                self.assertTrue(server._is_within_backup_disk_path('/private-backups'))
+                self.assertTrue(server._is_within_backup_disk_path('/private-backups/chat/topic'))
+                self.assertFalse(server._is_within_backup_disk_path('/private'))
+                self.assertFalse(server._is_within_backup_disk_path('/private-backups-elsewhere'))
+                self.assertFalse(server._is_within_backup_disk_path('/private-backups/../private'))
+                response = server.app.test_client().get('/backup/yadisk?path=%2Fprivate')
+                self.assertEqual(response.status_code, 400)
+            finally:
+                server.YA_BASE_PATH = previous_base_path
+                server.DB_PATH = previous_db_path
 
     def test_compact_file_callbacks_stay_below_telegram_limit(self):
         payloads = [
