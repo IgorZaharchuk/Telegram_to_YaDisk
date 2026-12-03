@@ -145,7 +145,7 @@ atexit.register(remove_pid)
 
 class ExponentialBackoff:
     """Экспоненциальная задержка для повторных попыток."""
-    
+
     def __init__(self, base_delay: float = 1.0, max_delay: float = 60.0, max_retries: int = 5) -> None:
         """Инициализирует backoff."""
         self.base_delay: float = base_delay
@@ -171,7 +171,7 @@ class ExponentialBackoff:
 
 class ShutdownManager:
     """Управляет graceful shutdown."""
-    
+
     def __init__(self) -> None:
         """Инициализирует менеджер."""
         self.shutdown: bool = False
@@ -303,14 +303,14 @@ async def _connect_services(tg: TelegramDownloader, ya: YandexUploader) -> bool:
             if not await backoff.wait():
                 logger.error("❌ Не удалось подключиться к Telegram")
                 return False
-        
+
         backoff.reset()
         while not await ya.connect():
             if not await backoff.wait():
                 logger.error("❌ Не удалось подключиться к Яндекс.Диску")
                 await tg.disconnect()
                 return False
-        
+
         logger.info("✅ Все сервисы подключены")
         return True
     except asyncio.CancelledError:
@@ -343,9 +343,9 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
     if not components:
         remove_pid()
         return 1
-    
+
     db, tg, ya, comp = components
-    
+
     try:
         services_connected = await _connect_services(tg, ya)
     except BaseException:
@@ -459,7 +459,7 @@ def main() -> int:
     else:
         logger.error(f"❌ Файл .env не найден в {env_path}")
         return 1
-    
+
     parser: argparse.ArgumentParser = argparse.ArgumentParser(description='Telegram Backup')
     parser.add_argument('--scan-only', action='store_true', help='Только сканирование')
     parser.add_argument('--full-scan', action='store_true', help='Полное сканирование')
