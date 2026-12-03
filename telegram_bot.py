@@ -2427,6 +2427,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if user is None or user.id not in ALLOWED_USERS:
         return
 
+    _cancel_pending_text_input(context.user_data)
     try:
         await _bot_state.cancel_watcher_task(f"menu_{user.id}")
         await _bot_state.pop_msg(user.id)

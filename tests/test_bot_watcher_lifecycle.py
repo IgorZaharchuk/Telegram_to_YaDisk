@@ -3,12 +3,13 @@ import os
 import signal
 import unittest
 from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
 
 # telegram_bot validates these values during import; tests never start polling.
 os.environ.setdefault("BOT_TOKEN", "123456:test-token")
 os.environ.setdefault("ALLOWED_USERS", "1")
 
-from telegram_bot import MenuRenderer, _bot_state, _shutdown, schedule_manager
+from telegram_bot import MenuRenderer, _bot_state, _shutdown, schedule_manager, start
 
 
 class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
@@ -275,6 +276,29 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
         user_data = {"unrelated": "preserve"}
         self.assertFalse(_cancel_pending_text_input(user_data))
         self.assertEqual(user_data, {"unrelated": "preserve"})
+
+    async def test_start_command_cancels_pending_text_input(self):
+        user_data = {
+            "state": "add_window_end",
+            "window_start": "09:30",
+            "current_edit_id": 123,
+            "unrelated": "preserve",
+        }
+        update = SimpleNamespace(effective_user=SimpleNamespace(id=1))
+        context = SimpleNamespace(user_data=user_data, bot=object())
+
+        with (
+            patch("telegram_bot._bot_state.cancel_watcher_task", new=AsyncMock()),
+            patch("telegram_bot._bot_state.pop_msg", new=AsyncMock()),
+            patch("telegram_bot.show_main", new=AsyncMock()) as show_main,
+        ):
+            await start(update, context)
+
+        self.assertNotIn("state", user_data)
+        self.assertNotIn("window_start", user_data)
+        self.assertNotIn("current_edit_id", user_data)
+        self.assertEqual(user_data["unrelated"], "preserve")
+        show_main.assert_awaited_once_with(1, context.bot)
 
 if __name__ == "__main__":
     unittest.main()
