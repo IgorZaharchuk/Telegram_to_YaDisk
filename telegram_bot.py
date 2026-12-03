@@ -1778,6 +1778,14 @@ async def handle_errors_clear(uid: int, bot: Any, edit_id: Optional[int] = None,
     await show_stats(uid, bot, edit_id)
 
 
+def _scan_progress_complete(scan_progress: dict, chat_id: Optional[int] = None) -> bool:
+    """Проверяет завершение конкретного чата; пустой/устаревший прогресс не завершает скан."""
+    if chat_id is None:
+        return False
+    chat_scan = scan_progress.get(str(chat_id), {})
+    return bool(chat_scan) and chat_scan.get('completed', False)
+
+
 async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Обновляет кэш чата."""
     if is_backup_running():
@@ -1786,6 +1794,7 @@ async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Option
     db: DatabaseManager = await get_db()
     status: dict = await get_cached_bot_status(db)
     name: str = status.get('chat_names', {}).get(str(chat_id), f"Chat {chat_id}")
+    await db.clear_scan_progress()
     subprocess.Popen([sys.executable, "main.py", "--scan-only", "--full-scan", f"--chat-id={chat_id}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     await asyncio.sleep(1)
     await show_chat_manage(uid, bot, chat_id, edit_id)
@@ -1795,8 +1804,7 @@ async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Option
         for _ in range(120):
             await asyncio.sleep(5)
             sp = await db.get_scan_progress()
-            chat_scan = sp.get(str(chat_id), {})
-            if chat_scan.get('completed', True) or not is_backup_running():
+            if _scan_progress_complete(sp, chat_id) or not is_backup_running():
                 break
             renderer = MenuRenderer(bot, uid)
             text, kb = await renderer._render_chat_manage(chat_id=chat_id)
@@ -1817,6 +1825,8 @@ async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = 
     if is_backup_running():
         await send_temp_message(bot, uid, "⚠️ Сначала остановите backup или текущее сканирование")
         return
+    db: DatabaseManager = await get_db()
+    await db.clear_scan_progress()
     subprocess.Popen([sys.executable, "main.py", "--scan-only", "--full-scan"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     await asyncio.sleep(1)
     await show_chats(uid, bot, edit_id)
@@ -1826,7 +1836,9 @@ async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = 
         for _ in range(120):
             await asyncio.sleep(5)
             sp = await db.get_scan_progress()
-            if all(d.get('completed', False) for d in sp.values()) or not is_backup_running():
+            # Progress is per-chat: a completed first chat does not mean
+            # the full multi-chat scan has finished. Wait for the process.
+            if not is_backup_running():
                 break
             renderer = MenuRenderer(bot, uid)
             text, kb = await renderer._render_chats()
