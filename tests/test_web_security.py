@@ -66,6 +66,7 @@ class WebSecurityTests(unittest.TestCase):
                         topic_id INTEGER NOT NULL,
                         state INTEGER NOT NULL,
                         md5 TEXT,
+                        force_overwrite INTEGER NOT NULL DEFAULT 0,
                         PRIMARY KEY (chat_id, message_id)
                     );
                     CREATE TABLE queue_items (
@@ -82,7 +83,7 @@ class WebSecurityTests(unittest.TestCase):
                     );
                     CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
                     INSERT INTO topics VALUES (123, 7, 0);
-                    INSERT INTO files VALUES
+                    INSERT INTO files (chat_id, message_id, topic_id, state, md5) VALUES
                         (123, 456, 7, 2, 'uploaded-md5'),
                         (123, 789, 7, 3, 'skipped-md5');
                     INSERT INTO queue_items VALUES
@@ -139,6 +140,7 @@ class WebSecurityTests(unittest.TestCase):
                         chat_id INTEGER NOT NULL,
                         message_id INTEGER NOT NULL,
                         state INTEGER NOT NULL,
+                        force_overwrite INTEGER NOT NULL DEFAULT 0,
                         PRIMARY KEY (chat_id, message_id)
                     );
                     CREATE TABLE queue_items (
