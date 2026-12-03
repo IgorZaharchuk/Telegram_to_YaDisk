@@ -179,32 +179,39 @@ class ShutdownManager:
         self._components: Dict[str, Any] = {}
         self._event: asyncio.Event = asyncio.Event()
         self._complete_event: asyncio.Event = asyncio.Event()
+        self._shutdown_task: Optional[asyncio.Task] = None
 
     def set_components(self, **components: Any) -> None:
         """Устанавливает компоненты для остановки."""
         self._components = components
 
     async def request(self, reason: str = "") -> None:
-        """Запрашивает завершение."""
-        if self._shutting_down:
-            await self._complete_event.wait()
+        """Запрашивает завершение и присоединяется к единой задаче очистки."""
+        if self._shutdown_task is not None:
+            await asyncio.shield(self._shutdown_task)
             return
+
         self.shutdown = True
         logger.info(f"🛑 Запрошено завершение: {reason}")
         self._event.set()
 
         # A signal may arrive while startup is still constructing components.
-        # Keep the request pending so main_async can complete shutdown after
-        # registering them instead of permanently marking an empty shutdown done.
+        # Keep the request pending until main_async registers every component.
         if not self._components:
             logger.info("⏳ Остановка отложена до регистрации компонентов")
             return
 
         self._shutting_down = True
+        self._shutdown_task = asyncio.create_task(
+            self._run_shutdown(reason),
+            name="tg2ya-graceful-shutdown",
+        )
+        # Shield the cleanup task: cancelling the signal-handler/requester
+        # must not cancel resource cleanup halfway through.
+        await asyncio.shield(self._shutdown_task)
 
-        # A failure in one component must not prevent the remaining services
-        # from being closed. In particular, keep Telegram/Yandex cleanup running
-        # even if a worker pool or FFmpeg shutdown has already failed.
+    async def _run_shutdown(self, reason: str) -> None:
+        """Останавливает все компоненты независимо от отмены вызывающей задачи."""
         shutdown_steps = (
             ('queue_system', 'stop'),
             ('comp', 'shutdown'),
