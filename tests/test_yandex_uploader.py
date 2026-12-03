@@ -124,6 +124,34 @@ class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(size, 123)
         self.assertTrue(matches)
 
+    async def test_manual_overwrite_requires_the_original_remote_directory(self):
+        processor = FileProcessor.__new__(FileProcessor)
+        processor.db = SimpleNamespace(
+            get_remote_filename=AsyncMock(return_value="archive__abc.zip"),
+            get_remote_dir=AsyncMock(return_value="/backup/old-chat/old-topic"),
+        )
+        item = SimpleNamespace(
+            chat_id=10, message_id=20, metadata={"force_overwrite": True}
+        )
+
+        target = await processor._manual_overwrite_target(item)
+
+        self.assertEqual(target, ("/backup/old-chat/old-topic", "archive__abc.zip"))
+
+    async def test_manual_overwrite_without_saved_directory_is_not_forced(self):
+        processor = FileProcessor.__new__(FileProcessor)
+        processor.db = SimpleNamespace(
+            get_remote_filename=AsyncMock(return_value="archive.zip"),
+            get_remote_dir=AsyncMock(return_value=None),
+        )
+        item = SimpleNamespace(
+            chat_id=10, message_id=20, metadata={"force_overwrite": True}
+        )
+
+        target = await processor._manual_overwrite_target(item)
+
+        self.assertEqual(target, (None, None))
+
     async def test_progress_reader_awaits_async_callbacks(self):
         calls = []
 
