@@ -649,8 +649,9 @@ class TelegramDownloader:
         reply_message_id = getattr(message, 'reply_to_message_id', None)
         if reply_message_id and reply_message_id in topic_roots:
             return reply_message_id
-        if message.id in topic_roots:
-            return message.id
+        message_id = getattr(message, "id", None)
+        if message_id is not None and message_id in topic_roots:
+            return message_id
         if reply_message_id:
             return reply_message_id
         return 0
@@ -741,7 +742,10 @@ class TelegramDownloader:
                 # код может использовать его для удаления отсутствующих файлов.
                 raise
 
-        self._scan_max_ids[chat_id] = max_seen_id
+        scan_max_ids = getattr(self, "_scan_max_ids", None)
+        if scan_max_ids is None:
+            scan_max_ids = self._scan_max_ids = {}
+        scan_max_ids[chat_id] = max_seen_id
         logger.info(f"✅ Поиск завершён. Найдено {len(files)} файлов в чате {chat_name}")
         
         if progress_callback:
