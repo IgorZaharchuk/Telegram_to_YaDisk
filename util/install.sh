@@ -131,13 +131,53 @@ clone_repository() {
     fi
     
     print_warning "git clone не сработал (проверьте интернет), скачиваю ZIP..."
-    wget -q https://github.com/IgorZaharchuk/Telegram_to_YaDisk/archive/refs/heads/main.zip -O /tmp/tg.zip || {
+
+    # Never merge an archive into an existing installation or unrelated directory.
+    if [[ -e "$INSTALL_DIR" || -L "$INSTALL_DIR" ]]; then
+        print_error "Каталог $INSTALL_DIR уже существует; ZIP не будет распакован поверх него."
+        exit 1
+    fi
+
+    local INSTALL_PARENT STAGING_DIR ZIP_FILE EXTRACTED_DIR
+    INSTALL_PARENT="$(dirname "$INSTALL_DIR")"
+    mkdir -p "$INSTALL_PARENT"
+    STAGING_DIR="$(mktemp -d "$INSTALL_PARENT/.tg2ya-install.XXXXXX")"
+    ZIP_FILE="$(mktemp "${TMPDIR:-/tmp}/tg2ya.XXXXXX.zip")"
+
+    if ! wget -q https://github.com/IgorZaharchuk/Telegram_to_YaDisk/archive/refs/heads/main.zip -O "$ZIP_FILE"; then
+        rm -rf -- "$STAGING_DIR"
+        rm -f -- "$ZIP_FILE"
         print_error "Не удалось скачать ZIP. Проверьте интернет-соединение."
         exit 1
-    }
-    unzip -q /tmp/tg.zip -d "$HOME"
-    mv "$HOME/Telegram_to_YaDisk-main" "$INSTALL_DIR"
-    rm /tmp/tg.zip
+    fi
+
+    if ! unzip -q "$ZIP_FILE" -d "$STAGING_DIR"; then
+        rm -rf -- "$STAGING_DIR"
+        rm -f -- "$ZIP_FILE"
+        print_error "Не удалось распаковать ZIP-архив."
+        exit 1
+    fi
+
+    EXTRACTED_DIR="$STAGING_DIR/Telegram_to_YaDisk-main"
+    if [[ ! -d "$EXTRACTED_DIR" ]]; then
+        rm -rf -- "$STAGING_DIR"
+        rm -f -- "$ZIP_FILE"
+        print_error "В ZIP-архиве не найдена папка проекта."
+        exit 1
+    fi
+
+    # -T prevents treating INSTALL_DIR as a parent; -n prevents replacing a
+    # directory that appeared after the initial existence check.
+    mv -Tn -- "$EXTRACTED_DIR" "$INSTALL_DIR"
+    if [[ -e "$EXTRACTED_DIR" ]]; then
+        rm -rf -- "$STAGING_DIR"
+        rm -f -- "$ZIP_FILE"
+        print_error "Каталог установки появился во время распаковки; существующие файлы не изменены."
+        exit 1
+    fi
+
+    rm -rf -- "$STAGING_DIR"
+    rm -f -- "$ZIP_FILE"
     print_success "ZIP распакован"
 }
 

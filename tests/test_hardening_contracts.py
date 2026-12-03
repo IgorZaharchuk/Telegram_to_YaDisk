@@ -196,6 +196,14 @@ class HardeningContractTests(unittest.TestCase):
         self.assertNotIn('pgrep -f', script)
         self.assertIn('pull --ff-only', script)
 
+    def test_zip_installer_uses_isolated_staging_and_never_merges_existing_target(self):
+        script = (ROOT / 'util/install.sh').read_text(encoding='utf-8')
+        self.assertIn('mktemp -d "$INSTALL_PARENT/.tg2ya-install.XXXXXX"', script)
+        self.assertIn('unzip -q "$ZIP_FILE" -d "$STAGING_DIR"', script)
+        self.assertIn('mv -Tn -- "$EXTRACTED_DIR" "$INSTALL_DIR"', script)
+        self.assertIn('[[ -e "$INSTALL_DIR" || -L "$INSTALL_DIR" ]]', script)
+        self.assertNotIn('unzip -q /tmp/tg.zip -d "$HOME"', script)
+
     def test_web_setup_does_not_overwrite_proxy_auth_or_tls(self):
         script = (ROOT / 'util/setup_web.sh').read_text(encoding='utf-8')
         for forbidden in ('htpasswd -bc', '/etc/nginx/sites-available/', 'openssl req', 'rm -f /etc/nginx/sites-enabled/default'):
