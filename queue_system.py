@@ -643,7 +643,22 @@ class FileProcessor:
                 return False
 
             await self._ensure_message_scoped_paths(item)
-            
+            if item.metadata.get('force_overwrite'):
+                for cached_path in (item.local_path, item.compressed_path):
+                    try:
+                        if cached_path and os.path.isfile(cached_path) and not os.path.islink(cached_path):
+                            os.unlink(cached_path)
+                    except OSError:
+                        logger.warning(
+                            "Не удалось удалить локальный кэш перед ручной перекачкой: %s",
+                            cached_path
+                        )
+                item.local_path = ""
+                item.compressed_path = ""
+                await self.db.update_queue_item_paths(
+                    item.key, local_path="", compressed_path=""
+                )
+
             chat_name, topic_name = await self._get_names(item)
             candidate = (
                 item.compressed_path if item.compressed_path and os.path.exists(item.compressed_path)
