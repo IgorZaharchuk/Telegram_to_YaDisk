@@ -23,7 +23,7 @@
                 <button class="btn btn-blue">🔄 Сканировать все чаты</button>
             </form>
         </div>
-        <div id="all-scan-status" aria-live="polite">Сканирование не выполняется</div>
+        <div id="all-scan-status" aria-live="polite"></div>
         <div id="all-scan-items"></div>
         <small id="chats-live-status">Автообновление каждые 2 секунды</small>
     </div>
@@ -41,7 +41,7 @@
             <span class="tag tag-blue">📂 Тем: {{ chat.topics_count }}</span>
         </p>
         <div class="chat-scan" aria-live="polite">
-            <span class="chat-scan-label">Сканирование не выполняется</span>
+            <span class="chat-scan-label"></span>
             <div class="progress-bar" hidden><div class="progress-fill download" style="width:0%"></div></div>
             <small class="chat-scan-details"></small>
         </div>
@@ -65,7 +65,7 @@
         const ids = Object.keys(scans);
         const all = document.getElementById('all-scan-status');
         const items = document.getElementById('all-scan-items');
-        all.textContent = ids.length ? 'Активно сканируется чатов: ' + ids.length : 'Сканирование не выполняется';
+        all.textContent = ids.length ? 'Активно сканируется чатов: ' + ids.length : '';
         items.replaceChildren();
         ids.forEach(function (id) {
             const scan = scans[id] || {};
@@ -103,7 +103,7 @@
                 details.textContent = (Number(scan.percent) || 0).toFixed(0) +
                     '% · Найдено: ' + (Number(scan.files_found) || 0);
             } else {
-                label.textContent = 'Сканирование не выполняется';
+                label.textContent = '';
                 bar.hidden = true;
                 details.textContent = '';
             }
