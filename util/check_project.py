@@ -7,6 +7,8 @@
 import importlib
 import sys
 import os
+import json
+import sqlite3
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -74,6 +76,34 @@ def is_bot_configured(values: dict[str, str]) -> bool:
     except ValueError:
         return False
     return bool(user_ids) and all(user_id > 0 for user_id in user_ids)
+
+def get_local_session_path(project_root: Path, db_path: Path | None = None) -> Path:
+    """Resolve Pyrogram's SQLite session path using the configured download directory."""
+    if db_path is None:
+        from database import DB_FILE
+        db_path = Path(DB_FILE)
+
+    download_dir = Path("downloads")
+    if db_path.is_file():
+        try:
+            connection = sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True)
+            try:
+                row = connection.execute(
+                    "SELECT value FROM settings WHERE key = 'paths'"
+                ).fetchone()
+            finally:
+                connection.close()
+            if row and row[0]:
+                settings = json.loads(row[0])
+                configured_dir = settings.get("download_dir", "downloads")
+                if not isinstance(configured_dir, str) or not configured_dir.strip():
+                    raise ValueError("Invalid configured download directory")
+                download_dir = Path(configured_dir).expanduser()
+        except (sqlite3.Error, ValueError, TypeError, json.JSONDecodeError):
+            return project_root / ".invalid-session-path"
+    if not download_dir.is_absolute():
+        download_dir = project_root / download_dir
+    return download_dir / "user_session.session"
 
 
 def main() -> None:
@@ -170,7 +200,7 @@ def main() -> None:
                                 key, value = line.split('=', 1)
                                 values[key.strip()] = value.strip().strip('"').strip("'")
                         bot_configured = is_bot_configured(env_values)
-                        session_path = Path('downloads/user_session.session')
+                        session_path = get_local_session_path(project_root)
                         session_available = session_path.is_file() and session_path.stat().st_size > 0
                         configured = is_env_configured(env_values, session_available=session_available)
                         if configured:

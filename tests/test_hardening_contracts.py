@@ -1,12 +1,15 @@
 import asyncio
 import subprocess
 import unittest
+import json
+import sqlite3
+import tempfile
 from unittest.mock import AsyncMock, patch
 from pathlib import Path
 
 from yandex_uploader import PathSanitizer
 from web import server
-from util.check_project import MIN_PYTHON_VERSION, is_env_configured, is_bot_configured
+from util.check_project import MIN_PYTHON_VERSION, is_env_configured, is_bot_configured, get_local_session_path
 from util.pyro_session_maker import create_session
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +53,42 @@ class HardeningContractTests(unittest.TestCase):
         self.assertFalse(is_env_configured({
             **configured, "API_HASH": "a1b2c3d4e5f6g7h8i9j0"
         }))
+
+    def test_local_session_path_uses_database_download_directory(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            db_path = root / "backup.db"
+            connection = sqlite3.connect(db_path)
+            connection.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
+            connection.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?)",
+                ("paths", json.dumps({"download_dir": "archive/downloads"})),
+            )
+            connection.commit()
+            connection.close()
+            expected = root / "archive/downloads/user_session.session"
+            self.assertEqual(get_local_session_path(root, db_path), expected)
+            expected.parent.mkdir(parents=True)
+            expected.touch()
+            self.assertTrue(expected.is_file())
+
+    def test_local_session_path_supports_absolute_download_directory(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            download_dir = root / "custom"
+            db_path = root / "backup.db"
+            connection = sqlite3.connect(db_path)
+            connection.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
+            connection.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?)",
+                ("paths", json.dumps({"download_dir": str(download_dir)})),
+            )
+            connection.commit()
+            connection.close()
+            self.assertEqual(
+                get_local_session_path(root, db_path),
+                download_dir / "user_session.session",
+            )
 
     def test_optional_bot_module_is_checked_only_with_valid_credentials(self):
         self.assertFalse(is_bot_configured({}))
