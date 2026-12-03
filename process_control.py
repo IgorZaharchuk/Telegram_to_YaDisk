@@ -133,7 +133,10 @@ def find_owned_script_process(
             continue
     return None
 
-def get_owned_main_pid(pid_file: str | os.PathLike[str], script: str) -> Optional[int]:
+def get_owned_main_identity(
+    pid_file: str | os.PathLike[str], script: str
+) -> Optional[tuple[int, float]]:
+    """Return the validated PID and creation time for one owned main.py process."""
     record = _read_record(pid_file)
     if not record:
         return None
@@ -146,11 +149,20 @@ def get_owned_main_pid(pid_file: str | os.PathLike[str], script: str) -> Optiona
     recorded_script = record.get("script")
     if recorded_script and Path(recorded_script).resolve() != Path(script).resolve():
         return None
-    return pid
+    try:
+        return pid, psutil.Process(pid).create_time()
+    except (psutil.NoSuchProcess, psutil.ZombieProcess, ProcessLookupError, OSError):
+        return None
+
+
+def get_owned_main_pid(pid_file: str | os.PathLike[str], script: str) -> Optional[int]:
+    identity = get_owned_main_identity(pid_file, script)
+    return identity[0] if identity else None
 
 
 def signal_owned_main(
-    pid_file: str | os.PathLike[str], script: str, sig: int
+    pid_file: str | os.PathLike[str], script: str, sig: int,
+    expected_identity: Optional[tuple[int, float]] = None,
 ) -> bool:
     record = _read_record(pid_file)
     if not record:
@@ -161,6 +173,16 @@ def signal_owned_main(
         return False
     if pid <= 1 or not _matches_main(pid, script, record.get("start_time")):
         return False
+    if expected_identity is not None:
+        expected_pid, expected_start = expected_identity
+        if pid != expected_pid:
+            return False
+        try:
+            current_start = psutil.Process(pid).create_time()
+        except (psutil.NoSuchProcess, psutil.ZombieProcess, ProcessLookupError, OSError):
+            return False
+        if abs(current_start - float(expected_start)) > 0.02:
+            return False
 
     # pidfd pins the process identity and avoids signalling a reused PID.
     pidfd_open = getattr(os, "pidfd_open", None)

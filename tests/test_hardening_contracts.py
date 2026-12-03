@@ -124,6 +124,9 @@ class HardeningContractTests(unittest.TestCase):
         script = (ROOT / 'util/setup_web.sh').read_text(encoding='utf-8')
         for forbidden in ('htpasswd -bc', '/etc/nginx/sites-available/', 'openssl req', 'rm -f /etc/nginx/sites-enabled/default'):
             self.assertNotIn(forbidden, script)
+        self.assertIn('python3 -m venv', script)
+        self.assertIn('pip install -r "$PROJECT_DIR/requirements.txt"', script)
+        self.assertNotIn('pip install --user', script)
 
     def test_controls_template_uses_shared_css(self):
         controls = (ROOT / 'web/templates/controls.html').read_text(encoding='utf-8')

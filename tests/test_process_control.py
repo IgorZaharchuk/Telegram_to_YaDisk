@@ -42,6 +42,27 @@ class ProcessControlTests(unittest.TestCase):
             self.assertTrue(process_control.remove_pid_file(path, os.getpid()))
             self.assertFalse(path.exists())
 
+    def test_signal_escalation_rejects_a_replacement_process_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "backup.pid"
+            process_control.write_pid_file(path, os.getpid(), __file__)
+            process = mock.Mock()
+            process.create_time.return_value = 123.0
+            with (
+                mock.patch.object(process_control, "_matches_main", return_value=True),
+                mock.patch.object(process_control.psutil, "Process", return_value=process),
+            ):
+                identity = process_control.get_owned_main_identity(path, __file__)
+                self.assertEqual(identity, (os.getpid(), 123.0))
+                self.assertFalse(process_control.signal_owned_main(
+                    path, __file__, 15,
+                    expected_identity=(os.getpid() + 1, identity[1])
+                ))
+                self.assertFalse(process_control.signal_owned_main(
+                    path, __file__, 15,
+                    expected_identity=(os.getpid(), identity[1] + 10)
+                ))
+
     def test_pid_file_cannot_be_removed_by_another_pid(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "backup.pid"

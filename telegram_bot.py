@@ -41,7 +41,7 @@ from telegram.ext import (
 from aiolimiter import AsyncLimiter
 from dotenv import load_dotenv
 
-from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
+from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
 from file_cleanup import cleanup_temp_files
 
 # Load the project environment before database.py resolves the shared DB path.
@@ -1703,13 +1703,18 @@ async def handle_force_kill(uid: int, bot: Any, edit_id: Optional[int] = None, c
 async def handle_force_kill_confirm(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Подтверждает принудительное завершение только проверенного main.py."""
     script = Path(__file__).with_name("main.py")
-    if not signal_owned_main(PID_FILE, script, signal.SIGTERM):
+    identity = get_owned_main_identity(PID_FILE, script)
+    if identity is None or not signal_owned_main(
+        PID_FILE, script, signal.SIGTERM, expected_identity=identity
+    ):
         await send_temp_message(bot, uid, "⚠️ Процесс main.py уже завершён или не принадлежит проекту")
         await show_main(uid, bot, edit_id)
         return
     await send_temp_message(bot, uid, "🛑 Отправлен SIGTERM, ожидаю завершения")
     await asyncio.sleep(3)
-    if signal_owned_main(PID_FILE, script, signal.SIGKILL):
+    if signal_owned_main(
+        PID_FILE, script, signal.SIGKILL, expected_identity=identity
+    ):
         await send_temp_message(bot, uid, "💀 SIGKILL отправлен проверенному процессу")
     else:
         await send_temp_message(bot, uid, "✅ Процесс завершён штатно")
@@ -2361,12 +2366,17 @@ async def schedule_manager(app: Application) -> None:
             else:
                 was_launched = _launched_this_window
                 _launched_this_window = False
-                if was_launched and is_backup_running():
+                if was_launched:
                     logger.info("🕐 Остановка бэкапа (выход из окна)")
                     script = Path(__file__).with_name("main.py")
-                    if signal_owned_main(PID_FILE, script, signal.SIGTERM):
+                    identity = get_owned_main_identity(PID_FILE, script)
+                    if identity and signal_owned_main(
+                        PID_FILE, script, signal.SIGTERM, expected_identity=identity
+                    ):
                         await asyncio.sleep(2)
-                        signal_owned_main(PID_FILE, script, signal.SIGKILL)
+                        signal_owned_main(
+                            PID_FILE, script, signal.SIGKILL, expected_identity=identity
+                        )
                         invalidate_bot_status_cache()
             await asyncio.sleep(check_interval)
         except asyncio.CancelledError:

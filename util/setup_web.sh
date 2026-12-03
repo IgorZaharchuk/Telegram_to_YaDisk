@@ -7,11 +7,11 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
 
 echo "Установка зависимостей веб-панели..."
-if [[ -x "$PROJECT_DIR/venv/bin/python" ]]; then
-    "$PROJECT_DIR/venv/bin/python" -m pip install flask gunicorn python-dotenv requests
-else
-    python3 -m pip install --user flask gunicorn python-dotenv requests
+if [[ ! -x "$PROJECT_DIR/venv/bin/python" ]]; then
+    python3 -m venv "$PROJECT_DIR/venv"
 fi
+"$PROJECT_DIR/venv/bin/python" -m pip install --upgrade pip
+"$PROJECT_DIR/venv/bin/python" -m pip install -r "$PROJECT_DIR/requirements.txt"
 
 echo
 echo "Зависимости установлены."
