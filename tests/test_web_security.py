@@ -287,7 +287,7 @@ class WebSecurityTests(unittest.TestCase):
                     );
                     CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
                     CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, errors INTEGER DEFAULT 0);
-                    INSERT INTO files VALUES
+                    INSERT INTO files (chat_id, message_id, topic_id, state, md5) VALUES
                         (123, 10, 7, 0, NULL),
                         (123, 20, 7, 1, NULL),
                         (123, 30, 7, 4, NULL),
