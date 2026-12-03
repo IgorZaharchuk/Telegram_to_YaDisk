@@ -467,6 +467,10 @@ class YandexUploader:
                 exists, remote_size, remote_md5 = await self.file_exists(
                     remote_dir, safe_filename
                 )
+                if exists and remote_size == 0:
+                    # An empty collision candidate is corrupt, not a valid
+                    # file to preserve. Replace it just like an empty original.
+                    overwrite_existing = True
 
                 if exists and remote_size > 0:
                     if remote_md5 and remote_md5.lower() == local_md5.lower():
@@ -486,6 +490,8 @@ class YandexUploader:
                     exists, remote_size, remote_md5 = await self.file_exists(
                         remote_dir, safe_filename
                     )
+                    if exists and remote_size == 0:
+                        overwrite_existing = True
                     if exists and remote_size > 0:
                         if remote_md5 and remote_md5.lower() == local_md5.lower():
                             self.stats['skipped_exists'] += 1

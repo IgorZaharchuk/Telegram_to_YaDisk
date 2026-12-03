@@ -243,6 +243,55 @@ class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(uploader._do_upload.await_args.args[1].endswith("/" + expected_name))
         self.assertFalse(uploader._do_upload.await_args.kwargs["overwrite"])
 
+    async def test_empty_hash_collision_candidates_are_overwritten(self):
+        content = b"content"
+        local_md5 = hashlib.md5(content).hexdigest()
+        first_candidate = f"archive__{local_md5[:12]}.zip"
+        full_candidate = f"archive__{local_md5}.zip"
+
+        scenarios = (
+            (
+                "short-hash candidate",
+                [(True, len(content), "0" * 32), (True, 0, None),
+                 (True, len(content), local_md5)],
+                first_candidate,
+            ),
+            (
+                "full-hash candidate",
+                [(True, len(content), "0" * 32),
+                 (True, len(content), "1" * 32), (True, 0, None),
+                 (True, len(content), local_md5)],
+                full_candidate,
+            ),
+        )
+
+        for label, responses, expected_name in scenarios:
+            with self.subTest(candidate=label):
+                uploader = YandexUploader.__new__(YandexUploader)
+                uploader.stats = {
+                    "total_uploads": 0, "successful_uploads": 0,
+                    "failed_uploads": 0, "skipped_exists": 0, "total_bytes": 0,
+                }
+                uploader.check_space = AsyncMock(
+                    return_value=(True, 10_000_000, 10_000_000)
+                )
+                uploader.ensure_path = AsyncMock(return_value=True)
+                uploader._do_upload = AsyncMock()
+                uploader.file_exists = AsyncMock(side_effect=responses)
+
+                with tempfile.NamedTemporaryFile(suffix=".zip") as local_file:
+                    local_file.write(content)
+                    local_file.flush()
+                    result = await uploader.upload(
+                        local_file.name, "/backup/chat", filename="archive.zip"
+                    )
+
+                self.assertTrue(result.success)
+                self.assertEqual(result.status, "uploaded")
+                self.assertEqual(result.filename, expected_name)
+                uploader._do_upload.assert_awaited_once()
+                self.assertTrue(uploader._do_upload.await_args.kwargs["overwrite"])
+
     async def test_upload_skips_only_when_remote_md5_matches(self):
         uploader = YandexUploader.__new__(YandexUploader)
         uploader.stats = {
