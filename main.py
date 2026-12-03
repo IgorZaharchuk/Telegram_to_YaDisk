@@ -390,15 +390,19 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
     shutdown.set_components(queue_system=queue_system, tg=tg, ya=ya, comp=comp)
 
     if shutdown.is_requested():
-        await shutdown.request("startup_interrupted")
         try:
-            await db.checkpoint()
-        except Exception:
-            logger.debug("Не удалось выполнить checkpoint после прерывания запуска", exc_info=True)
-        try:
-            await db.close()
+            await shutdown.request("startup_interrupted")
         finally:
-            remove_pid()
+            # A second cancellation while joining signal-triggered shutdown
+            # must not bypass database and process-lock cleanup.
+            try:
+                await db.checkpoint()
+            except Exception:
+                logger.debug("Не удалось выполнить checkpoint после прерывания запуска", exc_info=True)
+            try:
+                await db.close()
+            finally:
+                remove_pid()
         return 0
 
     if scan_only:
