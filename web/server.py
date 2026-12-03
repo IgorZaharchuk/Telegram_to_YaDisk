@@ -16,7 +16,7 @@ from file_cleanup import cleanup_temp_files
 from yandex_uploader import PathSanitizer
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
 from database import DB_FILE
-__version__ = "0.18.3"
+__version__ = "0.19.0"
 """
 Веб-интерфейс Telegram Backup — ПОЛНЫЙ ФУНКЦИОНАЛ
 Автообновление, прогресс-бары, сессионные счётчики

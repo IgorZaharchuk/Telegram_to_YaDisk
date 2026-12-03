@@ -1,8 +1,10 @@
 import asyncio
 import unittest
+import tempfile
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from database import STATE_UNLOADED
 from telegram_client import SimpleAdaptiveDownloader, TelegramDownloader
 
 
@@ -64,6 +66,42 @@ class TelegramClientLifecycleTests(unittest.IsolatedAsyncioTestCase):
         new_client.start.assert_awaited_once()
         self.assertIs(downloader.client, new_client)
 
+
+
+class TelegramFilePersistenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_save_files_to_db_builds_sanitized_remote_topic_path(self):
+        downloader = object.__new__(TelegramDownloader)
+        database = SimpleNamespace(
+            get_chat_name=AsyncMock(return_value="tg2ya"),
+            add_files=AsyncMock(return_value=[]),
+        )
+        downloader._get_db = AsyncMock(return_value=database)
+        downloader.get_topic_id_from_message = lambda message: 3250
+        downloader.get_topic_name = AsyncMock(return_value="Видео")
+        downloader._has_file = lambda message: True
+        downloader.get_filename_from_message = lambda message: "clip.mp4"
+        downloader.get_file_type = lambda message: "video"
+        downloader.get_file_size = lambda message: 123
+
+        message = SimpleNamespace(
+            id=42,
+            date=None,
+            file_id="telegram-file-id",
+            dc_id=1,
+        )
+        with tempfile.TemporaryDirectory() as download_dir:
+            downloader.download_dir = download_dir
+            with patch.dict("os.environ", {"YA_DISK_PATH": "/tg_backup"}):
+                saved = await downloader._save_files_to_db(
+                    12345, [message], STATE_UNLOADED
+                )
+
+        self.assertEqual(saved, 1)
+        database.add_files.assert_awaited_once()
+        self.assertEqual(
+            database.add_files.await_args.kwargs["remote_dir"],
+            "/tg_backup/tg2ya/Видео",
+        )
 
 
 class TelegramTopicIdTests(unittest.TestCase):

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
 Telegram клиент для скачивания файлов с поддержкой тем и кэширования.
-ВЕРСИЯ 0.18.0 — БЕЗ ИЗМЕНЕНИЙ
+ВЕРСИЯ 0.19.0 — СКАНИРОВАНИЕ И СОХРАНЕНИЕ ФАЙЛОВ
 """
 
-__version__ = "0.18.0"
+__version__ = "0.19.0"
 
 import os
 import asyncio
@@ -23,6 +23,7 @@ from database import (
     STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
     fmt_size, build_local_path, calculate_md5
 )
+from yandex_uploader import PathSanitizer
 
 logger = logging.getLogger(__name__)
 
