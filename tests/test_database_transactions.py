@@ -133,6 +133,135 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
             await connection.close()
 
 
+class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_select_and_deselect_all_topics_are_atomic_and_reset_terminal_files(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE topics (
+                chat_id INTEGER, topic_id INTEGER, is_selected INTEGER,
+                PRIMARY KEY (chat_id, topic_id)
+            );
+            CREATE TABLE files (
+                chat_id INTEGER, topic_id INTEGER, message_id INTEGER,
+                state INTEGER, md5 TEXT, force_overwrite INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (chat_id, message_id)
+            );
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, chat_id INTEGER, topic_id INTEGER,
+                status TEXT, attempts INTEGER, last_error TEXT,
+                last_attempt_time REAL, updated_at REAL,
+                local_path TEXT, compressed_path TEXT
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            INSERT INTO topics VALUES (10, 1, 0), (10, 2, 0);
+            INSERT INTO files VALUES
+                (10, 1, 101, 2, 'uploaded-md5', 0),
+                (10, 1, 102, 3, 'skipped-md5', 0),
+                (10, 2, 201, 5, NULL, 0),
+                (10, 2, 202, 4, NULL, 0),
+                (20, 1, 301, 2, 'other-chat', 0);
+            INSERT INTO queue_items VALUES
+                ('10:101', 10, 1, 'completed', 2, NULL, 1, 1, '/old/101', '/old/101-c'),
+                ('10:102', 10, 1, 'completed', 2, NULL, 1, 1, '/old/102', '/old/102-c'),
+                ('10:201', 10, 2, 'failed', 3, 'error', 2, 2, '', ''),
+                ('20:301', 20, 1, 'completed', 1, NULL, 1, 1, '/other', '');
+            INSERT INTO queue_retry VALUES ('10:101'), ('10:102'), ('10:201');
+        """)
+        await connection.commit()
+        manager = DatabaseManager.__new__(DatabaseManager)
+        manager._write_lock = asyncio.Lock()
+        manager.get_connection = AsyncMock(return_value=connection)
+        try:
+            await manager.set_all_topics_selected(10, selected=True)
+            cursor = await connection.execute(
+                "SELECT topic_id, is_selected FROM topics WHERE chat_id=10 ORDER BY topic_id"
+            )
+            self.assertEqual([(r["topic_id"], r["is_selected"]) for r in await cursor.fetchall()],
+                             [(1, 1), (2, 1)])
+            cursor = await connection.execute(
+                "SELECT message_id, state, md5, force_overwrite FROM files WHERE chat_id=10 ORDER BY message_id"
+            )
+            self.assertEqual(
+                [(r["message_id"], r["state"], r["md5"], r["force_overwrite"]) for r in await cursor.fetchall()],
+                [
+                    (101, database.STATE_SELECTED, None, 1),
+                    (102, database.STATE_SELECTED, None, 1),
+                    (201, database.STATE_SELECTED, None, 0),
+                    (202, database.STATE_ERROR, None, 0),
+                ],
+            )
+            cursor = await connection.execute(
+                "SELECT key, status, attempts, local_path, compressed_path FROM queue_items WHERE chat_id=10 ORDER BY key"
+            )
+            rows = await cursor.fetchall()
+            self.assertEqual(
+                [(r["key"], r["status"], r["attempts"], r["local_path"], r["compressed_path"]) for r in rows],
+                [
+                    ("10:101", "pending_check", 0, "", ""),
+                    ("10:102", "pending_check", 0, "", ""),
+                    ("10:201", "pending_check", 0, "", ""),
+                ],
+            )
+            cursor = await connection.execute("SELECT COUNT(*) FROM queue_retry WHERE key LIKE '10:%'")
+            self.assertEqual((await cursor.fetchone())[0], 0)
+
+            await manager.set_all_topics_selected(10, selected=False)
+            cursor = await connection.execute(
+                "SELECT topic_id, is_selected FROM topics WHERE chat_id=10 ORDER BY topic_id"
+            )
+            self.assertEqual([(r["topic_id"], r["is_selected"]) for r in await cursor.fetchall()],
+                             [(1, 0), (2, 0)])
+            cursor = await connection.execute(
+                "SELECT message_id, state, force_overwrite FROM files WHERE chat_id=10 ORDER BY message_id"
+            )
+            self.assertEqual(
+                [(r["message_id"], r["state"], r["force_overwrite"]) for r in await cursor.fetchall()],
+                [
+                    (101, database.STATE_UNLOADED, 0),
+                    (102, database.STATE_UNLOADED, 0),
+                    (201, database.STATE_UNLOADED, 0),
+                    (202, database.STATE_ERROR, 0),
+                ],
+            )
+            cursor = await connection.execute(
+                "SELECT state FROM files WHERE chat_id=20 AND message_id=301"
+            )
+            self.assertEqual((await cursor.fetchone())["state"], database.STATE_UPLOADED)
+        finally:
+            await connection.close()
+
+    async def test_select_new_files_uses_single_bulk_transaction(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE files (
+                chat_id INTEGER, topic_id INTEGER, message_id INTEGER,
+                state INTEGER, md5 TEXT, force_overwrite INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(chat_id, message_id)
+            );
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, status TEXT, attempts INTEGER,
+                last_error TEXT, last_attempt_time REAL, updated_at REAL,
+                local_path TEXT, compressed_path TEXT
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, errors INTEGER);
+            INSERT INTO files VALUES (10, 1, 101, 0, NULL, 0), (10, 1, 102, 1, NULL, 0), (10, 1, 103, 2, 'done', 0);
+        """)
+        await connection.commit()
+        manager = DatabaseManager.__new__(DatabaseManager)
+        manager._write_lock = asyncio.Lock()
+        manager.get_connection = AsyncMock(return_value=connection)
+        try:
+            self.assertEqual(await manager.select_new_files(10, 1), 1)
+            cursor = await connection.execute("SELECT message_id, state FROM files ORDER BY message_id")
+            self.assertEqual([(r["message_id"], r["state"]) for r in await cursor.fetchall()],
+                             [(101, database.STATE_SELECTED), (102, database.STATE_SELECTED), (103, database.STATE_UPLOADED)])
+        finally:
+            await connection.close()
+
+
 class DatabaseMigrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_v4_database_migrates_remote_filename_column(self):
         connection = await aiosqlite.connect(":memory:")

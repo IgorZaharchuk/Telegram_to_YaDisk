@@ -711,6 +711,65 @@ class DatabaseManager:
                 )
         await self._with_transaction(op)
     
+    async def set_all_topics_selected(self, chat_id: int, selected: bool) -> None:
+        """Атомарно выбирает или снимает выбор со всех тем чата."""
+        async def op(db: aiosqlite.Connection) -> None:
+            now = time.time()
+            if not selected:
+                await db.execute(
+                    "UPDATE topics SET is_selected = 0 WHERE chat_id = ?",
+                    (chat_id,)
+                )
+                await db.execute(
+                    "UPDATE files SET state = ?, force_overwrite = 0 "
+                    "WHERE chat_id = ? AND state = ? "
+                    "AND topic_id IN (SELECT topic_id FROM topics WHERE chat_id = ?)",
+                    (STATE_UNLOADED, chat_id, STATE_SELECTED, chat_id)
+                )
+                return
+
+            terminal_cursor = await db.execute(
+                "SELECT message_id FROM files WHERE chat_id = ? "
+                "AND topic_id IN (SELECT topic_id FROM topics WHERE chat_id = ?) "
+                "AND state IN (?, ?)",
+                (chat_id, chat_id, STATE_UPLOADED, STATE_SKIPPED)
+            )
+            terminal_ids = [row["message_id"] for row in await terminal_cursor.fetchall()]
+
+            await db.execute(
+                "UPDATE topics SET is_selected = 1 WHERE chat_id = ?",
+                (chat_id,)
+            )
+            await db.execute(
+                "UPDATE files SET state = ? WHERE chat_id = ? "
+                "AND topic_id IN (SELECT topic_id FROM topics WHERE chat_id = ?) "
+                "AND state != ?",
+                (STATE_SELECTED, chat_id, chat_id, STATE_ERROR)
+            )
+            await db.execute(
+                "DELETE FROM queue_retry WHERE key IN "
+                "(SELECT key FROM queue_items WHERE chat_id = ?)",
+                (chat_id,)
+            )
+            await db.execute(
+                "UPDATE queue_items SET status = ?, attempts = 0, last_error = NULL, "
+                "last_attempt_time = NULL, updated_at = ? "
+                "WHERE chat_id = ? AND status IN (?, ?)",
+                (STATUS_PENDING_CHECK, now, chat_id, STATUS_FAILED, STATUS_COMPLETED)
+            )
+            if terminal_ids:
+                await db.executemany(
+                    "UPDATE files SET md5 = NULL, force_overwrite = 1 "
+                    "WHERE chat_id = ? AND message_id = ?",
+                    [(chat_id, message_id) for message_id in terminal_ids]
+                )
+                await db.executemany(
+                    "UPDATE queue_items SET local_path = '', compressed_path = '' WHERE key = ?",
+                    [(f"{chat_id}:{message_id}",) for message_id in terminal_ids]
+                )
+
+        await self._with_transaction(op)
+
     async def deselect_topic(self, chat_id: int, topic_id: int) -> None:
         """Снимает выбор с темы."""
         async def op(db: aiosqlite.Connection) -> None:
@@ -833,6 +892,12 @@ class DatabaseManager:
         return await self._select_files_by_states(
             chat_id, topic_id,
             (STATE_UNLOADED, STATE_NEW, STATE_ERROR)
+        )
+
+    async def select_new_files(self, chat_id: int, topic_id: int) -> int:
+        """Атомарно выбирает только новые файлы темы."""
+        return await self._select_files_by_states(
+            chat_id, topic_id, (STATE_NEW,)
         )
 
     async def deselect_all_files(self, chat_id: int, topic_id: int) -> int:

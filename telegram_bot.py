@@ -1925,12 +1925,7 @@ async def handle_topic_select(uid: int, bot: Any, chat_id: int, topic_id: Option
         if callback:
             await safe_callback_answer(callback, msg, show_alert=False)
     else:
-        topics: List[dict] = await db.get_topics(chat_id)
-        for t in topics:
-            if action == 'select':
-                await db.select_topic(chat_id, t['topic_id'])
-            else:
-                await db.deselect_topic(chat_id, t['topic_id'])
+        await db.set_all_topics_selected(chat_id, selected=(action == 'select'))
         msg = "✅ Выбраны все темы" if action == 'select' else "⬜ Выбор снят со всех тем"
         if callback:
             await safe_callback_answer(callback, msg, show_alert=False)
@@ -1998,12 +1993,7 @@ async def handle_files_select(uid: int, bot: Any, chat_id: int, topic_id: str, s
         count = await db.select_unuploaded_files(chat_id, tid)
         msg = f"✅ Выбрано {count} нескачанных файлов"
     elif select_type == 'new':
-        files = await db.get_files(chat_id, tid)
-        count = 0
-        for f in files:
-            if f['state'] == STATE_NEW:
-                await db.update_file_state(chat_id, f['message_id'], STATE_SELECTED)
-                count += 1
+        count = await db.select_new_files(chat_id, tid)
         msg = f"🆕 Выбрано {count} новых файлов"
     else:
         return
