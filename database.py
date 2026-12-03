@@ -601,6 +601,13 @@ class DatabaseManager:
                         (chat_id, message_id, values[0], values[1], values[2], values[3], info.get("state", STATE_UNLOADED),
                          values[4], values[5], values[6], values[7])
                     )
+                    existing[message_id] = {
+                        "topic_id": values[0], "filename": values[1],
+                        "file_type": values[2], "size": values[3],
+                        "file_id": values[4], "dc_id": values[5],
+                        "timestamp": values[6], "md5": values[7],
+                        "state": info.get("state", STATE_UNLOADED),
+                    }
                     continue
                 old_values = (old["topic_id"], old["filename"], old["file_type"], old["size"], old["file_id"],
                               old["dc_id"], old["timestamp"], old["md5"])

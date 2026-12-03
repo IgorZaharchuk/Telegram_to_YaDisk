@@ -321,6 +321,7 @@ class TelegramDownloader:
         self._topics_cache_ttl: int = config.get('topics_cache_ttl', 3600)
         # True only after a complete, successful Raw GetForumTopics pagination.
         self._topics_load_complete: Dict[int, bool] = {}
+        self._scan_max_ids: Dict[int, int] = {}
 
         self.rate_limiter: RateLimiter = RateLimiter(
             max_calls=config.get('rate_limit_calls', 30),
@@ -606,7 +607,10 @@ class TelegramDownloader:
                 db = await self._get_db()
                 cached_topics = await db.get_topics(chat_id)
                 if cached_topics:
-                    return {str(topic['topic_id']): topic['topic_name'] for topic in cached_topics}
+                    cached = {int(topic['topic_id']): topic['topic_name'] for topic in cached_topics}
+                    self._topics_cache[chat_id] = cached
+                    self._topics_cache_time[chat_id] = time.time()
+                    return {str(topic_id): name for topic_id, name in cached.items()}
             except Exception as fallback_error:
                 logger.error(f"❌ Не удалось прочитать сохранённые темы: {fallback_error}")
 
@@ -634,13 +638,19 @@ class TelegramDownloader:
         return self._topics_cache[chat_id].get(topic_id)
 
     def get_topic_id_from_message(self, message: Message) -> Optional[int]:
-        """Извлекает ID темы, предпочитая корневое сообщение forum thread."""
+        """Определяет тему, включая корневое сообщение с собственным файлом."""
         if not message:
             return None
         top_message_id = getattr(message, 'reply_to_top_message_id', None)
         if top_message_id:
             return top_message_id
+        chat_id = getattr(getattr(message, 'chat', None), 'id', None)
+        topic_roots = self._topics_cache.get(chat_id, {}) if chat_id is not None else {}
         reply_message_id = getattr(message, 'reply_to_message_id', None)
+        if reply_message_id and reply_message_id in topic_roots:
+            return reply_message_id
+        if message.id in topic_roots:
+            return message.id
         if reply_message_id:
             return reply_message_id
         return 0
@@ -651,11 +661,14 @@ class TelegramDownloader:
 
     async def _scan_chat(self, chat_id: int, mode: str = 'full',
                          progress_callback: Optional[Callable] = None,
-                         existing_ids: Optional[Set[int]] = None) -> List[Message]:
-        """Универсальный метод сканирования чата."""
+                         existing_ids: Optional[Set[int]] = None,
+                         watermark: int = 0) -> List[Message]:
+        """Сканирует историю страницами и безопасно повторяет неполностью сохранённый диапазон."""
         files: List[Message] = []
+        seen_file_ids: Set[int] = set()
         last_id: int = 0
         max_id: int = 0
+        max_seen_id: int = 0
         current_topic: Optional[str] = None
 
         chat: Any = await self.find_chat(chat_id)
@@ -684,23 +697,22 @@ class TelegramDownloader:
                     max_id = messages[0].id
                     logger.info(f"   📊 Максимальный ID сообщения: {max_id}")
 
-                found_existing: bool = False
+                reached_watermark = False
                 for msg in messages:
-                    # РАННИЙ ВЫХОД для инкрементального режима
-                    if mode == 'incremental' and existing_ids and msg.id in existing_ids:
-                        logger.debug(f"   🛑 Встречен существующий ID {msg.id}, останавливаем сканирование")
-                        found_existing = True
+                    max_seen_id = max(max_seen_id, int(msg.id))
+                    if mode == 'incremental' and watermark > 0 and msg.id <= watermark:
+                        reached_watermark = True
                         break
-                    
-                    if self._has_file(msg):
+                    if self._has_file(msg) and msg.id not in seen_file_ids:
                         files.append(msg)
+                        seen_file_ids.add(msg.id)
                         msg_topic_id: Optional[int] = self.get_topic_id_from_message(msg)
                         if msg_topic_id:
                             current_topic = await self.get_topic_name(chat_id, msg_topic_id) or f"Тема {msg_topic_id}"
                         else:
                             current_topic = "общая тема"
 
-                if found_existing:
+                if reached_watermark:
                     break
 
                 last_msg_id: int = messages[-1].id
@@ -729,6 +741,7 @@ class TelegramDownloader:
                 # код может использовать его для удаления отсутствующих файлов.
                 raise
 
+        self._scan_max_ids[chat_id] = max_seen_id
         logger.info(f"✅ Поиск завершён. Найдено {len(files)} файлов в чате {chat_name}")
         
         if progress_callback:
@@ -744,7 +757,11 @@ class TelegramDownloader:
         db: DatabaseManager = await self._get_db()
         
         by_topic: defaultdict = defaultdict(list)
+        seen_ids: Set[int] = set()
         for msg in messages:
+            if msg.id in seen_ids:
+                continue
+            seen_ids.add(msg.id)
             tid: int = self.get_topic_id_from_message(msg) or 0
             by_topic[tid].append(msg)
         
@@ -874,9 +891,12 @@ class TelegramDownloader:
                     for table in ("queue_retry", "active_progress", "queue_processing", "queue_items"):
                         await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (queued['key'],))
 
-        await db._with_transaction(reconcile_snapshot)
-
         total_files: int = await self._save_files_to_db(chat_id, messages, STATE_UNLOADED)
+        await db._with_transaction(reconcile_snapshot)
+        await db.set_app_state(
+            f"telegram_scan_watermark:{chat_id}",
+            getattr(self, "_scan_max_ids", {}).get(chat_id, 0)
+        )
         
         if progress_callback:
             await progress_callback(
@@ -920,19 +940,31 @@ class TelegramDownloader:
         files: List[dict] = await db.get_files(chat_id, None)
         for f in files:
             existing_ids.add(f['message_id'])
-        
-        logger.debug(f"   Существующих файлов: {len(existing_ids)}")
-        
-        messages: List[Message] = await self._scan_chat(chat_id, 'incremental', progress_callback, existing_ids)
-        # _scan_chat уже проверил _has_file, но не все id могли отфильтроваться при раннем выходе
+
+        watermark_key = f"telegram_scan_watermark:{chat_id}"
+        watermark = int(await db.get_app_state(watermark_key, 0) or 0)
+        logger.debug("   Существующих файлов: %s; watermark: %s", len(existing_ids), watermark)
+
+        # Повторяем весь диапазон после последнего успешно сохранённого watermark.
+        # Наличие отдельной записи в БД больше не обрывает историю: прошлый проход
+        # мог завершиться посередине сохранения файлов по разным темам.
+        messages: List[Message] = await self._scan_chat(
+            chat_id, 'incremental', progress_callback, existing_ids, watermark
+        )
         new_messages: List[Message] = [m for m in messages if m.id not in existing_ids]
-        
+        total_new = len(new_messages)
+
+        if messages:
+            await self._save_files_to_db(chat_id, messages, STATE_NEW)
+        new_watermark = getattr(self, "_scan_max_ids", {}).get(chat_id, watermark)
+        if new_watermark > watermark:
+            await db.set_app_state(watermark_key, new_watermark)
+
         if not new_messages:
             logger.info(f"✅ Новых файлов в чате {chat_id} не найдено")
             return 0
-        
-        logger.info(f"   Найдено {len(new_messages)} новых файлов")
-        total_new: int = await self._save_files_to_db(chat_id, new_messages, STATE_NEW)
+
+        logger.info(f"   Найдено {total_new} новых файлов")
         
         if progress_callback:
             await progress_callback(

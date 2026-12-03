@@ -157,6 +157,56 @@ class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(downloader._topics_load_complete[42])
         db.update_topics.assert_not_awaited()
 
+    async def test_incremental_scan_does_not_stop_at_existing_file_id(self):
+        messages = [
+            SimpleNamespace(id=30, photo=object(), video=None, audio=None, voice=None,
+                            sticker=None, animation=None, video_note=None, document=None,
+                            chat=SimpleNamespace(id=42)),
+            SimpleNamespace(id=29, photo=object(), video=None, audio=None, voice=None,
+                            sticker=None, animation=None, video_note=None, document=None,
+                            chat=SimpleNamespace(id=42)),
+            SimpleNamespace(id=28, photo=object(), video=None, audio=None, voice=None,
+                            sticker=None, animation=None, video_note=None, document=None,
+                            chat=SimpleNamespace(id=42)),
+        ]
+        async def history(*args, **kwargs):
+            for message in messages:
+                yield message
+        downloader = TelegramDownloader.__new__(TelegramDownloader)
+        downloader.find_chat = AsyncMock(return_value=SimpleNamespace(title="Test chat"))
+        downloader.rate_limiter = SimpleNamespace(acquire=AsyncMock())
+        downloader.client = SimpleNamespace(get_chat_history=history)
+        downloader.get_topic_id_from_message = lambda message: 0
+        result = await downloader._scan_chat(42, "incremental", existing_ids={30}, watermark=0)
+        self.assertEqual([message.id for message in result], [30, 29, 28])
+        self.assertEqual(downloader._scan_max_ids[42], 30)
+
+    async def test_history_deduplicates_repeated_message_ids(self):
+        message = SimpleNamespace(
+            id=30, photo=object(), video=None, audio=None, voice=None,
+            sticker=None, animation=None, video_note=None, document=None,
+            chat=SimpleNamespace(id=42)
+        )
+        async def history(*args, **kwargs):
+            yield message
+            yield message
+        downloader = TelegramDownloader.__new__(TelegramDownloader)
+        downloader.find_chat = AsyncMock(return_value=SimpleNamespace(title="Test chat"))
+        downloader.rate_limiter = SimpleNamespace(acquire=AsyncMock())
+        downloader.client = SimpleNamespace(get_chat_history=history)
+        downloader.get_topic_id_from_message = lambda item: 0
+        result = await downloader._scan_chat(42, "full")
+        self.assertEqual([item.id for item in result], [30])
+
+    async def test_root_topic_message_with_media_uses_cached_topic_id(self):
+        downloader = TelegramDownloader.__new__(TelegramDownloader)
+        downloader._topics_cache = {42: {777: "Topic"}}
+        message = SimpleNamespace(
+            id=777, reply_to_top_message_id=None, reply_to_message_id=None,
+            chat=SimpleNamespace(id=42)
+        )
+        self.assertEqual(downloader.get_topic_id_from_message(message), 777)
+
     async def test_history_pagination_rejects_repeated_pages(self):
         messages = [
             SimpleNamespace(
@@ -199,6 +249,9 @@ class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
             async def set_chat_name(self, chat_id, name):
                 return None
 
+            async def set_app_state(self, key, value):
+                return None
+
             async def _with_transaction(self, operation):
                 class Connection:
                     async def execute(inner, sql, params=()):
@@ -216,6 +269,7 @@ class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
         downloader.get_chat = AsyncMock(return_value=SimpleNamespace(title='Test chat'))
         downloader.load_all_topics = AsyncMock(return_value={})
         downloader._topics_load_complete = {42: False}
+        downloader._scan_max_ids = {42: 456}
         downloader._scan_chat = AsyncMock(return_value=[SimpleNamespace(id=456)])
         downloader._has_file = lambda message: True
         downloader._save_files_to_db = AsyncMock(return_value=0)
