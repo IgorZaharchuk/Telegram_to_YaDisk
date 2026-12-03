@@ -695,7 +695,7 @@ class DatabaseManager:
         """Снимает выбор с темы."""
         async def op(db: aiosqlite.Connection) -> None:
             await db.execute("UPDATE topics SET is_selected = 0 WHERE chat_id = ? AND topic_id = ?", (chat_id, topic_id))
-            await db.execute("UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state = ?", (STATE_UNLOADED, chat_id, topic_id, STATE_SELECTED))
+            await db.execute("UPDATE files SET state = ?, force_overwrite = 0 WHERE chat_id = ? AND topic_id = ? AND state = ?", (STATE_UNLOADED, chat_id, topic_id, STATE_SELECTED))
         await self._with_transaction(op)
     
     async def is_topic_selected(self, chat_id: int, topic_id: int) -> bool:
@@ -818,7 +818,7 @@ class DatabaseManager:
     async def deselect_all_files(self, chat_id: int, topic_id: int) -> int:
         """Снимает выбор со всех файлов в теме."""
         async def op(db: aiosqlite.Connection) -> int:
-            cursor: aiosqlite.Cursor = await db.execute("UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state = ?", (STATE_UNLOADED, chat_id, topic_id, STATE_SELECTED))
+            cursor: aiosqlite.Cursor = await db.execute("UPDATE files SET state = ?, force_overwrite = 0 WHERE chat_id = ? AND topic_id = ? AND state = ?", (STATE_UNLOADED, chat_id, topic_id, STATE_SELECTED))
             return cursor.rowcount
         return await self._with_transaction(op)
     
