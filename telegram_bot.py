@@ -2459,6 +2459,16 @@ async def handle_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         await show_main(user.id, context.bot)
 
 
+def _cancel_pending_text_input(user_data: dict) -> bool:
+    """Отменяет незавершённый ввод при переходе по кнопкам панели."""
+    pending = user_data.get('state') in ('add_chat', 'add_window', 'add_window_end')
+    if pending:
+        user_data.pop('state', None)
+        user_data.pop('window_start', None)
+        user_data.pop('current_edit_id', None)
+    return pending
+
+
 async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Обработчик callback-запросов."""
     q = update.callback_query
@@ -2477,6 +2487,9 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             q, "Эта кнопка доступна в личной панели управления бота.", show_alert=True
         )
         return
+
+    # Any panel button leaves the text-entry flow (including its Back button).
+    _cancel_pending_text_input(context.user_data)
 
     logger.info(f"📱 [{uid}] Кнопка: {q.data}")
     edit_id = q.message.message_id

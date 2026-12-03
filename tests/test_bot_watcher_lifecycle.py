@@ -251,5 +251,30 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_parse_chat_id_input("-1001234567890"), -1001234567890)
         self.assertEqual(_parse_chat_id_input("12345"), 12345)
 
+
+    def test_panel_navigation_cancels_pending_text_input(self):
+        from telegram_bot import _cancel_pending_text_input
+
+        for state in ("add_chat", "add_window", "add_window_end"):
+            with self.subTest(state=state):
+                user_data = {
+                    "state": state,
+                    "window_start": "09:30",
+                    "current_edit_id": 123,
+                    "unrelated": "preserve",
+                }
+                self.assertTrue(_cancel_pending_text_input(user_data))
+                self.assertNotIn("state", user_data)
+                self.assertNotIn("window_start", user_data)
+                self.assertNotIn("current_edit_id", user_data)
+                self.assertEqual(user_data["unrelated"], "preserve")
+
+    def test_panel_navigation_keeps_user_data_when_no_input_is_pending(self):
+        from telegram_bot import _cancel_pending_text_input
+
+        user_data = {"unrelated": "preserve"}
+        self.assertFalse(_cancel_pending_text_input(user_data))
+        self.assertEqual(user_data, {"unrelated": "preserve"})
+
 if __name__ == "__main__":
     unittest.main()
