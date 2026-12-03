@@ -25,6 +25,46 @@ class LogPathTests(unittest.TestCase):
                 self.assertEqual(resolve_log_file(), Path(configured))
 
 
+class StartupCancellationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_during_yandex_retry_disconnects_telegram(self):
+        telegram = SimpleNamespace(
+            connect=AsyncMock(return_value=True),
+            disconnect=AsyncMock(),
+        )
+        yandex = SimpleNamespace(connect=AsyncMock(return_value=False))
+        backoff = SimpleNamespace(wait=AsyncMock(side_effect=asyncio.CancelledError))
+
+        with patch.object(main_module, "ExponentialBackoff", return_value=backoff):
+            with self.assertRaises(asyncio.CancelledError):
+                await main_module._connect_services(telegram, yandex)
+
+        telegram.disconnect.assert_awaited_once()
+
+    async def test_cancel_during_service_connection_closes_database_and_pid(self):
+        database = SimpleNamespace(close=AsyncMock())
+        telegram = SimpleNamespace()
+        yandex = SimpleNamespace()
+        compressor = SimpleNamespace()
+
+        with (
+            patch.object(main_module, "write_pid"),
+            patch.object(main_module, "remove_pid") as remove_pid,
+            patch.object(
+                main_module, "_init_components",
+                new=AsyncMock(return_value=(database, telegram, yandex, compressor)),
+            ),
+            patch.object(
+                main_module, "_connect_services",
+                new=AsyncMock(side_effect=asyncio.CancelledError),
+            ),
+        ):
+            with self.assertRaises(asyncio.CancelledError):
+                await main_module.main_async()
+
+        database.close.assert_awaited_once()
+        remove_pid.assert_called_once_with()
+
+
 class ShutdownManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_shutdown_requested_before_components_is_deferred(self):
         queue = SimpleNamespace(stop=AsyncMock())
