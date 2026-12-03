@@ -18,10 +18,11 @@ class HardeningContractTests(unittest.TestCase):
 
     def test_validation_workflow_avoids_duplicate_push_and_pr_runs(self):
         workflow = (ROOT / ".github/workflows/python-validation.yml").read_text(encoding="utf-8")
-        self.assertRegex(
-            workflow,
-            r"(?s)on:\\s+push:\\s+branches:\\s+- main\\s+pull_request:\\s+branches:\\s+- main",
-        )
+        lines = workflow.splitlines()
+        push_index = lines.index("  push:")
+        pull_index = lines.index("  pull_request:")
+        self.assertEqual(lines[push_index + 1:push_index + 3], ["    branches:", "      - main"])
+        self.assertEqual(lines[pull_index + 1:pull_index + 3], ["    branches:", "      - main"])
         self.assertIn("group: python-validation-${{ github.event.pull_request.number || github.ref }}", workflow)
         self.assertIn("cancel-in-progress: true", workflow)
         self.assertNotIn('      - "**"', workflow)
