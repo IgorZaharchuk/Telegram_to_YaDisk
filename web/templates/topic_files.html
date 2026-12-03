@@ -34,7 +34,7 @@
         {% endfor %}
     </div>
     <div class="filters actions-toolbar">
-        <strong>Действия:</strong>
+        <strong class="actions-icon" title="Действия" aria-label="Действия">⚙️</strong>
         <form method="POST" action="{{ url_for('backup.deselect_all_files', chat_id=chat_id, topic_id=topic_id) }}">
             <input type="hidden" name="type" value="{{ type_filter }}">
             <input type="hidden" name="status" value="{{ status_filter }}">
@@ -47,14 +47,14 @@
             <input type="hidden" name="status" value="{{ status_filter }}">
             <input type="hidden" name="sort" value="{{ sort_by }}">
             <input type="hidden" name="order" value="{{ sort_order }}">
-            <button type="submit" class="act-btn">☑️ Выбрать незагруженные</button>
+            <button type="submit" class="act-btn">☑️ Незагр.</button>
         </form>
         <form method="POST" action="{{ url_for('backup.select_all_topic_files', chat_id=chat_id, topic_id=topic_id) }}">
             <input type="hidden" name="type" value="{{ type_filter }}">
             <input type="hidden" name="status" value="{{ status_filter }}">
             <input type="hidden" name="sort" value="{{ sort_by }}">
             <input type="hidden" name="order" value="{{ sort_order }}">
-            <button type="submit" class="act-btn">✅ Выбрать все</button>
+            <button type="submit" class="act-btn">✅ Все</button>
         </form>
         <form method="POST" action="{{ url_for('backup.select_new_files', chat_id=chat_id, topic_id=topic_id) }}">
             <input type="hidden" name="type" value="{{ type_filter }}">
