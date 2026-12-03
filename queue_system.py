@@ -1514,9 +1514,12 @@ class QueueSystem:
         async def recover(db_conn):
             cursor = await db_conn.execute(
                 """SELECT qi.key, qi.chat_id, qi.message_id, qi.filename,
-                          qi.status, qi.attempts, qi.max_attempts
+                          qi.status, qi.attempts, qi.max_attempts,
+                          f.state AS file_state
                    FROM queue_items qi
                    JOIN queue_processing qp ON qi.key = qp.key
+                   LEFT JOIN files f
+                     ON f.chat_id = qi.chat_id AND f.message_id = qi.message_id
                    WHERE qp.updated_at < ?""",
                 (time.time() - STUCK_TASK_TIMEOUT,)
             )
@@ -1536,6 +1539,14 @@ class QueueSystem:
                 await db_conn.execute(
                     "DELETE FROM queue_retry WHERE key = ?", (row['key'],)
                 )
+
+                # A deselection (or file deletion) must survive a process crash.
+                # Do not resurrect its queue item or turn it into STATE_ERROR.
+                if row['file_state'] != STATE_SELECTED:
+                    await db_conn.execute(
+                        "DELETE FROM queue_items WHERE key = ?", (row['key'],)
+                    )
+                    continue
 
                 if attempts >= max_attempts:
                     await db_conn.execute(
