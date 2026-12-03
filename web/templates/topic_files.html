@@ -33,7 +33,7 @@
         <a href="?type={{ type_filter }}&status={{ fs }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if status_filter==fs %}active{% endif %}">{{ label }}</a>
         {% endfor %}
     </div>
-    <div class="filters">
+    <div class="filters actions-toolbar">
         <strong>Действия:</strong>
         <form method="POST" action="{{ url_for('backup.deselect_all_files', chat_id=chat_id, topic_id=topic_id) }}">
             <input type="hidden" name="type" value="{{ type_filter }}">
