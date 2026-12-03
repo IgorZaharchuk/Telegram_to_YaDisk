@@ -174,6 +174,21 @@ def get_db():
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=30000")
     conn.execute("PRAGMA foreign_keys=ON")
+    # The panel may be the first process opened after an upgrade. Apply this
+    # additive column migration here too, rather than relying on main.py.
+    columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(files)").fetchall()
+    }
+    if columns and "force_overwrite" not in columns:
+        try:
+            conn.execute(
+                "ALTER TABLE files ADD COLUMN force_overwrite INTEGER NOT NULL DEFAULT 0"
+            )
+            conn.commit()
+        except sqlite3.OperationalError as error:
+            if "duplicate column name" not in str(error).lower():
+                conn.close()
+                raise
     return conn
 
 def fmt_size(b):
