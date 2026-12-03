@@ -106,6 +106,9 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("@backup_bp.route('/api/chat/<path:chat_id>/status')", source)
         self.assertIn("'scan_active': bool(scan) and not bool(scan.get('completed'))", source)
         self.assertIn("'topics': topics", source)
+        endpoint = source.split("def chat_status(chat_id):", 1)[1].split("@backup_bp.route", 1)[0]
+        self.assertIn("topic_rows = list(c.execute(", endpoint)
+        self.assertIn("for row in topic_rows:", endpoint)
 
     def test_topic_preview_uses_upload_path_sanitization(self):
         with patch("web.server.YA_BASE_PATH", "/tg_backup"):
