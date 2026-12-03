@@ -702,7 +702,7 @@ class DatabaseManager:
                          status = ? AND EXISTS (
                              SELECT 1 FROM files
                              WHERE files.chat_id = queue_items.chat_id
-                               AND files.message_id = queue_items.message_id
+                               AND queue_items.key = CAST(files.chat_id AS TEXT) || ':' || CAST(files.message_id AS TEXT)
                                AND files.state != ?
                          )
                      ))""",
@@ -766,7 +766,8 @@ class DatabaseManager:
                 "WHERE chat_id = ? AND (status = ? OR ("
                 "status = ? AND EXISTS ("
                 "SELECT 1 FROM files WHERE files.chat_id = queue_items.chat_id "
-                "AND files.message_id = queue_items.message_id AND files.state != ?)))",
+                "AND queue_items.key = CAST(files.chat_id AS TEXT) || ':' || CAST(files.message_id AS TEXT) "
+                "AND files.state != ?)))",
                 (STATUS_PENDING_CHECK, now, chat_id,
                  STATUS_COMPLETED, STATUS_FAILED, STATE_ERROR)
             )

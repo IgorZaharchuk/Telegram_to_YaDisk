@@ -1091,7 +1091,7 @@ def select_topic(chat_id, topic_id):
                    status=? AND EXISTS (
                        SELECT 1 FROM files
                        WHERE files.chat_id=queue_items.chat_id
-                         AND files.message_id=queue_items.message_id
+                         AND queue_items.key=CAST(files.chat_id AS TEXT) || ':' || CAST(files.message_id AS TEXT)
                          AND files.state != ?
                    )
                ))""",
