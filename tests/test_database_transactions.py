@@ -250,7 +250,7 @@ class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
             INSERT INTO files VALUES (10, 1, 101, 0, NULL, 0), (10, 1, 102, 1, NULL, 0), (10, 1, 103, 2, 'done', 0);
         """)
         await connection.commit()
-        manager = DatabaseManager.__new__(DatabaseManager)
+        manager = object.__new__(DatabaseManager)
         manager._write_lock = asyncio.Lock()
         manager.get_connection = AsyncMock(return_value=connection)
         try:
