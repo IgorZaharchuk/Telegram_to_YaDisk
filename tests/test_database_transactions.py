@@ -165,6 +165,7 @@ class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
                 ('10:101', 10, 1, 'completed', 2, NULL, 1, 1, '/old/101', '/old/101-c'),
                 ('10:102', 10, 1, 'completed', 2, NULL, 1, 1, '/old/102', '/old/102-c'),
                 ('10:201', 10, 2, 'failed', 3, 'error', 2, 2, '', ''),
+                ('10:202', 10, 2, 'failed', 3, 'terminal error', 3, 3, '', ''),
                 ('20:301', 20, 1, 'completed', 1, NULL, 1, 1, '/other', '');
             INSERT INTO queue_retry VALUES ('10:101'), ('10:102'), ('10:201');
         """)
@@ -201,6 +202,7 @@ class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
                     ("10:101", "pending_check", 0, "", ""),
                     ("10:102", "pending_check", 0, "", ""),
                     ("10:201", "pending_check", 0, "", ""),
+                    ("10:202", "failed", 3, "", ""),
                 ],
             )
             cursor = await connection.execute("SELECT COUNT(*) FROM queue_retry WHERE key LIKE '10:%'")

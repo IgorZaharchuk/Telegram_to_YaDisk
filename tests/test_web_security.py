@@ -85,10 +85,12 @@ class WebSecurityTests(unittest.TestCase):
                     INSERT INTO topics VALUES (123, 7, 0);
                     INSERT INTO files (chat_id, message_id, topic_id, state, md5) VALUES
                         (123, 456, 7, 2, 'uploaded-md5'),
-                        (123, 789, 7, 3, 'skipped-md5');
+                        (123, 789, 7, 3, 'skipped-md5'),
+                        (123, 900, 7, 4, NULL);
                     INSERT INTO queue_items VALUES
                         ('123:456', 123, 7, 'completed', 2, 'old error', 10, 10, '/tmp/partial-1', '/tmp/compressed-1'),
-                        ('123:789', 123, 7, 'completed', 3, 'old error', 20, 20, '/tmp/partial-2', '/tmp/compressed-2');
+                        ('123:789', 123, 7, 'completed', 3, 'old error', 20, 20, '/tmp/partial-2', '/tmp/compressed-2'),
+                        ('123:900', 123, 7, 'failed', 3, 'terminal error', 30, 30, '', '');
                     INSERT INTO queue_retry VALUES ('123:456'), ('123:789');
                 """)
                 connection.commit()
@@ -124,10 +126,12 @@ class WebSecurityTests(unittest.TestCase):
             self.assertEqual(states, [
                 (456, web_server.STATE_SELECTED, None),
                 (789, web_server.STATE_SELECTED, None),
+                (900, web_server.STATE_ERROR, None),
             ])
             self.assertEqual(queue_items, [
                 ("123:456", web_server.STATUS_PENDING_CHECK, 0, None, None, "", ""),
                 ("123:789", web_server.STATUS_PENDING_CHECK, 0, None, None, "", ""),
+                ("123:900", web_server.STATUS_FAILED, 3, "terminal error", 30, "", ""),
             ])
             self.assertEqual(retry_count, 0)
 

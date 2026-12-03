@@ -697,8 +697,17 @@ class DatabaseManager:
             await db.execute(
                 """UPDATE queue_items SET status = ?, attempts = 0, last_error = NULL,
                    last_attempt_time = NULL, updated_at = ?
-                   WHERE chat_id = ? AND topic_id = ? AND status IN (?, ?)""",
-                (STATUS_PENDING_CHECK, now, chat_id, topic_id, STATUS_FAILED, STATUS_COMPLETED)
+                   WHERE chat_id = ? AND topic_id = ?
+                     AND (status = ? OR (
+                         status = ? AND EXISTS (
+                             SELECT 1 FROM files
+                             WHERE files.chat_id = queue_items.chat_id
+                               AND files.message_id = queue_items.message_id
+                               AND files.state != ?
+                         )
+                     ))""",
+                (STATUS_PENDING_CHECK, now, chat_id, topic_id,
+                 STATUS_COMPLETED, STATUS_FAILED, STATE_ERROR)
             )
             if terminal_ids:
                 await db.executemany(
@@ -754,8 +763,12 @@ class DatabaseManager:
             await db.execute(
                 "UPDATE queue_items SET status = ?, attempts = 0, last_error = NULL, "
                 "last_attempt_time = NULL, updated_at = ? "
-                "WHERE chat_id = ? AND status IN (?, ?)",
-                (STATUS_PENDING_CHECK, now, chat_id, STATUS_FAILED, STATUS_COMPLETED)
+                "WHERE chat_id = ? AND (status = ? OR ("
+                "status = ? AND EXISTS ("
+                "SELECT 1 FROM files WHERE files.chat_id = queue_items.chat_id "
+                "AND files.message_id = queue_items.message_id AND files.state != ?)))",
+                (STATUS_PENDING_CHECK, now, chat_id,
+                 STATUS_COMPLETED, STATUS_FAILED, STATE_ERROR)
             )
             if terminal_ids:
                 await db.executemany(

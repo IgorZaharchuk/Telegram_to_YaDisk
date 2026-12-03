@@ -1086,9 +1086,17 @@ def select_topic(chat_id, topic_id):
             """UPDATE queue_items
                SET status=?, attempts=0, last_error=NULL,
                    last_attempt_time=NULL, updated_at=?
-               WHERE chat_id=? AND topic_id=? AND status IN (?, ?)""",
+               WHERE chat_id=? AND topic_id=?
+               AND (status=? OR (
+                   status=? AND EXISTS (
+                       SELECT 1 FROM files
+                       WHERE files.chat_id=queue_items.chat_id
+                         AND files.message_id=queue_items.message_id
+                         AND files.state != ?
+                   )
+               ))""",
             (STATUS_PENDING_CHECK, time.time(), chat_id, topic_id,
-             STATUS_FAILED, STATUS_COMPLETED)
+             STATUS_COMPLETED, STATUS_FAILED, STATE_ERROR)
         )
         for message_id in terminal_ids:
             key = f"{chat_id}:{message_id}"
