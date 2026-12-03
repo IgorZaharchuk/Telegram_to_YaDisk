@@ -1069,7 +1069,7 @@ def select_topic(chat_id, topic_id):
         for message_id in terminal_ids:
             key = f"{chat_id}:{message_id}"
             conn.execute(
-                "UPDATE files SET md5=NULL WHERE chat_id=? AND message_id=?",
+                "UPDATE files SET md5=NULL, force_overwrite=1 WHERE chat_id=? AND message_id=?",
                 (chat_id, message_id)
             )
             conn.execute(
@@ -1089,7 +1089,7 @@ def deselect_topic(chat_id, topic_id):
     chat_id = int(chat_id)
     conn = get_db()
     conn.execute("UPDATE topics SET is_selected=0 WHERE chat_id=? AND topic_id=?", (chat_id, topic_id))
-    conn.execute("UPDATE files SET state=? WHERE chat_id=? AND topic_id=? AND state=?", (STATE_UNLOADED, chat_id, topic_id, STATE_SELECTED))
+    conn.execute("UPDATE files SET state=?, force_overwrite=0 WHERE chat_id=? AND topic_id=? AND state=?", (STATE_UNLOADED, chat_id, topic_id, STATE_SELECTED))
     conn.commit()
     conn.close()
     return redirect(url_for('backup.chat_detail', chat_id=chat_id))
@@ -1113,7 +1113,7 @@ def toggle_file(chat_id, message_id):
                 queue_key = f"{chat_id}:{message_id}"
                 if row['state'] in (STATE_UPLOADED, STATE_SKIPPED):
                     conn.execute(
-                        "UPDATE files SET state=?, md5=NULL WHERE chat_id=? AND message_id=?",
+                        "UPDATE files SET state=?, md5=NULL, force_overwrite=1 WHERE chat_id=? AND message_id=?",
                         (STATE_SELECTED, chat_id, message_id)
                     )
                     conn.execute(
@@ -1140,7 +1140,7 @@ def toggle_file(chat_id, message_id):
                     )
             elif row['state'] == STATE_SELECTED:
                 conn.execute(
-                    "UPDATE files SET state=? WHERE chat_id=? AND message_id=?",
+                    "UPDATE files SET state=?, force_overwrite=0 WHERE chat_id=? AND message_id=?",
                     (STATE_UNLOADED, chat_id, message_id)
                 )
         conn.commit()
@@ -1155,7 +1155,7 @@ def toggle_file(chat_id, message_id):
 def deselect_all_files(chat_id, topic_id):
     chat_id = int(chat_id)
     conn = get_db()
-    conn.execute("UPDATE files SET state=? WHERE chat_id=? AND topic_id=? AND state=?", (STATE_UNLOADED, chat_id, topic_id, STATE_SELECTED))
+    conn.execute("UPDATE files SET state=?, force_overwrite=0 WHERE chat_id=? AND topic_id=? AND state=?", (STATE_UNLOADED, chat_id, topic_id, STATE_SELECTED))
     conn.commit()
     conn.close()
     type_filter = request.form.get('type', request.args.get('type', 'all'))
@@ -1206,7 +1206,7 @@ def _select_topic_files(chat_id, topic_id, include_uploaded):
             conn.execute("DELETE FROM queue_retry WHERE key=?", (key,))
             if row["state"] in (STATE_UPLOADED, STATE_SKIPPED):
                 conn.execute(
-                    "UPDATE files SET md5=NULL WHERE chat_id=? AND message_id=?",
+                    "UPDATE files SET md5=NULL, force_overwrite=1 WHERE chat_id=? AND message_id=?",
                     (chat_id, message_id)
                 )
                 conn.execute(
