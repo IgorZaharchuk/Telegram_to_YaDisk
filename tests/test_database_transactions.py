@@ -252,6 +252,7 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         await connection.executescript("""
             CREATE TABLE files (
                 chat_id INTEGER, message_id INTEGER, state INTEGER, md5 TEXT,
+                force_overwrite INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (chat_id, message_id)
             );
             CREATE TABLE queue_items (
