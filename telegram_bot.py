@@ -2085,6 +2085,30 @@ async def handle_add_chat(uid: int, bot: Any, context: ContextTypes.DEFAULT_TYPE
     await safe_edit_or_send(bot, uid, edit_id, "➕ <b>ДОБАВЛЕНИЕ ЧАТА</b>\nОтправьте ID чата (-1001234567890):", Keyboard.back("chats"), is_user_action=True)
 
 
+def _parse_chat_id_input(value: str) -> Optional[int]:
+    """Принимает ID с единственным необязательным минусом."""
+    value = value.strip()
+    if not re.fullmatch(r"-?\d+", value):
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def _parse_window_time_input(value: str) -> Optional[str]:
+    """Разбирает пользовательское время без молчаливой очистки некорректного ввода."""
+    value = value.strip()
+    match = re.fullmatch(r"(\d{1,2})(?:(:|\.)(\d{2}))?", value)
+    if match is None:
+        return None
+    hour = int(match.group(1))
+    minute = int(match.group(3) or 0)
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
 async def handle_add_chat_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Обрабатывает ввод ID чата."""
     uid: int = update.effective_user.id
@@ -2095,11 +2119,11 @@ async def handle_add_chat_input(update: Update, context: ContextTypes.DEFAULT_TY
         await _telegram_api_call(update.message.delete)
     except Exception:
         pass
-    if not text.lstrip('-').isdigit():
+    chat_id = _parse_chat_id_input(text)
+    if chat_id is None:
         await send_temp_message(context.bot, uid, "❌ Неверный формат. Введите ID чата (-1001234567890)")
         await show_chats(uid, context.bot, context.user_data.get('current_edit_id'))
         return
-    chat_id: int = int(text)
     if chat_id > 0:
         await send_temp_message(context.bot, uid, "⚠️ ID чата обычно начинается с -100", 4)
     db: DatabaseManager = await get_db()
@@ -2127,24 +2151,11 @@ async def handle_add_window_input(update: Update, context: ContextTypes.DEFAULT_
         await _telegram_api_call(update.message.delete)
     except Exception:
         pass
-    t: str = re.sub(r'[^\d:.]', '', text)
-    h: int
-    m: int
-    if ':' in t:
-        h, m = map(int, t.split(':'))
-    elif '.' in t:
-        h, m = map(int, t.split('.'))
-    elif t.isdigit():
-        h, m = int(t), 0
-    else:
-        await send_temp_message(context.bot, uid, "❌ Неверный формат")
+    start = _parse_window_time_input(text)
+    if start is None:
+        await send_temp_message(context.bot, uid, "❌ Неверный формат времени. Используйте 9, 9:30 или 9.30")
         await show_windows(uid, context.bot, context.user_data.get('current_edit_id'))
         return
-    if not (0 <= h <= 23 and 0 <= m <= 59):
-        await send_temp_message(context.bot, uid, "❌ Неверный формат")
-        await show_windows(uid, context.bot, context.user_data.get('current_edit_id'))
-        return
-    start: str = f"{h:02d}:{m:02d}"
     context.user_data['window_start'] = start
     context.user_data['state'] = 'add_window_end'
     await send_temp_message(context.bot, uid, f"✅ Начало: {start}\nТеперь введите конец")
@@ -2162,24 +2173,11 @@ async def handle_add_window_end(update: Update, context: ContextTypes.DEFAULT_TY
         await _telegram_api_call(update.message.delete)
     except Exception:
         pass
-    t: str = re.sub(r'[^\d:.]', '', text)
-    h: int
-    m: int
-    if ':' in t:
-        h, m = map(int, t.split(':'))
-    elif '.' in t:
-        h, m = map(int, t.split('.'))
-    elif t.isdigit():
-        h, m = int(t), 0
-    else:
-        await send_temp_message(context.bot, uid, "❌ Неверный формат")
+    end = _parse_window_time_input(text)
+    if end is None:
+        await send_temp_message(context.bot, uid, "❌ Неверный формат времени. Используйте 9, 9:30 или 9.30")
         await show_windows(uid, context.bot, context.user_data.get('current_edit_id'))
         return
-    if not (0 <= h <= 23 and 0 <= m <= 59):
-        await send_temp_message(context.bot, uid, "❌ Неверный формат")
-        await show_windows(uid, context.bot, context.user_data.get('current_edit_id'))
-        return
-    end: str = f"{h:02d}:{m:02d}"
     start: Optional[str] = context.user_data.get('window_start')
     if not start:
         await send_temp_message(context.bot, uid, "❌ Ошибка: не найдено время начала")

@@ -162,5 +162,30 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([call.args for call in sleep.await_args_list], [(60,), (60,)])
 
 
+
+    def test_window_time_parser_accepts_supported_formats(self):
+        from telegram_bot import _parse_window_time_input
+
+        self.assertEqual(_parse_window_time_input("9"), "09:00")
+        self.assertEqual(_parse_window_time_input("9:30"), "09:30")
+        self.assertEqual(_parse_window_time_input("9.30"), "09:30")
+        self.assertEqual(_parse_window_time_input("23:59"), "23:59")
+
+    def test_window_time_parser_rejects_malformed_and_out_of_range_values(self):
+        from telegram_bot import _parse_window_time_input
+
+        for value in ("9:30:45", "9..30", "9:3", "24:00", "12:60", "-1", "abc", "9x30"):
+            with self.subTest(value=value):
+                self.assertIsNone(_parse_window_time_input(value))
+
+    def test_chat_id_parser_rejects_multiple_signs_and_malformed_values(self):
+        from telegram_bot import _parse_chat_id_input
+
+        for value in ("--123", "---100123", "-", "12-3", "abc"):
+            with self.subTest(value=value):
+                self.assertIsNone(_parse_chat_id_input(value))
+        self.assertEqual(_parse_chat_id_input("-1001234567890"), -1001234567890)
+        self.assertEqual(_parse_chat_id_input("12345"), 12345)
+
 if __name__ == "__main__":
     unittest.main()
