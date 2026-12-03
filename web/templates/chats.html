@@ -2,44 +2,49 @@
 <html lang="ru">
 <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0">
-    {% if request.args.get('scanning') == '1' %}<meta http-equiv="refresh" content="5">{% endif %}<title>Чаты — Telegram Backup</title>
-
-<link rel="stylesheet" href="/backup/static/main.css">
+    <title>Чаты — Telegram Backup</title>
+    <link rel="stylesheet" href="/backup/static/main.css">
 </head>
 <body>
 {% include "_nav.html" %}
-<div class="container">
-    {% if request.args.get('msg') %}
-    <div class="error">{{ request.args.get('msg') }}</div>
-    {% endif %}
-    {% if request.args.get('scanning') == '1' %}<p>🔄 Идёт сканирование... Страница обновляется автоматически.</p>{% endif %}
-<h1>💬 Управление чатами</h1>
-<div class="section">
-    <form method="POST" action="{{ url_for('backup.add_chat') }}">
-        <input type="text" name="chat_id" placeholder="ID чата (-1001234567890)">
-        <button class="btn btn-green">➕ Добавить чат</button>
-    </form>
-</div>
-<form method="POST" action="{{ url_for('backup.refresh_all_cache') }}">
-    <button class="btn btn-blue">🔄 Обновить кэш всех чатов</button>
-</form>
-{% for chat in chats %}
-<div class="section">
-    <div class="flex">
-        <h2><a href="{{ url_for('backup.chat_detail', chat_id=chat.id) }}">{{ chat.name }}</a> <small>ID: {{ chat.id }}</small></h2>
-        <div>
-            
-            
-        </div>
+<div class="container" id="chats-page">
+    {% if request.args.get('msg') %}<div class="error">{{ request.args.get('msg') }}</div>{% endif %}
+    <h1>💬 Управление чатами</h1>
+    <div class="section">
+        <form method="POST" action="{{ url_for('backup.add_chat') }}">
+            <input type="text" name="chat_id" placeholder="ID чата (-1001234567890)">
+            <button class="btn btn-green">➕ Добавить чат</button>
+        </form>
     </div>
-    <p>
-        <span class="tag tag-green">✅ Загружено: {{ chat.stats.uploaded or 0 }}/{{ chat.stats.total or 0 }}</span>
-        <span class="tag tag-red">❌ Ошибок: {{ chat.stats.errors or 0 }}</span>
-        <span class="tag">🗜️ Сжато: {{ chat.stats.compressed or 0 }}</span>
-        <span class="tag">💾 {{ fmt_size(chat.stats.uploaded_bytes or 0) }} / {{ fmt_size(chat.stats.total_bytes or 0) }}</span>
-        <span class="tag tag-blue">📂 Тем: {{ chat.topics_count }}</span>
-    </p>
-    <div>
+    <div class="section">
+        <div class="flex">
+            <h2>🔄 Сканирование всех чатов</h2>
+            <form method="POST" action="{{ url_for('backup.refresh_all_cache') }}">
+                <button class="btn btn-blue">🔄 Сканировать все чаты</button>
+            </form>
+        </div>
+        <div id="all-scan-status" aria-live="polite">Сканирование не выполняется</div>
+        <div id="all-scan-items"></div>
+        <small id="chats-live-status">Автообновление каждые 2 секунды</small>
+    </div>
+    <div id="chat-list">
+    {% for chat in chats %}
+    <div class="section chat-card" data-chat-id="{{ chat.id }}">
+        <div class="flex">
+            <h2><a href="{{ url_for('backup.chat_detail', chat_id=chat.id) }}">{{ chat.name }}</a> <small>ID: {{ chat.id }}</small></h2>
+        </div>
+        <p class="chat-stats">
+            <span class="tag tag-green">✅ Загружено: {{ chat.stats.uploaded or 0 }}/{{ chat.stats.total or 0 }}</span>
+            <span class="tag tag-red">❌ Ошибок: {{ chat.stats.errors or 0 }}</span>
+            <span class="tag">🗜️ Сжато: {{ chat.stats.compressed or 0 }}</span>
+            <span class="tag">💾 {{ fmt_size(chat.stats.uploaded_bytes or 0) }} / {{ fmt_size(chat.stats.total_bytes or 0) }}</span>
+            <span class="tag tag-blue">📂 Тем: {{ chat.topics_count }}</span>
+        </p>
+        <div class="chat-scan" aria-live="polite">
+            <span class="chat-scan-label">Сканирование не выполняется</span>
+            <div class="progress-bar" hidden><div class="progress-fill download" style="width:0%"></div></div>
+            <small class="chat-scan-details"></small>
+        </div>
         <div class="flex chat-actions" style="margin-top:8px">
             <a href="{{ url_for('backup.chat_detail', chat_id=chat.id) }}" class="btn btn-blue">📂 Управление</a>
             <form method="POST" action="{{ url_for('backup.delete_chat', chat_id=chat.id) }}" onsubmit="return confirm('Удалить чат из списка? История и очередь будут удалены. Файлы на Яндекс.Диске и в папке загрузок останутся.')">
@@ -47,20 +52,90 @@
             </form>
         </div>
     </div>
-    {% if chat.scan and not chat.scan.completed %}
-    <div>
-        <span>🔄 Сканируется: {{ chat.scan.chat_name or chat.name }}{% if chat.scan.current_topic %} → 📂 {{ chat.scan.current_topic }}{% endif %}</span>
-        <div>
-            <span>📊 Найдено: <strong>{{ chat.scan.files_found }}</strong></span>
-            <span>📁 Всего: <strong>{{ chat.stats.total or 0 }}</strong></span>
-            <span>✅ Загружено: <strong>{{ chat.stats.uploaded or 0 }}</strong></span>
-        </div>
-        <div class="progress-bar"><div class="progress-fill download" style="width:{{ chat.scan.percent }}%"></div></div>
-        <span>{{ "%.0f"|format(chat.scan.percent) }}%</span>
+    {% else %}
+    <p>Нет добавленных чатов. <a href="{{ url_for('backup.settings') }}">Добавить чат</a></p>
+    {% endfor %}
     </div>
-    {% endif %}
 </div>
-{% else %}
-<p>Нет добавленных чатов. <a href="{{ url_for('backup.settings') }}">Добавить чат</a></p>
-{% endfor %}
-</div></body></html>
+<script>
+(function () {
+    let inFlight = false;
+    function render(data) {
+        const scans = data.scan_progress || {};
+        const ids = Object.keys(scans);
+        const all = document.getElementById('all-scan-status');
+        const items = document.getElementById('all-scan-items');
+        all.textContent = ids.length ? 'Активно сканируется чатов: ' + ids.length : 'Сканирование не выполняется';
+        items.replaceChildren();
+        ids.forEach(function (id) {
+            const scan = scans[id] || {};
+            const item = document.createElement('div');
+            item.className = 'scan-item';
+            const title = document.createElement('strong');
+            title.textContent = String(scan.chat_name || ('Чат ' + id)) +
+                (scan.current_topic ? ' — ' + scan.current_topic : '');
+            item.appendChild(title);
+            const bar = document.createElement('div');
+            bar.className = 'progress-bar';
+            const fill = document.createElement('div');
+            fill.className = 'progress-fill download';
+            fill.style.width = Math.max(0, Math.min(100, Number(scan.percent) || 0)) + '%';
+            bar.appendChild(fill);
+            item.appendChild(bar);
+            const detail = document.createElement('small');
+            detail.textContent = (Number(scan.percent) || 0).toFixed(0) + '% · Найдено: ' +
+                (Number(scan.files_found) || 0);
+            item.appendChild(detail);
+            items.appendChild(item);
+        });
+        (data.chat_overview || []).forEach(function (chat) {
+            const card = document.querySelector('.chat-card[data-chat-id="' + String(chat.chat_id) + '"]');
+            if (!card) return;
+            const scan = scans[String(chat.chat_id)];
+            const label = card.querySelector('.chat-scan-label');
+            const bar = card.querySelector('.progress-bar');
+            const fill = card.querySelector('.progress-fill');
+            const details = card.querySelector('.chat-scan-details');
+            if (scan) {
+                label.textContent = '🔄 ' + String(scan.current_topic || scan.chat_name || chat.name || 'Сканирование');
+                bar.hidden = false;
+                fill.style.width = Math.max(0, Math.min(100, Number(scan.percent) || 0)) + '%';
+                details.textContent = (Number(scan.percent) || 0).toFixed(0) +
+                    '% · Найдено: ' + (Number(scan.files_found) || 0);
+            } else {
+                label.textContent = 'Сканирование не выполняется';
+                bar.hidden = true;
+                details.textContent = '';
+            }
+            const stats = card.querySelector('.chat-stats');
+            const values = [
+                '✅ Загружено: ' + (chat.uploaded || 0) + '/' + (chat.total || 0),
+                '❌ Ошибок: ' + (chat.errors || 0),
+                '🗜️ Сжато: ' + (chat.compressed || 0)
+            ];
+            stats.querySelectorAll('.tag').forEach(function (tag, index) {
+                if (values[index]) tag.textContent = values[index];
+            });
+        });
+        document.getElementById('chats-live-status').textContent =
+            'Обновлено: ' + new Date().toLocaleTimeString();
+    }
+    async function refresh() {
+        if (inFlight || document.hidden) return;
+        inFlight = true;
+        try {
+            const response = await fetch('/backup/api/status', {cache: 'no-store', headers: {'Accept': 'application/json'}});
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            render(await response.json());
+        } catch (error) {
+            document.getElementById('chats-live-status').textContent = 'Нет связи; повтор через 2 секунды';
+        } finally {
+            inFlight = false;
+        }
+    }
+    refresh();
+    window.setInterval(refresh, 2000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+})();
+</script>
+</body></html>
