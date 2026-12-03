@@ -40,11 +40,6 @@
             <span class="tag">💾 {{ fmt_size(chat.stats.uploaded_bytes or 0) }} / {{ fmt_size(chat.stats.total_bytes or 0) }}</span>
             <span class="tag tag-blue">📂 Тем: {{ chat.topics_count }}</span>
         </p>
-        <div class="chat-scan" aria-live="polite">
-            <span class="chat-scan-label"></span>
-            <div class="progress-bar" hidden><div class="progress-fill download" style="width:0%"></div></div>
-            <small class="chat-scan-details"></small>
-        </div>
         <div class="flex chat-actions" style="margin-top:8px">
             <a href="{{ url_for('backup.chat_detail', chat_id=chat.id) }}" class="btn btn-blue">📂 Управление</a>
             <form method="POST" action="{{ url_for('backup.delete_chat', chat_id=chat.id) }}" onsubmit="return confirm('Удалить чат из списка? История и очередь будут удалены. Файлы на Яндекс.Диске и в папке загрузок останутся.')">
@@ -91,22 +86,6 @@
         (data.chat_overview || []).forEach(function (chat) {
             const card = document.querySelector('.chat-card[data-chat-id="' + String(chat.chat_id) + '"]');
             if (!card) return;
-            const scan = scans[String(chat.chat_id)];
-            const label = card.querySelector('.chat-scan-label');
-            const bar = card.querySelector('.progress-bar');
-            const fill = card.querySelector('.progress-fill');
-            const details = card.querySelector('.chat-scan-details');
-            if (scan) {
-                label.textContent = '🔄 ' + String(scan.current_topic || scan.chat_name || chat.name || 'Сканирование');
-                bar.hidden = false;
-                fill.style.width = Math.max(0, Math.min(100, Number(scan.percent) || 0)) + '%';
-                details.textContent = (Number(scan.percent) || 0).toFixed(0) +
-                    '% · Найдено: ' + (Number(scan.files_found) || 0);
-            } else {
-                label.textContent = '';
-                bar.hidden = true;
-                details.textContent = '';
-            }
             const stats = card.querySelector('.chat-stats');
             const values = [
                 '✅ Загружено: ' + (chat.uploaded || 0) + '/' + (chat.total || 0),
