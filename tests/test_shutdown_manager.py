@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
 
+import main as main_module
 from main import PROJECT_DIR, ShutdownManager, resolve_log_file
 
 
@@ -124,6 +125,39 @@ class ShutdownManagerTests(unittest.IsolatedAsyncioTestCase):
         compressor.shutdown.assert_awaited_once()
         telegram.disconnect.assert_awaited_once()
         yandex.disconnect.assert_awaited_once()
+
+
+    async def test_partial_component_initialization_closes_database(self):
+        database = SimpleNamespace(
+            get_download_dir=AsyncMock(side_effect=RuntimeError("settings read failed")),
+            close=AsyncMock(),
+        )
+        with (
+            patch.dict(os.environ, {
+                "API_ID": "12345",
+                "API_HASH": "api-hash",
+                "YA_DISK_TOKEN": "disk-token",
+            }),
+            patch.object(main_module, "get_db", new=AsyncMock(return_value=database)),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "settings read failed"):
+                await main_module._init_components()
+
+        database.close.assert_awaited_once()
+
+    async def test_component_initialization_failure_removes_pid_registration(self):
+        with (
+            patch.object(main_module, "write_pid"),
+            patch.object(main_module, "remove_pid") as remove_pid,
+            patch.object(
+                main_module, "_init_components",
+                new=AsyncMock(side_effect=RuntimeError("initialization failed")),
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "initialization failed"):
+                await main_module.main_async()
+
+        remove_pid.assert_called_once_with()
 
 
 if __name__ == "__main__":
