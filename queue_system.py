@@ -716,9 +716,6 @@ class FileProcessor:
             if item.metadata.get('force_overwrite'):
                 exists, size, same_content = False, 0, False
             else:
-                if item.metadata.get('force_overwrite'):
-                exists, size, same_content = False, 0, False
-            else:
                 exists, size, same_content = await self._remote_file_matches(item, local_candidate)
             if (
                 not item.metadata.get('force_overwrite')
@@ -813,7 +810,10 @@ class FileProcessor:
                 else item.local_path if item.local_path and os.path.exists(item.local_path)
                 else None
             )
-            exists, size, same_content = await self._remote_file_matches(item, local_candidate)
+            if item.metadata.get('force_overwrite'):
+                exists, size, same_content = False, 0, False
+            else:
+                exists, size, same_content = await self._remote_file_matches(item, local_candidate)
             if exists and size > 0 and same_content:
                 logger.info(f"⏭️ Содержимое уже на диске, пропускаем сжатие: {item.filename}")
                 if not await self._complete_event(
