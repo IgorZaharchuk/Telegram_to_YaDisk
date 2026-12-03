@@ -82,6 +82,7 @@ class WebTemplateTests(unittest.TestCase):
     def test_chats_page_polls_global_scan_progress_without_reload(self):
         source = (TEMPLATE_DIR / "chats.html").read_text(encoding="utf-8")
         self.assertIn("Сканировать все чаты", source)
+        self.assertNotIn("Сканирование не выполняется", source)
         self.assertIn("setInterval(refresh, 2000)", source)
         self.assertIn("data.scan_progress", source)
         self.assertNotIn("http-equiv=" + '"refresh"', source)
@@ -96,7 +97,8 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("backup.chat_status", source)
         self.assertIn("setInterval(refresh, 2000)", source)
         self.assertIn("renderScan(data.scan || {}, !!data.scan_active)", source)
-        self.assertIn("Сканировать / обновить кэш", source)
+        self.assertIn("Сканировать", source)
+        self.assertNotIn("Сканирование не выполняется", source)
         self.assertNotIn("http-equiv=" + '"refresh"', source)
 
     def test_chat_status_endpoint_is_read_only_and_returns_topics(self):
