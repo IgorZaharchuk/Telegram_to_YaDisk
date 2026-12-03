@@ -76,8 +76,9 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("renderScan(data.scan_progress)", source)
         self.assertIn("renderChatStats(data.chat_stats)", source)
         self.assertIn("setInterval(refresh, 1000)", source)
-        self.assertNotIn("window.location.reload()", source)
-        self.assertNotIn("}, 4000)", source)
+        self.assertIn("window.location.reload()", source)
+        self.assertIn("}, 4000)", source)
+        self.assertIn("Math.floor(Date.now() / 4000)", source)
 
     def test_chats_page_polls_global_scan_progress_without_reload(self):
         source = (TEMPLATE_DIR / "chats.html").read_text(encoding="utf-8")
@@ -87,10 +88,11 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("data.scan_progress", source)
         self.assertNotIn("http-equiv=" + '"refresh"', source)
 
-    def test_dashboard_uses_polling_without_forced_page_reload(self):
+    def test_dashboard_keeps_periodic_full_refresh_fallback(self):
         source = (TEMPLATE_DIR / "dashboard.html").read_text(encoding="utf-8")
         self.assertIn("setInterval(refresh, 1000)", source)
-        self.assertNotIn("window.location.reload()", source)
+        self.assertIn("window.location.reload()", source)
+        self.assertIn("}, 4000)", source)
 
     def test_chat_detail_has_live_scan_polling_and_unified_controls(self):
         source = (TEMPLATE_DIR / "chat_detail.html").read_text(encoding="utf-8")
