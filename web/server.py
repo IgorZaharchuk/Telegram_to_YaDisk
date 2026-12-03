@@ -1021,7 +1021,6 @@ def delete_chat(chat_id):
 def reset_chat_errors(chat_id):
     chat_id = int(chat_id)
     conn = get_db()
-    now = time.time()
     conn.execute("UPDATE files SET state=?, attempts=0, last_error=NULL WHERE chat_id=? AND state=?", (STATE_UNLOADED, chat_id, STATE_ERROR))
     conn.execute(
         """DELETE FROM queue_retry
@@ -1029,10 +1028,13 @@ def reset_chat_errors(chat_id):
         (chat_id, STATUS_FAILED)
     )
     conn.execute(
-        """UPDATE queue_items
-           SET status=?, attempts=0, last_error=NULL, updated_at=?
-           WHERE chat_id=? AND status=?""",
-        (STATUS_PENDING_CHECK, now, chat_id, STATUS_FAILED)
+        """DELETE FROM active_progress
+           WHERE key IN (SELECT key FROM queue_items WHERE chat_id=? AND status=?)""",
+        (chat_id, STATUS_FAILED)
+    )
+    conn.execute(
+        "DELETE FROM queue_items WHERE chat_id=? AND status=?",
+        (chat_id, STATUS_FAILED)
     )
     conn.execute("UPDATE chat_stats SET errors=0 WHERE chat_id=?", (chat_id,))
     conn.commit()
@@ -1292,7 +1294,6 @@ def select_unuploaded_files(chat_id, topic_id):
 def reset_topic_errors(chat_id, topic_id):
     chat_id = int(chat_id)
     conn = get_db()
-    now = time.time()
     conn.execute("UPDATE files SET state=?, attempts=0, last_error=NULL WHERE chat_id=? AND topic_id=? AND state=?", (STATE_UNLOADED, chat_id, topic_id, STATE_ERROR))
     conn.execute(
         """DELETE FROM queue_retry
@@ -1303,10 +1304,16 @@ def reset_topic_errors(chat_id, topic_id):
         (chat_id, topic_id, STATUS_FAILED)
     )
     conn.execute(
-        """UPDATE queue_items
-           SET status=?, attempts=0, last_error=NULL, updated_at=?
-           WHERE chat_id=? AND topic_id=? AND status=?""",
-        (STATUS_PENDING_CHECK, now, chat_id, topic_id, STATUS_FAILED)
+        """DELETE FROM active_progress
+           WHERE key IN (
+               SELECT key FROM queue_items
+               WHERE chat_id=? AND topic_id=? AND status=?
+           )""",
+        (chat_id, topic_id, STATUS_FAILED)
+    )
+    conn.execute(
+        "DELETE FROM queue_items WHERE chat_id=? AND topic_id=? AND status=?",
+        (chat_id, topic_id, STATUS_FAILED)
     )
     conn.commit()
     conn.close()

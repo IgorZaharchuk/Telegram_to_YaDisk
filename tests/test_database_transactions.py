@@ -44,6 +44,93 @@ class ScheduleTimeValidationTests(unittest.TestCase):
                     DatabaseManager._time_to_minutes(value)
 
 
+class FileErrorResetQueueConsistencyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chat_and_topic_error_reset_remove_terminal_queue_rows(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE files (
+                chat_id INTEGER, topic_id INTEGER, message_id INTEGER,
+                state INTEGER, attempts INTEGER, last_error TEXT
+            );
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, chat_id INTEGER, topic_id INTEGER,
+                status TEXT
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
+            CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, errors INTEGER);
+            INSERT INTO files VALUES
+                (10, 1, 101, 5, 3, 'topic error'),
+                (10, 1, 102, 5, 4, 'topic error 2'),
+                (10, 2, 201, 5, 5, 'chat error'),
+                (20, 1, 301, 5, 2, 'other chat error');
+            INSERT INTO queue_items VALUES
+                ('10:101', 10, 1, 'failed'),
+                ('10:102', 10, 1, 'failed'),
+                ('10:201', 10, 2, 'failed'),
+                ('20:301', 20, 1, 'failed'),
+                ('10:999', 10, 9, 'pending_check');
+            INSERT INTO queue_retry VALUES
+                ('10:101'), ('10:102'), ('10:201'), ('20:301');
+            INSERT INTO active_progress VALUES
+                ('10:101'), ('10:102'), ('10:201'), ('20:301');
+            INSERT INTO chat_stats VALUES (10, 3), (20, 1);
+        """)
+        await connection.commit()
+        manager = DatabaseManager.__new__(DatabaseManager)
+        manager._write_lock = asyncio.Lock()
+        manager.get_connection = AsyncMock(return_value=connection)
+        try:
+            self.assertEqual(await manager.reset_topic_errors(10, 1), 2)
+            cursor = await connection.execute(
+                "SELECT message_id, state, attempts, last_error FROM files "
+                "WHERE chat_id=10 ORDER BY message_id"
+            )
+            self.assertEqual(
+                [(r["message_id"], r["state"], r["attempts"], r["last_error"])
+                 for r in await cursor.fetchall()],
+                [
+                    (101, database.STATE_UNLOADED, 0, None),
+                    (102, database.STATE_UNLOADED, 0, None),
+                    (201, database.STATE_ERROR, 5, "chat error"),
+                ],
+            )
+            cursor = await connection.execute("SELECT key FROM queue_items ORDER BY key")
+            self.assertEqual(
+                [r["key"] for r in await cursor.fetchall()],
+                ["10:201", "10:999", "20:301"],
+            )
+            cursor = await connection.execute("SELECT key FROM queue_retry ORDER BY key")
+            self.assertEqual([r["key"] for r in await cursor.fetchall()],
+                             ["10:201", "20:301"])
+            cursor = await connection.execute("SELECT key FROM active_progress ORDER BY key")
+            self.assertEqual([r["key"] for r in await cursor.fetchall()],
+                             ["10:201", "20:301"])
+            cursor = await connection.execute("SELECT errors FROM chat_stats WHERE chat_id=10")
+            self.assertEqual((await cursor.fetchone())["errors"], 1)
+
+            self.assertEqual(await manager.reset_chat_errors(10), 1)
+            cursor = await connection.execute(
+                "SELECT message_id, state FROM files WHERE chat_id=10 ORDER BY message_id"
+            )
+            self.assertEqual(
+                [(r["message_id"], r["state"]) for r in await cursor.fetchall()],
+                [
+                    (101, database.STATE_UNLOADED),
+                    (102, database.STATE_UNLOADED),
+                    (201, database.STATE_UNLOADED),
+                ],
+            )
+            cursor = await connection.execute("SELECT key FROM queue_items ORDER BY key")
+            self.assertEqual([r["key"] for r in await cursor.fetchall()],
+                             ["10:999", "20:301"])
+            cursor = await connection.execute("SELECT errors FROM chat_stats WHERE chat_id=10")
+            self.assertEqual((await cursor.fetchone())["errors"], 0)
+        finally:
+            await connection.close()
+
+
 class MainProcessStatusTests(unittest.TestCase):
     def test_status_uses_configured_json_pid_record(self):
         with patch.dict("os.environ", {"TG2YA_PID_FILE": "/tmp/tg2ya-test.pid"}):

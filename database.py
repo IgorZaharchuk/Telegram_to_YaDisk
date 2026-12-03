@@ -926,8 +926,9 @@ class DatabaseManager:
         async def op(db: aiosqlite.Connection) -> int:
             cursor: aiosqlite.Cursor = await db.execute("UPDATE files SET state = ?, attempts = 0, last_error = NULL WHERE chat_id = ? AND state = ?", (STATE_UNLOADED, chat_id, STATE_ERROR))
             count: int = cursor.rowcount
-            # Явный сброс ошибок должен вернуть и связанные queue_items
-            # в очередь; иначе add_queue_item будет блокироваться старым FAILED.
+            # Reset makes these files available for explicit reselection.
+            # Remove terminal queue records so they cannot be claimed while the
+            # corresponding files are in STATE_UNLOADED.
             await db.execute(
                 """DELETE FROM queue_retry
                    WHERE key IN (
@@ -937,18 +938,23 @@ class DatabaseManager:
                 (chat_id, STATUS_FAILED)
             )
             await db.execute(
-                """UPDATE queue_items
-                   SET status = ?, attempts = 0, last_error = NULL,
-                       updated_at = ?
-                   WHERE chat_id = ? AND status = ?""",
-                (STATUS_PENDING_CHECK, time.time(), chat_id, STATUS_FAILED)
+                """DELETE FROM active_progress
+                   WHERE key IN (
+                       SELECT key FROM queue_items
+                       WHERE chat_id = ? AND status = ?
+                   )""",
+                (chat_id, STATUS_FAILED)
+            )
+            await db.execute(
+                "DELETE FROM queue_items WHERE chat_id = ? AND status = ?",
+                (chat_id, STATUS_FAILED)
             )
             await db.execute("UPDATE chat_stats SET errors = 0 WHERE chat_id = ?", (chat_id,))
             return count
         return await self._with_transaction(op)
     
     async def reset_topic_errors(self, chat_id: int, topic_id: int) -> int:
-        """Сбрасывает ошибки темы и атомарно восстанавливает связанные FAILED jobs."""
+        """Сбрасывает ошибки темы и удаляет старые terminal queue records."""
         async def op(db_conn):
             cursor = await db_conn.execute(
                 "SELECT message_id FROM files WHERE chat_id = ? AND topic_id = ? AND state = ?",
@@ -960,14 +966,13 @@ class DatabaseManager:
                 "WHERE chat_id = ? AND topic_id = ? AND state = ?",
                 (STATE_UNLOADED, chat_id, topic_id, STATE_ERROR)
             )
-            now = time.time()
             for message_id in error_ids:
                 key = f"{chat_id}:{message_id}"
                 await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
+                await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (key,))
                 await db_conn.execute(
-                    "UPDATE queue_items SET status = ?, attempts = 0, last_error = NULL, "
-                    "last_attempt_time = NULL, updated_at = ? WHERE key = ? AND status = ?",
-                    (STATUS_PENDING_CHECK, now, key, STATUS_FAILED)
+                    "DELETE FROM queue_items WHERE key = ? AND status = ?",
+                    (key, STATUS_FAILED)
                 )
             await db_conn.execute(
                 "UPDATE chat_stats SET errors = MAX(0, errors - ?) WHERE chat_id = ?",
