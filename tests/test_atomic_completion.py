@@ -28,7 +28,7 @@ class AtomicCompletionTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE queue_items (key TEXT PRIMARY KEY);
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
-            CREATE TABLE files (chat_id INTEGER, message_id INTEGER, state INTEGER, remote_filename TEXT, force_overwrite INTEGER DEFAULT 0, attempts INTEGER, last_error TEXT);
+            CREATE TABLE files (chat_id INTEGER, message_id INTEGER, state INTEGER, remote_filename TEXT, remote_dir TEXT, force_overwrite INTEGER DEFAULT 0, attempts INTEGER, last_error TEXT);
             CREATE TABLE history (timestamp REAL, chat_id INTEGER, topic_id INTEGER, message_id INTEGER, filename TEXT, status TEXT, size INTEGER, compressed_size INTEGER, stage TEXT, error TEXT, details TEXT, chat_name TEXT, topic_name TEXT);
             CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, uploaded INTEGER DEFAULT 0, uploaded_bytes INTEGER DEFAULT 0, skipped INTEGER DEFAULT 0, total_bytes INTEGER DEFAULT 0, updated_at REAL);
             CREATE TABLE stage_stats (stage TEXT PRIMARY KEY, processed INTEGER DEFAULT 0, success INTEGER DEFAULT 0, skipped INTEGER DEFAULT 0, updated_at REAL);
@@ -58,14 +58,15 @@ class AtomicCompletionTests(unittest.IsolatedAsyncioTestCase):
     def event(self):
         return {'chat_id': 1, 'topic_id': 0, 'message_id': 2, 'filename': 'file.bin',
                 'size': 100, 'compressed_size': 80, 'chat_name': 'chat', 'topic_name': 'general',
-                'details': {'reason': 'verified'}}
+                'details': {'reason': 'verified'}, 'remote_dir': '/backup/chat/general'}
 
     async def test_uploaded_result_and_queue_removal_are_one_transaction(self):
         committed = await self.db.complete_queue_event('1:2', 'worker-a', STATE_UPLOADED, 'file__hash.bin', self.event(), 'uploaded')
         self.assertTrue(committed)
-        file_row = self.connection.execute('SELECT state, remote_filename FROM files').fetchone()
+        file_row = self.connection.execute('SELECT state, remote_filename, remote_dir FROM files').fetchone()
         self.assertEqual(file_row['state'], STATE_UPLOADED)
         self.assertEqual(file_row['remote_filename'], 'file__hash.bin')
+        self.assertEqual(file_row['remote_dir'], '/backup/chat/general')
         stats = self.connection.execute('SELECT uploaded, uploaded_bytes FROM chat_stats').fetchone()
         self.assertEqual(tuple(stats), (1, 80))
         stage = self.connection.execute("SELECT processed, success FROM stage_stats WHERE stage='upload'").fetchone()
