@@ -379,6 +379,49 @@ class QueueFailureTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CrashRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_deselected_stuck_item_is_discarded_without_becoming_error(self):
+        class Cursor:
+            rowcount = 1
+
+            async def fetchall(self):
+                return [{
+                    "key": "123:456",
+                    "chat_id": 123,
+                    "message_id": 456,
+                    "filename": "file.mp4",
+                    "status": FileStatus.PENDING_UPLOAD.value,
+                    "attempts": 3,
+                    "max_attempts": 3,
+                    "file_state": 5,
+                }]
+
+        class FakeDB:
+            def __init__(self):
+                self.sql = []
+                self.params = []
+
+            async def execute(self, sql, params=()):
+                self.sql.append(sql)
+                self.params.append(params)
+                if sql.lstrip().startswith("SELECT qi.key"):
+                    return Cursor()
+                return type("EmptyCursor", (), {"rowcount": 1})()
+
+            async def _with_transaction(self, operation):
+                return await operation(self)
+
+        queue = QueueSystem.__new__(QueueSystem)
+        queue.db = FakeDB()
+
+        await queue._recover_from_crash()
+
+        self.assertTrue(any(sql.startswith("DELETE FROM queue_items") for sql in queue.db.sql))
+        self.assertFalse(any(sql.startswith("UPDATE files SET state") for sql in queue.db.sql))
+        self.assertFalse(any(
+            sql.startswith("UPDATE queue_items") and "status = ?" in sql
+            for sql in queue.db.sql
+        ))
+
     async def test_stuck_item_recovery_uses_chat_and_message_ids_atomically(self):
         class Cursor:
             rowcount = 1
@@ -392,6 +435,7 @@ class CrashRecoveryTests(unittest.IsolatedAsyncioTestCase):
                     "status": FileStatus.PENDING_UPLOAD.value,
                     "attempts": 3,
                     "max_attempts": 3,
+                    "file_state": STATE_SELECTED,
                 }]
 
         class FakeDB:
