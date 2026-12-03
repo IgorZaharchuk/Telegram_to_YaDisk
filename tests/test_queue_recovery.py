@@ -472,6 +472,46 @@ class CrashRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unexpected_worker_exception_is_recorded_and_claim_is_released(self):
+        queue = QueueSystem.__new__(QueueSystem)
+        queue._fail_item = AsyncMock()
+        queue._release_cancelled_claim = AsyncMock()
+        item = QueueItem(
+            chat_id=1, message_id=2, filename="video.mp4",
+            remote_dir="/backup/chat", status=FileStatus.PENDING_COMPRESS
+        )
+
+        async def fail():
+            raise OSError("source file disappeared")
+
+        result = await queue._run_claimed(item, "worker-1", fail)
+
+        self.assertFalse(result)
+        queue._fail_item.assert_awaited_once_with(
+            item, "source file disappeared", "worker-1"
+        )
+        queue._release_cancelled_claim.assert_not_awaited()
+
+    async def test_unexpected_worker_failure_releases_claim_if_failure_cannot_be_persisted(self):
+        queue = QueueSystem.__new__(QueueSystem)
+        queue._fail_item = AsyncMock(side_effect=RuntimeError("database unavailable"))
+        queue._release_cancelled_claim = AsyncMock()
+        item = QueueItem(
+            chat_id=1, message_id=2, filename="video.mp4",
+            remote_dir="/backup/chat", status=FileStatus.PENDING_COMPRESS
+        )
+
+        async def fail():
+            raise OSError("source file disappeared")
+
+        result = await queue._run_claimed(item, "worker-1", fail)
+
+        self.assertFalse(result)
+        queue._fail_item.assert_awaited_once_with(
+            item, "source file disappeared", "worker-1"
+        )
+        queue._release_cancelled_claim.assert_awaited_once_with(item, "worker-1")
+
     async def test_cancelled_worker_releases_owned_claim_and_progress_atomically(self):
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row

@@ -1490,6 +1490,17 @@ class QueueSystem:
             except Exception:
                 logger.exception("Failed to release queue claim after worker cancellation")
             raise
+        except Exception as error:
+            logger.exception("Unexpected queue worker failure for %s", item.key)
+            try:
+                await self._fail_item(item, str(error), worker_id)
+            except Exception:
+                logger.exception("Failed to persist unexpected queue worker failure for %s", item.key)
+                try:
+                    await self._release_cancelled_claim(item, worker_id)
+                except Exception:
+                    logger.exception("Failed to release queue claim after unexpected worker failure")
+            return False
 
     async def _run_check_worker(self, worker_id: str) -> bool:
         """Одноразовый воркер проверки существования на Яндекс.Диске."""
