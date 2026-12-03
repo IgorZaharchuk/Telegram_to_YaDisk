@@ -218,7 +218,7 @@ def fmt_bar(p, width=13):
     """Прогресс-бар: ▰▰▰▱▱▱ 45%"""
     if p is None: p = 0
     try: p = float(p)
-    except: p = 0
+    except (TypeError, ValueError, OverflowError): p = 0
     p = max(0, min(100, p))
     filled = int(width * p / 100)
     return '▰' * filled + '▱' * (width - filled), p
@@ -233,13 +233,17 @@ def is_running():
 
 def get_heartbeat_age():
     """Возраст последнего heartbeat из active_progress/queue_processing."""
+    conn = None
     try:
         conn = get_db()
         row = conn.execute("SELECT MAX(updated_at) FROM (SELECT updated_at FROM queue_processing WHERE started_at > ? UNION ALL SELECT updated_at FROM active_progress WHERE updated_at > ?)", (time.time()-3600, time.time()-3600)).fetchone()
-        conn.close()
         if row and row[0]:
             return max(0, time.time() - row[0])
-    except: pass
+    except sqlite3.Error:
+        pass
+    finally:
+        if conn is not None:
+            conn.close()
     return 0
 
 def read_log(path, lines=500):
@@ -254,7 +258,7 @@ def get_session_stats():
     conn.close()
     if row:
         try: return json.loads(row['value'])
-        except: pass
+        except (TypeError, ValueError): pass
     return {'uploaded': 0, 'downloaded': 0, 'compressed': 0, 'checked': 0, 'skipped': 0}
 
 def _normalize_chat_ids(raw_chat_ids):
