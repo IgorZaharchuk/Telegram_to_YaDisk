@@ -199,6 +199,7 @@ class WebSecurityTests(unittest.TestCase):
                         message_id INTEGER NOT NULL,
                         state INTEGER NOT NULL,
                         md5 TEXT,
+                        force_overwrite INTEGER NOT NULL DEFAULT 0,
                         PRIMARY KEY (chat_id, message_id)
                     );
                     CREATE TABLE queue_items (
@@ -269,6 +270,7 @@ class WebSecurityTests(unittest.TestCase):
                         topic_id INTEGER NOT NULL,
                         state INTEGER NOT NULL,
                         md5 TEXT,
+                        force_overwrite INTEGER NOT NULL DEFAULT 0,
                         PRIMARY KEY (chat_id, message_id)
                     );
                     CREATE TABLE queue_items (
