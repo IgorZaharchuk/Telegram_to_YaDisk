@@ -402,6 +402,7 @@ def api_status():
         'sys_err_count': sys_err_count,
         'scan_progress': scan_progress,
         'chat_stats': chat_stats,
+        'chat_overview': [dict(row) for row in c.execute("SELECT cs.chat_id, cn.name, cs.total, cs.uploaded, cs.errors, cs.compressed, cs.uploaded_bytes, cs.total_bytes FROM chat_stats cs LEFT JOIN chat_names cn ON cs.chat_id=cn.chat_id")],
         'system': sys_data
     })
 
