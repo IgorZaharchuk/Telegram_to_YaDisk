@@ -682,7 +682,10 @@ def chat_status(chat_id):
     scan = dict(c.execute("SELECT * FROM scan_progress WHERE chat_id=?", (chat_id,)).fetchone() or {})
 
     topics = []
-    for row in c.execute("SELECT * FROM topics WHERE chat_id=? ORDER BY topic_name", (chat_id,)):
+    topic_rows = list(c.execute(
+        "SELECT * FROM topics WHERE chat_id=? ORDER BY topic_name", (chat_id,)
+    ))
+    for row in topic_rows:
         topic = dict(row)
         topic_id = topic['topic_id']
         topic['files_count'] = c.execute(
