@@ -663,6 +663,50 @@ def chat_detail(chat_id):
         chat_id=chat_id, name=name, stats=stats, topics=topics,
         scan=scan, fmt_size=fmt_size)
 
+@backup_bp.route('/api/chat/<path:chat_id>/status')
+def chat_status(chat_id):
+    """Live status for one chat detail page; read-only polling endpoint."""
+    chat_id = int(chat_id)
+    conn = get_db()
+    c = conn.cursor()
+
+    name_row = c.execute("SELECT name FROM chat_names WHERE chat_id=?", (chat_id,)).fetchone()
+    name = name_row['name'] if name_row else f"Chat {chat_id}"
+    stats = dict(c.execute("SELECT * FROM chat_stats WHERE chat_id=?", (chat_id,)).fetchone() or {})
+    scan = dict(c.execute("SELECT * FROM scan_progress WHERE chat_id=?", (chat_id,)).fetchone() or {})
+
+    topics = []
+    for row in c.execute("SELECT * FROM topics WHERE chat_id=? ORDER BY topic_name", (chat_id,)):
+        topic = dict(row)
+        topic_id = topic['topic_id']
+        topic['files_count'] = c.execute(
+            "SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=?", (chat_id, topic_id)
+        ).fetchone()[0]
+        topic['uploaded_count'] = c.execute(
+            "SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?",
+            (chat_id, topic_id, STATE_UPLOADED)
+        ).fetchone()[0]
+        topic['selected_count'] = c.execute(
+            "SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?",
+            (chat_id, topic_id, STATE_SELECTED)
+        ).fetchone()[0]
+        topic['error_count'] = c.execute(
+            "SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?",
+            (chat_id, topic_id, STATE_ERROR)
+        ).fetchone()[0]
+        topics.append(topic)
+
+    conn.close()
+    return jsonify({
+        'chat_id': chat_id,
+        'name': name,
+        'stats': stats,
+        'scan': scan,
+        'scan_active': bool(scan) and not bool(scan.get('completed')),
+        'topics': topics
+    })
+
+
 @backup_bp.route('/chat/<path:chat_id>/topic/<int:topic_id>')
 def topic_files(chat_id, topic_id):
     chat_id = int(chat_id)
