@@ -289,22 +289,32 @@ async def _init_components() -> Optional[Tuple[DatabaseManager, TelegramDownload
 
 
 async def _connect_services(tg: TelegramDownloader, ya: YandexUploader) -> bool:
-    """Подключает сервисы."""
+    """Подключает сервисы и освобождает Telegram при отмене повторных попыток."""
     backoff: ExponentialBackoff = ExponentialBackoff(base_delay=2.0, max_delay=30.0, max_retries=5)
-    while not await tg.connect():
-        if not await backoff.wait():
-            logger.error("❌ Не удалось подключиться к Telegram")
-            return False
-    
-    backoff.reset()
-    while not await ya.connect():
-        if not await backoff.wait():
-            logger.error("❌ Не удалось подключиться к Яндекс.Диску")
+    try:
+        while not await tg.connect():
+            if not await backoff.wait():
+                logger.error("❌ Не удалось подключиться к Telegram")
+                return False
+        
+        backoff.reset()
+        while not await ya.connect():
+            if not await backoff.wait():
+                logger.error("❌ Не удалось подключиться к Яндекс.Диску")
+                await tg.disconnect()
+                return False
+        
+        logger.info("✅ Все сервисы подключены")
+        return True
+    except asyncio.CancelledError:
+        # YandexUploader.connect() cleans up its own partial session. Telegram
+        # may already be connected if cancellation happens during Yandex retry
+        # backoff, so close it before propagating cancellation.
+        try:
             await tg.disconnect()
-            return False
-    
-    logger.info("✅ Все сервисы подключены")
-    return True
+        except Exception:
+            logger.exception("Не удалось отключить Telegram после отмены подключения сервисов")
+        raise
 
 
 async def main_async(scan_only: bool = False, full_scan: bool = False,
@@ -329,7 +339,20 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
     
     db, tg, ya, comp = components
     
-    if not await _connect_services(tg, ya):
+    try:
+        services_connected = await _connect_services(tg, ya)
+    except BaseException:
+        # Startup has not yet registered components with ShutdownManager.
+        # Cancellation here must still release the database and process lock.
+        try:
+            await db.close()
+        except Exception:
+            logger.exception("Не удалось закрыть БД после отмены/ошибки подключения сервисов")
+        finally:
+            remove_pid()
+        raise
+
+    if not services_connected:
         try:
             await db.close()
         finally:
