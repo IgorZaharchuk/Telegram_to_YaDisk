@@ -360,8 +360,25 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
         return 1
 
 
-    queue_system: QueueSystem = QueueSystem(tg, ya, comp, db, await db.get_download_dir())
-    queue_system.set_shutdown_manager(shutdown)
+    try:
+        download_dir = await db.get_download_dir()
+        queue_system: QueueSystem = QueueSystem(tg, ya, comp, db, download_dir)
+        queue_system.set_shutdown_manager(shutdown)
+    except BaseException:
+        # Services are already connected, but ShutdownManager has not yet
+        # received them. Release every acquired resource before propagating.
+        for component_name, component in (("Telegram", tg), ("Яндекс.Диск", ya)):
+            try:
+                await component.disconnect()
+            except Exception:
+                logger.exception("Не удалось отключить %s после ошибки подготовки очереди", component_name)
+        try:
+            await db.close()
+        except Exception:
+            logger.exception("Не удалось закрыть БД после ошибки подготовки очереди")
+        finally:
+            remove_pid()
+        raise
 
     shutdown.set_components(queue_system=queue_system, tg=tg, ya=ya, comp=comp)
 
