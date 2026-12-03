@@ -1,5 +1,6 @@
 import asyncio
 import os
+import signal
 import unittest
 from unittest.mock import AsyncMock, patch
 
