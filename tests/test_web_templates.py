@@ -76,8 +76,8 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("renderScan(data.scan_progress)", source)
         self.assertIn("renderChatStats(data.chat_stats)", source)
         self.assertIn("setInterval(refresh, 1000)", source)
-        self.assertIn("window.location.reload()", source)
-        self.assertIn("}, 4000)", source)
+        self.assertNotIn("window.location.reload()", source)
+        self.assertNotIn("}, 4000)", source)
 
     def test_chats_page_polls_global_scan_progress_without_reload(self):
         source = (TEMPLATE_DIR / "chats.html").read_text(encoding="utf-8")
