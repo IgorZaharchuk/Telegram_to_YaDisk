@@ -28,7 +28,7 @@ class AtomicCompletionTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE queue_items (key TEXT PRIMARY KEY);
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
-            CREATE TABLE files (chat_id INTEGER, message_id INTEGER, state INTEGER, remote_filename TEXT, attempts INTEGER, last_error TEXT);
+            CREATE TABLE files (chat_id INTEGER, message_id INTEGER, state INTEGER, remote_filename TEXT, force_overwrite INTEGER DEFAULT 0, attempts INTEGER, last_error TEXT);
             CREATE TABLE history (timestamp REAL, chat_id INTEGER, topic_id INTEGER, message_id INTEGER, filename TEXT, status TEXT, size INTEGER, compressed_size INTEGER, stage TEXT, error TEXT, details TEXT, chat_name TEXT, topic_name TEXT);
             CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, uploaded INTEGER DEFAULT 0, uploaded_bytes INTEGER DEFAULT 0, skipped INTEGER DEFAULT 0, total_bytes INTEGER DEFAULT 0, updated_at REAL);
             CREATE TABLE stage_stats (stage TEXT PRIMARY KEY, processed INTEGER DEFAULT 0, success INTEGER DEFAULT 0, skipped INTEGER DEFAULT 0, updated_at REAL);
