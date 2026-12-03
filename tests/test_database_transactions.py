@@ -261,8 +261,8 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
                 local_path TEXT, compressed_path TEXT, updated_at REAL
             );
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
-            INSERT INTO files VALUES (10, 101, 2, 'uploaded-md5');
-            INSERT INTO files VALUES (10, 102, 3, 'skipped-md5');
+            INSERT INTO files (chat_id, message_id, state, md5) VALUES (10, 101, 2, 'uploaded-md5');
+            INSERT INTO files (chat_id, message_id, state, md5) VALUES (10, 102, 3, 'skipped-md5');
             INSERT INTO queue_items VALUES
                 ('10:101', 'completed', 2, NULL, 123, '/tmp/old-101', '/tmp/old-101-c', 123),
                 ('10:102', 'completed', 1, NULL, 123, '/tmp/old-102', '/tmp/old-102-c', 123);
@@ -276,11 +276,14 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await manager.toggle_file_selected(10, 1, 102), database.STATE_SELECTED)
 
             cursor = await connection.execute(
-                "SELECT message_id, state, md5 FROM files ORDER BY message_id"
+                "SELECT message_id, state, md5, force_overwrite FROM files ORDER BY message_id"
             )
             self.assertEqual(
                 [tuple(row) for row in await cursor.fetchall()],
-                [(101, database.STATE_SELECTED, None), (102, database.STATE_SELECTED, None)],
+                [
+                    (101, database.STATE_SELECTED, None, 1),
+                    (102, database.STATE_SELECTED, None, 1),
+                ],
             )
             cursor = await connection.execute(
                 "SELECT key, status, attempts, last_error, local_path, compressed_path "
