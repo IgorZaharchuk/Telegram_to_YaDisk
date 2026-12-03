@@ -98,7 +98,7 @@ class DatabaseSchemaMigrationTests(unittest.IsolatedAsyncioTestCase):
                 statements = [sql.upper() for sql, _ in fake_db.executed]
                 self.assertTrue(any("IDX_FILES_STATE_SELECTED" in sql for sql in statements))
                 self.assertTrue(any("SCHEMA_VERSION" in sql for sql in statements))
-                self.assertEqual(fake_db.commit.await_count, 3)
+                self.assertEqual(fake_db.commit.await_count, 4)
 
     async def test_valid_current_schema_marker_skips_migration(self):
         manager = DatabaseManager()
