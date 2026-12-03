@@ -13,7 +13,6 @@ def update_env_value(path: str, key: str, value: str) -> None:
         raise ValueError("Environment values must be a single line")
 
     env_path = Path(path)
-    original_mode = env_path.stat().st_mode & 0o777 if env_path.exists() else 0o600
     lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
     prefix = f"{key}="
     updated = []
@@ -36,7 +35,9 @@ def update_env_value(path: str, key: str, value: str) -> None:
             stream.write("\n".join(updated) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
-        os.chmod(temporary_path, original_mode)
+        # .env may contain Telegram/Yandex credentials. Never carry forward
+        # permissive permissions from an existing file when replacing it.
+        os.chmod(temporary_path, 0o600)
         os.replace(temporary_path, env_path)
     except BaseException:
         try:

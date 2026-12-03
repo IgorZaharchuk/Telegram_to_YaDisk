@@ -24,6 +24,17 @@ class EnvFileUpdateTests(unittest.TestCase):
             )
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
+    def test_permissive_existing_file_is_restricted_when_secret_is_written(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / ".env"
+            path.write_text("BOT_TOKEN=keep\nSTRING_SESSION=old\n")
+            os.chmod(path, 0o644)
+
+            update_env_value(str(path), "STRING_SESSION", "new-secret")
+
+            self.assertEqual(path.read_text(), "BOT_TOKEN=keep\nSTRING_SESSION=new-secret\n")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
     def test_duplicate_keys_are_collapsed(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / ".env"
@@ -41,3 +52,7 @@ class EnvFileUpdateTests(unittest.TestCase):
                     "first\nBOT_TOKEN=overwritten",
                 )
             self.assertEqual(path.read_text(), "STRING_SESSION=old\n")
+
+
+if __name__ == "__main__":
+    unittest.main()
