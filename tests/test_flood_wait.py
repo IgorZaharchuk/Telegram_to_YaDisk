@@ -390,12 +390,14 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
     async def test_concurrent_retry_after_persistence_keeps_latest_deadline(self):
         class FakeDB:
             def __init__(self):
+                self.calls = 0
                 self.values = []
                 self.first_write_started = asyncio.Event()
                 self.release_first_write = asyncio.Event()
 
             async def set_app_state(self, key, value):
-                if not self.values:
+                self.calls += 1
+                if self.calls == 1:
                     self.first_write_started.set()
                     await self.release_first_write.wait()
                 self.values.append(value)
