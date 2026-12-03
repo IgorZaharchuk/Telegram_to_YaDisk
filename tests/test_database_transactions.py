@@ -69,7 +69,8 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
         await connection.executescript("""
             CREATE TABLE files (
                 chat_id INTEGER, topic_id INTEGER, message_id INTEGER,
-                state INTEGER, md5 TEXT, PRIMARY KEY(chat_id, message_id)
+                state INTEGER, md5 TEXT, force_overwrite INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(chat_id, message_id)
             );
             CREATE TABLE queue_items (
                 key TEXT PRIMARY KEY, status TEXT, attempts INTEGER,
@@ -78,7 +79,7 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
             );
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
             CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, errors INTEGER);
-            INSERT INTO files VALUES
+            INSERT INTO files (chat_id, topic_id, message_id, state, md5) VALUES
                 (123, 7, 10, 5, NULL),
                 (123, 7, 20, 0, NULL),
                 (123, 7, 30, 4, NULL),
@@ -99,33 +100,33 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
             count = await manager.select_unuploaded_files(123, 7)
             self.assertEqual(count, 3)
             cursor = await connection.execute(
-                "SELECT message_id, state, md5 FROM files ORDER BY message_id"
+                "SELECT message_id, state, md5, force_overwrite FROM files ORDER BY message_id"
             )
             rows = await cursor.fetchall()
             self.assertEqual(
-                [(row["message_id"], row["state"], row["md5"]) for row in rows],
+                [(row["message_id"], row["state"], row["md5"], row["force_overwrite"]) for row in rows],
                 [
-                    (10, database.STATE_SELECTED, None),
-                    (20, database.STATE_SELECTED, None),
-                    (30, database.STATE_SELECTED, None),
-                    (40, database.STATE_UPLOADED, "uploaded-md5"),
-                    (50, database.STATE_SKIPPED, "skipped-md5"),
+                    (10, database.STATE_SELECTED, None, 0),
+                    (20, database.STATE_SELECTED, None, 0),
+                    (30, database.STATE_SELECTED, None, 0),
+                    (40, database.STATE_UPLOADED, "uploaded-md5", 0),
+                    (50, database.STATE_SKIPPED, "skipped-md5", 0),
                 ],
             )
             count = await manager.select_all_files(123, 7)
             self.assertEqual(count, 2)
             cursor = await connection.execute(
-                "SELECT message_id, state, md5 FROM files ORDER BY message_id"
+                "SELECT message_id, state, md5, force_overwrite FROM files ORDER BY message_id"
             )
             rows = await cursor.fetchall()
             self.assertEqual(
-                [(row["message_id"], row["state"], row["md5"]) for row in rows],
+                [(row["message_id"], row["state"], row["md5"], row["force_overwrite"]) for row in rows],
                 [
-                    (10, database.STATE_SELECTED, None),
-                    (20, database.STATE_SELECTED, None),
-                    (30, database.STATE_SELECTED, None),
-                    (40, database.STATE_SELECTED, None),
-                    (50, database.STATE_SELECTED, None),
+                    (10, database.STATE_SELECTED, None, 0),
+                    (20, database.STATE_SELECTED, None, 0),
+                    (30, database.STATE_SELECTED, None, 0),
+                    (40, database.STATE_SELECTED, None, 1),
+                    (50, database.STATE_SELECTED, None, 1),
                 ],
             )
         finally:
@@ -164,7 +165,8 @@ class DatabaseMigrationTests(unittest.IsolatedAsyncioTestCase):
         version_row = await version.fetchone()
 
         self.assertIn("remote_filename", columns)
-        self.assertEqual(json.loads(version_row["value"]), 5)
+        self.assertIn("force_overwrite", columns)
+        self.assertEqual(json.loads(version_row["value"]), 6)
         await connection.close()
 
 
