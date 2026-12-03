@@ -93,6 +93,58 @@ class StartupCancellationTests(unittest.IsolatedAsyncioTestCase):
         remove_pid.assert_called_once_with()
 
 
+class StartupShutdownCancellationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_while_joining_startup_shutdown_still_closes_database_and_pid(self):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_stop():
+            entered.set()
+            await release.wait()
+
+        manager = ShutdownManager()
+        await manager.request("signal_during_startup")
+
+        database = SimpleNamespace(
+            get_download_dir=AsyncMock(return_value="/tmp/tg2ya-test-downloads"),
+            checkpoint=AsyncMock(),
+            close=AsyncMock(),
+        )
+        telegram = SimpleNamespace(connect=AsyncMock(return_value=True), disconnect=AsyncMock())
+        yandex = SimpleNamespace(connect=AsyncMock(return_value=True), disconnect=AsyncMock())
+        compressor = SimpleNamespace(shutdown=AsyncMock())
+        queue = SimpleNamespace(
+            set_shutdown_manager=lambda _manager: None,
+            stop=slow_stop,
+        )
+
+        with (
+            patch.object(main_module, "shutdown", manager),
+            patch.object(main_module, "write_pid"),
+            patch.object(main_module, "remove_pid") as remove_pid,
+            patch.object(
+                main_module, "_init_components",
+                new=AsyncMock(return_value=(database, telegram, yandex, compressor)),
+            ),
+            patch.object(main_module, "_connect_services", new=AsyncMock(return_value=True)),
+            patch.object(main_module, "QueueSystem", return_value=queue),
+        ):
+            task = asyncio.create_task(main_module.main_async())
+            await entered.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        database.checkpoint.assert_awaited_once()
+        database.close.assert_awaited_once()
+        remove_pid.assert_called_once_with()
+
+        release.set()
+        await manager._shutdown_task
+        telegram.disconnect.assert_awaited_once()
+        yandex.disconnect.assert_awaited_once()
+
+
 class ShutdownManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_shutdown_requested_before_components_is_deferred(self):
         queue = SimpleNamespace(stop=AsyncMock())
