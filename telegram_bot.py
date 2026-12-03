@@ -2393,10 +2393,23 @@ async def schedule_manager(app: Application) -> None:
                     if identity and signal_owned_main(
                         PID_FILE, script, signal.SIGTERM, expected_identity=identity
                     ):
-                        await asyncio.sleep(2)
-                        signal_owned_main(
-                            PID_FILE, script, signal.SIGKILL, expected_identity=identity
-                        )
+                        # Give the worker time to finish its current queue item
+                        # and run the complete shutdown sequence. Only escalate
+                        # if the same process identity is still registered.
+                        graceful_deadline = time.monotonic() + 300
+                        while time.monotonic() < graceful_deadline:
+                            if get_owned_main_identity(PID_FILE, script) != identity:
+                                break
+                            await asyncio.sleep(1)
+                        else:
+                            if get_owned_main_identity(PID_FILE, script) == identity:
+                                logger.warning(
+                                    "Бэкап не завершился за 5 минут; отправляю SIGKILL"
+                                )
+                                signal_owned_main(
+                                    PID_FILE, script, signal.SIGKILL,
+                                    expected_identity=identity
+                                )
                         invalidate_bot_status_cache()
             await asyncio.sleep(check_interval)
         except asyncio.CancelledError:

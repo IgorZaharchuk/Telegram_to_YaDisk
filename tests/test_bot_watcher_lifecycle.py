@@ -110,9 +110,7 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-    async def test_scheduler_stop_uses_identity_captured_at_scheduled_launch(self):
-        from telegram_bot import _launched_identity, _launched_this_window
-
+    async def test_scheduler_waits_for_graceful_shutdown_before_escalating(self):
         class FakeDB:
             async def is_auto_enabled(self):
                 return True
@@ -123,10 +121,56 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
             async def should_run_now(self):
                 return False
 
-        _shutdown.clear()
         import telegram_bot
+        identity = (4321, 123.5)
         telegram_bot._launched_this_window = True
-        telegram_bot._launched_identity = (4321, 123.5)
+        telegram_bot._launched_identity = identity
+        _shutdown.clear()
+        sleeps = []
+        identity_checks = iter([identity, identity, None])
+
+        async def fake_sleep(seconds):
+            sleeps.append(seconds)
+            if seconds == 60:
+                _shutdown.set()
+
+        try:
+            with (
+                patch("telegram_bot.get_db", new=AsyncMock(return_value=FakeDB())),
+                patch("telegram_bot.signal_owned_main", return_value=True) as signal_main,
+                patch("telegram_bot.get_owned_main_identity", side_effect=lambda *args: next(identity_checks)),
+                patch("telegram_bot.asyncio.sleep", new=fake_sleep),
+            ):
+                await schedule_manager(object())
+        finally:
+            _shutdown.clear()
+            telegram_bot._launched_this_window = False
+            telegram_bot._launched_identity = None
+
+        self.assertEqual(
+            [call.args[2] for call in signal_main.call_args_list], [signal.SIGTERM]
+        )
+        self.assertEqual(
+            signal_main.call_args_list[0].kwargs["expected_identity"], identity
+        )
+        self.assertEqual(sleeps, [1, 1, 60])
+
+    async def test_scheduler_escalates_only_after_five_minute_grace_period(self):
+        class FakeDB:
+            async def is_auto_enabled(self):
+                return True
+
+            async def get_windows(self):
+                return [{"start": "09:00", "end": "10:00"}]
+
+            async def should_run_now(self):
+                return False
+
+        import telegram_bot
+        identity = (4321, 123.5)
+        telegram_bot._launched_this_window = True
+        telegram_bot._launched_identity = identity
+        _shutdown.clear()
 
         async def fake_sleep(seconds):
             if seconds == 60:
@@ -136,6 +180,8 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
             with (
                 patch("telegram_bot.get_db", new=AsyncMock(return_value=FakeDB())),
                 patch("telegram_bot.signal_owned_main", return_value=True) as signal_main,
+                patch("telegram_bot.get_owned_main_identity", return_value=identity),
+                patch("telegram_bot.time.monotonic", side_effect=[0, 0, 301]),
                 patch("telegram_bot.asyncio.sleep", new=fake_sleep),
             ):
                 await schedule_manager(object())
@@ -144,15 +190,14 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
             telegram_bot._launched_this_window = False
             telegram_bot._launched_identity = None
 
-        self.assertEqual(signal_main.call_count, 2)
         self.assertEqual(
-            signal_main.call_args_list[0].kwargs["expected_identity"],
-            (4321, 123.5),
+            [call.args[2] for call in signal_main.call_args_list],
+            [signal.SIGTERM, signal.SIGKILL],
         )
-        self.assertEqual(
-            signal_main.call_args_list[1].kwargs["expected_identity"],
-            (4321, 123.5),
-        )
+        self.assertTrue(all(
+            call.kwargs["expected_identity"] == identity
+            for call in signal_main.call_args_list
+        ))
 
     async def test_scheduler_backs_off_after_dependency_errors(self):
         calls = 0
