@@ -1187,7 +1187,10 @@ class QueueSystem:
 
         try:
             item = await self._load_item(key)
-            if item and await self.db.get_force_overwrite(item.chat_id, item.message_id):
+            if (
+                isinstance(item, QueueItem)
+                and await self.db.get_force_overwrite(item.chat_id, item.message_id)
+            ):
                 item.metadata['force_overwrite'] = True
         except asyncio.CancelledError:
             try:
