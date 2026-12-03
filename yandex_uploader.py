@@ -12,6 +12,7 @@ import hashlib
 import time
 import re
 import logging
+import inspect
 from dataclasses import dataclass
 from typing import Optional, Tuple, Set, Callable, Dict, Any
 
@@ -79,6 +80,8 @@ class PathSanitizer:
         if not name:
             return "unnamed"
         safe: str = cls.DANGEROUS_CHARS.sub('_', name)
+        # A slash in a Telegram filename must never create another remote path component.
+        safe = safe.replace('/', '_').replace('\\\\', '_')
         safe = re.sub(r'\.{2,}', '.', safe).strip('.')
         safe = safe.replace(' ', '_')
         return safe[:max_length] or "unnamed"
@@ -86,49 +89,79 @@ class PathSanitizer:
     @classmethod
     def build_path(cls, base: str, *components: str) -> str:
         """Строит полный путь на Яндекс.Диске."""
-        base = base.rstrip('/')
-        if not base.startswith('/'):
-            base = '/' + base
-        parts: list = [base] + [cls.sanitize(c) for c in components if c and c != 'general']
-        return '/'.join(parts)
+        normalized_base = base.strip('/')
+        prefix = f"/{normalized_base}" if normalized_base else ""
+        parts = [cls.sanitize(component) for component in components if component]
+        path = '/'.join([prefix, *parts]) if prefix else '/' + '/'.join(parts)
+        return path or "/"
 
 
 class ProgressReader:
     """Обёртка для файла с отслеживанием прогресса."""
-    
-    def __init__(self, file_path: str, callback: Optional[Callable[[int, int], None]], total_size: int) -> None:
-        """Инициализирует ридер с прогрессом."""
+
+    def __init__(self, file_path: str, callback: Optional[Callable[[int, int], Any]], total_size: int) -> None:
+        """Инициализирует ридер."""
         self.file: Any = open(file_path, 'rb')
-        self.callback: Optional[Callable[[int, int], None]] = callback
+        self.callback: Optional[Callable[[int, int], Any]] = callback
         self.total_size: int = total_size
         self._position: int = 0
-        
-    def __enter__(self) -> 'ProgressReader':
-        """Вход в контекстный менеджер."""
-        return self
-        
-    def __exit__(self, *args: Any) -> None:
-        """Выход из контекстного менеджера."""
-        self.file.close()
-    
-    def read(self, size: int = -1) -> bytes:
-        """Читает чанк данных и вызывает колбэк прогресса."""
-        chunk: bytes = self.file.read(size)
-        if chunk and self.callback:
-            self._position += len(chunk)
-            self.callback(self._position, self.total_size)
-        return chunk
-    
-    def seek(self, offset: int, whence: int = 0) -> int:
-        """Перемещает указатель в файле."""
-        result: int = self.file.seek(offset, whence)
-        self._position = offset if whence == 0 else (self._position + offset if whence == 1 else self.total_size + offset)
-        return result
-    
-    def tell(self) -> int:
-        """Возвращает текущую позицию."""
-        return self._position
+        self._last_callback_percent: float = -1.0
+        self._last_callback_time: float = 0.0
+        self._progress_tasks: Set[asyncio.Future] = set()
 
+    def __enter__(self) -> 'ProgressReader':
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        self.file.close()
+
+    def read(self, size: int = -1) -> bytes:
+        """Читает чанк и безопасно вызывает sync/async progress callback."""
+        chunk: bytes = self.file.read(size)
+        if chunk:
+            self._position += len(chunk)
+            if self.callback:
+                percent = (
+                    100.0 if self.total_size <= 0
+                    else min(100.0, self._position / self.total_size * 100)
+                )
+                now = time.monotonic()
+                if (
+                    percent >= 100.0
+                    or percent - self._last_callback_percent >= 1.0
+                    or now - self._last_callback_time >= 0.5
+                ):
+                    self._last_callback_percent = percent
+                    self._last_callback_time = now
+                    result = self.callback(self._position, self.total_size)
+                    if inspect.isawaitable(result):
+                        task = asyncio.ensure_future(result)
+                        self._progress_tasks.add(task)
+                        task.add_done_callback(self._progress_task_done)
+        return chunk
+
+    def _progress_task_done(self, task: asyncio.Future) -> None:
+        self._progress_tasks.discard(task)
+        if not task.cancelled():
+            # Retrieve callback exceptions so they do not become unhandled task warnings.
+            task.exception()
+
+    async def drain(self) -> None:
+        """Дожидается всех запущенных асинхронных progress callbacks."""
+        while self._progress_tasks:
+            await asyncio.gather(*tuple(self._progress_tasks), return_exceptions=True)
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        result: int = self.file.seek(offset, whence)
+        self._position = (
+            offset if whence == 0
+            else self._position + offset if whence == 1
+            else self.total_size + offset
+        )
+        return result
+
+    def tell(self) -> int:
+        return self._position
 
 def calculate_file_hash(file_path: str) -> str:
     """Вычисляет MD5 хеш файла."""
@@ -193,7 +226,12 @@ class YandexUploader:
     
     def build_remote_path(self, chat_name: str, topic_name: str) -> str:
         """Строит удалённый путь для загрузки."""
-        return PathSanitizer.build_path(self.base_path, chat_name, topic_name or "general")
+        # "general" is the sentinel for a chat's root (non-topic) folder,
+        # not a filename or chat-name filter inside build_path().
+        components = [chat_name]
+        if topic_name and topic_name != "general":
+            components.append(topic_name)
+        return PathSanitizer.build_path(self.base_path, *components)
 
     async def is_healthy(self) -> bool:
         """Проверяет здоровье подключения."""
@@ -210,38 +248,47 @@ class YandexUploader:
         return await self.connect()
     
     async def connect(self) -> bool:
-        """Подключается к Яндекс.Диску."""
+        """Подключается к Яндекс.Диску без утечки неудачных сессий."""
+        if self.client and self._in_context:
+            await self.disconnect()
         try:
             self.client = yadisk.AsyncClient(token=self.token)
             await self.client.__aenter__()
             self._in_context = True
-            
-            try:
-                await self.client.get_disk_info()
-            except yadisk.exceptions.UnauthorizedError as e:
-                logger.error(f"❌ Ошибка авторизации: {e}")
-                return False
-            
+
+            await self.client.get_disk_info()
+
             if not await self.client.exists(self.base_path):
                 await self.client.mkdir(self.base_path)
                 self._folder_cache.add(self.base_path)
                 logger.info(f"✅ Создана папка {self.base_path}")
-            
+
             free: int
             total: int
             free, total = await self._get_space()
             logger.info(f"✅ Подключено к Яндекс.Диску (свободно {free/1024/1024:.1f}MB)")
             return True
+        except yadisk.exceptions.UnauthorizedError as e:
+            logger.error(f"❌ Ошибка авторизации: {e}")
+            await self.disconnect()
+            return False
+        except asyncio.CancelledError:
+            await self.disconnect()
+            raise
         except Exception as e:
             logger.error(f"❌ Ошибка подключения: {e}")
+            await self.disconnect()
             return False
-    
+
     async def disconnect(self) -> None:
-        """Отключается от Яндекс.Диска."""
-        if self.client and self._in_context:
+        """Отключается от Яндекс.Диска и освобождает локальное состояние."""
+        client = self.client
+        was_in_context = self._in_context
+        self.client = None
+        self._in_context = False
+        if client and was_in_context:
             try:
-                await self.client.__aexit__(None, None, None)
-                self._in_context = False
+                await client.__aexit__(None, None, None)
             except Exception as e:
                 logger.error(f"❌ Ошибка при отключении: {e}")
         self._folder_cache.clear()
@@ -285,9 +332,13 @@ class YandexUploader:
             return True, getattr(info, 'size', 0), getattr(info, 'md5', None)
         except yadisk.exceptions.PathNotFoundError:
             return False, 0, None
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            logger.error(f"❌ Ошибка проверки {full_path}: {e}")
-            return False, 0, None
+            # A failed metadata request is not proof that the file is absent.
+            # Propagate it so callers retry instead of overwriting an existing file.
+            logger.error(f"❌ Не удалось проверить {full_path}: {e}")
+            raise
     
     async def ensure_path(self, remote_path: str) -> bool:
         """Создаёт все папки в пути, если их нет."""
@@ -302,8 +353,13 @@ class YandexUploader:
                 if current not in self._folder_cache:
                     await self.rate_limiter.acquire()
                     if not await self.client.exists(current):
-                        await self.client.mkdir(current)
-                        logger.debug(f"📁 Создана папка {current}")
+                        try:
+                            await self.client.mkdir(current)
+                            logger.debug(f"📁 Создана папка {current}")
+                        except yadisk.exceptions.DirectoryExistsError:
+                            # Another upload worker created this directory after
+                            # our exists() check. It is safe to continue.
+                            logger.debug(f"📁 Папка уже создана параллельным воркером: {current}")
                     self._folder_cache.add(current)
             return True
         except Exception as e:
@@ -311,18 +367,22 @@ class YandexUploader:
             return False
     
     @retry(max_attempts=3, base_delay=1.0)
-    async def _do_upload(self, local_path: str, remote_path: str, 
-                         progress_callback: Optional[Callable[[int, int], None]] = None) -> None:
+    async def _do_upload(self, local_path: str, remote_path: str,
+                         progress_callback: Optional[Callable[[int, int], None]] = None,
+                         overwrite: bool = False) -> None:
         """Выполняет загрузку файла с повторными попытками."""
         file_size: int = os.path.getsize(local_path)
         async with self.semaphore:
             await self.rate_limiter.acquire()
             with ProgressReader(local_path, progress_callback, file_size) as reader:
                 timeout: int = max(self.upload_timeout, int(file_size / (1024 * 1024) * 2))
-                await asyncio.wait_for(
-                    self.client.upload(reader, remote_path, overwrite=True),
-                    timeout=timeout
-                )
+                try:
+                    await asyncio.wait_for(
+                        self.client.upload(reader, remote_path, overwrite=overwrite),
+                        timeout=timeout
+                    )
+                finally:
+                    await reader.drain()
     
     async def upload(self, local_path: str, remote_dir: str, filename: Optional[str] = None,
                      check_exists: bool = True, force: bool = False,
@@ -346,7 +406,7 @@ class YandexUploader:
         if not filename:
             filename = os.path.basename(local_path)
         
-        safe_filename: str = PathSanitizer.sanitize(filename, 200)
+        safe_filename: str = PathSanitizer.sanitize(filename, 100)
         remote_path: str = PathSanitizer.build_path(remote_dir, safe_filename)
         
         self.stats['total_uploads'] += 1
@@ -359,72 +419,164 @@ class YandexUploader:
             self.stats['failed_uploads'] += 1
             return UploadResult(
                 success=False, status='error', remote_path=remote_path, local_path=local_path,
-                filename=filename, size=file_size, md5=None, existed=False,
+                filename=safe_filename, size=file_size, md5=None, existed=False,
                 error="Недостаточно места на Яндекс.Диске", duration_sec=time.time() - start)
         
-        local_md5: str = calculate_file_hash(local_path) if check_exists else ""
-        
+        local_md5: str = calculate_file_hash(local_path)
+        if not local_md5:
+            self.stats['failed_uploads'] += 1
+            return UploadResult(
+                success=False, status='error', remote_path=remote_path, local_path=local_path,
+                filename=safe_filename, size=file_size, md5=None, existed=False,
+                error="Не удалось вычислить MD5 локального файла",
+                duration_sec=time.time() - start
+            )
+
+        overwrite_existing = force
         if check_exists and not force:
             exists: bool
             remote_size: int
             remote_md5: Optional[str]
             exists, remote_size, remote_md5 = await self.file_exists(remote_dir, safe_filename)
+            if exists and remote_size == 0:
+                # A zero-byte remote object cannot be a valid backup of this file.
+                overwrite_existing = True
             if exists and remote_size > 0:
-                if remote_md5 and local_md5 and remote_md5 == local_md5:
+                if remote_md5 and local_md5 and remote_md5.lower() == local_md5.lower():
                     self.stats['skipped_exists'] += 1
-                    logger.info(f"⏭️ Файл уже есть: {filename}")
+                    logger.info(f"⏭️ Файл уже есть: {safe_filename}")
                     return UploadResult(
                         success=True, status='skipped', remote_path=remote_path, local_path=local_path,
-                        filename=filename, size=remote_size, md5=remote_md5, existed=True,
+                        filename=safe_filename, size=remote_size, md5=remote_md5, existed=True,
                         duration_sec=time.time() - start)
-                logger.info(f"⚠️ Файл есть, но отличается - будет перезаписан")
+
+                # Same-name files from different Telegram messages must not
+                # silently overwrite one another. Keep the original name when
+                # content matches; otherwise use a deterministic content suffix.
+                if not local_md5:
+                    raise RuntimeError(
+                        f"Cannot safely resolve remote filename conflict: {safe_filename}"
+                    )
+
+                stem, extension = os.path.splitext(safe_filename)
+                first_candidate = PathSanitizer.sanitize(
+                    f"{stem[:65]}__{local_md5[:12]}{extension[:20]}", 100
+                )
+                safe_filename = first_candidate
+                remote_path = PathSanitizer.build_path(remote_dir, safe_filename)
+                exists, remote_size, remote_md5 = await self.file_exists(
+                    remote_dir, safe_filename
+                )
+                if exists and remote_size == 0:
+                    # An empty collision candidate is corrupt, not a valid
+                    # file to preserve. Replace it just like an empty original.
+                    overwrite_existing = True
+
+                if exists and remote_size > 0:
+                    if remote_md5 and remote_md5.lower() == local_md5.lower():
+                        self.stats['skipped_exists'] += 1
+                        return UploadResult(
+                            success=True, status='skipped', remote_path=remote_path,
+                            local_path=local_path, filename=safe_filename,
+                            size=remote_size, md5=remote_md5, existed=True,
+                            duration_sec=time.time() - start
+                        )
+
+                    full_hash_candidate = PathSanitizer.sanitize(
+                        f"{stem[:45]}__{local_md5}{extension[:20]}", 100
+                    )
+                    safe_filename = full_hash_candidate
+                    remote_path = PathSanitizer.build_path(remote_dir, safe_filename)
+                    exists, remote_size, remote_md5 = await self.file_exists(
+                        remote_dir, safe_filename
+                    )
+                    if exists and remote_size == 0:
+                        overwrite_existing = True
+                    if exists and remote_size > 0:
+                        if remote_md5 and remote_md5.lower() == local_md5.lower():
+                            self.stats['skipped_exists'] += 1
+                            return UploadResult(
+                                success=True, status='skipped', remote_path=remote_path,
+                                local_path=local_path, filename=safe_filename,
+                                size=remote_size, md5=remote_md5, existed=True,
+                                duration_sec=time.time() - start
+                            )
+                        raise RuntimeError(
+                            f"Hash-qualified remote filename is occupied: {safe_filename}"
+                        )
         
         if not await self.ensure_path(remote_dir):
             self.stats['failed_uploads'] += 1
             return UploadResult(
                 success=False, status='error', remote_path=remote_path, local_path=local_path,
-                filename=filename, size=file_size, md5=None, existed=False,
+                filename=safe_filename, size=file_size, md5=None, existed=False,
                 error=f"Failed to create directory: {remote_dir}", duration_sec=time.time() - start)
         
         try:
-            logger.info(f"📤 Загрузка {filename} ({file_size/1024/1024:.1f}MB)")
-            await self._do_upload(local_path, remote_path, progress_callback)
+            logger.info(f"📤 Загрузка {safe_filename} ({file_size/1024/1024:.1f}MB)")
+            await self._do_upload(
+                local_path, remote_path, progress_callback, overwrite=overwrite_existing
+            )
             
             exists, final_size, final_md5 = await self.file_exists(remote_dir, safe_filename)
             if not exists or final_size == 0:
                 raise Exception("Upload verification failed - file not found")
             if final_size != file_size:
                 raise Exception(f"Size mismatch: local {file_size} vs remote {final_size}")
-            if final_md5 and local_md5 and final_md5 != local_md5:
-                raise Exception(f"MD5 mismatch")
+            if not final_md5:
+                raise Exception("Remote MD5 is unavailable; upload integrity cannot be confirmed")
+            if final_md5.lower() != local_md5.lower():
+                raise Exception("MD5 mismatch")
             
             self.stats['successful_uploads'] += 1
             self.stats['total_bytes'] += file_size
-            logger.info(f"✅ Загружено: {filename} ({file_size/1024/1024:.1f}MB)")
+            logger.info(f"✅ Загружено: {safe_filename} ({file_size/1024/1024:.1f}MB)")
             
             return UploadResult(
                 success=True, status='uploaded', remote_path=remote_path, local_path=local_path,
-                filename=filename, size=file_size, md5=local_md5, existed=False,
+                filename=safe_filename, size=file_size, md5=local_md5, existed=False,
                 duration_sec=time.time() - start)
                 
         except Exception as e:
-            self.stats['failed_uploads'] += 1
             err_msg = str(e) if str(e) else type(e).__name__
-            logger.error(f"❌ Ошибка загрузки {filename}: {err_msg}")
-            # Проверяем — может файл всё-таки загрузился несмотря на ошибку
-            exists, remote_size, remote_md5 = await self.file_exists(remote_dir, safe_filename)
-            if exists and remote_size == file_size and (not remote_md5 or not local_md5 or remote_md5 == local_md5):
-                logger.info(f"✅ {filename} — файл на диске после ошибки, размер и MD5 совпадают")
-                self.stats['successful_uploads'] += 1
-                self.stats['total_bytes'] += file_size
+            logger.error(f"❌ Ошибка загрузки {safe_filename}: {err_msg}")
+            # The upload may have completed before its response was lost.
+            # Accept it only when both size and checksum can be verified.
+            try:
+                exists, remote_size, remote_md5 = await self.file_exists(
+                    remote_dir, safe_filename
+                )
+            except Exception as verify_error:
+                self.stats['failed_uploads'] += 1
                 return UploadResult(
-                    success=True, status='uploaded', remote_path=remote_path, local_path=local_path,
-                    filename=filename, size=file_size, md5=local_md5, existed=False,
-                    duration_sec=time.time() - start)
+                    success=False, status='error', remote_path=remote_path,
+                    local_path=local_path, filename=safe_filename, size=file_size,
+                    md5=local_md5, existed=False,
+                    error=f"{err_msg}; verification unavailable: {verify_error}",
+                    duration_sec=time.time() - start
+                )
+
+            if (
+                exists and remote_size == file_size and remote_md5
+                and remote_md5.lower() == local_md5.lower()
+            ):
+                logger.info(
+                    f"✅ {safe_filename} — загрузка подтверждена после потери ответа"
+                )
+                self.stats['skipped_exists'] += 1
+                return UploadResult(
+                    success=True, status='skipped', remote_path=remote_path,
+                    local_path=local_path, filename=safe_filename, size=file_size,
+                    md5=local_md5, existed=True, duration_sec=time.time() - start
+                )
+
+            self.stats['failed_uploads'] += 1
             return UploadResult(
-                success=False, status='error', remote_path=remote_path, local_path=local_path,
-                filename=filename, size=file_size, md5=local_md5, existed=False,
-                error=str(e), duration_sec=time.time() - start)
+                success=False, status='error', remote_path=remote_path,
+                local_path=local_path, filename=safe_filename, size=file_size,
+                md5=local_md5, existed=False, error=err_msg,
+                duration_sec=time.time() - start
+            )
     
     def get_stats(self) -> dict:
         """Возвращает статистику загрузчика."""

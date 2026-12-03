@@ -4,7 +4,7 @@ Telegram Bot для управления Backup
 ВЕРСИЯ 0.18.2 — СЕССИОННЫЕ СЧЁТЧИКИ, РАЗДЕЛЕНИЕ МЕНЮ, AIOLIMITER, ФИКСЫ ОТОБРАЖЕНИЯ
 """
 
-__version__ = "0.18.2"
+__version__ = "0.19.0"
 
 import os
 import sys
@@ -14,6 +14,7 @@ import time
 import logging
 import logging.handlers
 import subprocess
+import psutil
 import hashlib
 import re
 from pathlib import Path
@@ -21,8 +22,14 @@ from typing import Optional, Dict, List, Tuple, Any, Set, Callable
 from datetime import datetime
 from dataclasses import dataclass, field
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.error import BadRequest, RetryAfter
+from telegram import (
+    BotCommand,
+    MenuButtonCommands,
+    Update,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+)
+from telegram.error import BadRequest, NetworkError, RetryAfter, TimedOut
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -35,7 +42,14 @@ from telegram.ext import (
 from aiolimiter import AsyncLimiter
 from dotenv import load_dotenv
 
+from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
+from file_cleanup import cleanup_temp_files
+
+# Load the project environment before database.py resolves the shared DB path.
+load_dotenv(Path(__file__).resolve().with_name(".env"))
+
 from database import (
+    DB_FILE,
     DatabaseManager, get_db,
     STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
     STATUS_PENDING_CHECK, STATUS_PENDING_DOWNLOAD, STATUS_PENDING_COMPRESS,
@@ -53,7 +67,9 @@ if not ALLOWED_USERS or not BOT_TOKEN:
     print("❌ Ошибка: ALLOWED_USERS или BOT_TOKEN не заданы")
     sys.exit(1)
 
-PID_FILE: str = "backup.pid"
+PID_FILE: str = os.getenv("TG2YA_PID_FILE", str(Path(__file__).resolve().with_name("backup.pid")))
+LOCK_FILE: str = os.getenv("TG2YA_LOCK_FILE", str(Path(__file__).resolve().with_name("backup.lock")))
+BOT_LOCK_FILE: str = str(Path(__file__).resolve().with_name("telegram_bot.lock"))
 
 os.makedirs("logs", exist_ok=True)
 file_handler: logging.handlers.RotatingFileHandler = logging.handlers.RotatingFileHandler(
@@ -132,18 +148,8 @@ def invalidate_bot_status_cache() -> None:
 
 
 def is_backup_running() -> bool:
-    """Проверяет, запущен ли процесс бэкапа."""
-    pid_file: Path = Path(PID_FILE)
-    if not pid_file.exists():
-        return False
-    try:
-        with open(pid_file, 'r') as f:
-            os.kill(int(f.read().strip()), 0)
-        return True
-    except (OSError, ValueError, ProcessLookupError):
-        pid_file.unlink(missing_ok=True)
-        return False
-
+    """Проверяет lock процесса и его PID, не доверяя одному PID-файлу."""
+    return is_instance_locked(LOCK_FILE) or get_owned_main_pid(PID_FILE, Path(__file__).with_name("main.py")) is not None
 
 def get_heartbeat_age() -> float:
     """Возвращает возраст последнего heartbeat (кэш 2 секунды)."""
@@ -157,6 +163,7 @@ class BotState:
     _menu: Dict[int, str] = field(default_factory=dict)
     _files_state: Dict[str, dict] = field(default_factory=dict)
     _watcher_tasks: Dict[str, asyncio.Task] = field(default_factory=dict)
+    _background_tasks: Set[asyncio.Task] = field(default_factory=set)
     _edit_in_progress: Dict[int, bool] = field(default_factory=dict)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     
@@ -219,21 +226,41 @@ class BotState:
             return self._watcher_tasks.pop(key, None)
     
     async def cancel_watcher_task(self, key: str) -> bool:
-        """Отменяет задачу watcher."""
+        """Отменяет watcher и дожидается его завершения."""
         async with self._lock:
             task: Optional[asyncio.Task] = self._watcher_tasks.pop(key, None)
-            if task and not task.done():
-                task.cancel()
-                return True
+        if task is None or task.done():
             return False
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return True
     
     async def clear_watcher_tasks(self) -> None:
-        """Отменяет все задачи watcher."""
+        """Отменяет все watcher-задачи и дожидается их завершения."""
         async with self._lock:
-            for task in self._watcher_tasks.values():
-                if not task.done():
-                    task.cancel()
+            tasks = list(self._watcher_tasks.values())
             self._watcher_tasks.clear()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def create_background_task(self, coroutine, *, name: Optional[str] = None) -> asyncio.Task:
+        """Создаёт и учитывает фоновую задачу до завершения или shutdown."""
+        task = asyncio.create_task(coroutine, name=name)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
+
+    async def clear_background_tasks(self) -> None:
+        """Отменяет все фоновые задачи и дожидается их завершения."""
+        tasks = list(self._background_tasks)
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
     
     # Кэш статуса бота
     _status_cache: Optional[dict] = None
@@ -266,7 +293,7 @@ class BotState:
         self._cached_age_time = now
         try:
             import sqlite3
-            conn: sqlite3.Connection = sqlite3.connect("backup.db")
+            conn: sqlite3.Connection = sqlite3.connect(DB_FILE)
             cursor: sqlite3.Cursor = conn.execute(
                 "SELECT MAX(updated_at) FROM ("
                 "  SELECT updated_at FROM queue_processing WHERE started_at > ? "
@@ -290,23 +317,65 @@ _bot_state: BotState = BotState()
 
 
 class FloodControl:
-    """Простейший контроль флуда."""
+    """Общий Bot API cooldown с восстановлением после перезапуска."""
+    STATE_KEY = "bot_api_retry_after_until"
+
     def __init__(self) -> None:
         self._wait_until: float = 0
         self._lock: asyncio.Lock = asyncio.Lock()
-    
-    async def wait(self) -> None:
-        """Ожидает, если активен флуд-контроль."""
+        self._loaded: bool = False
+
+    async def _restore(self) -> None:
+        """Восстанавливает отдельный Bot API cooldown из SQLite."""
+        if self._loaded:
+            return
         async with self._lock:
-            now: float = time.time()
-            if self._wait_until > now:
-                await asyncio.sleep(self._wait_until - now)
-                self._wait_until = 0
-    
-    def handle_retry_after(self, e: RetryAfter) -> None:
-        """Обрабатывает RetryAfter."""
-        self._wait_until = time.time() + e.retry_after + 1
-        logger.warning(f"🌊 RetryAfter: ждём {e.retry_after}с")
+            if self._loaded:
+                return
+            try:
+                db = await get_db()
+                saved_until = await db.get_app_state(self.STATE_KEY, 0)
+                self._wait_until = max(0.0, float(saved_until or 0))
+                self._loaded = True
+            except Exception as error:
+                # Retry restoration on the next API call; do not mark a failed
+                # database read as a successfully restored cooldown.
+                logger.warning("Не удалось восстановить Bot API FloodWait: %s", error)
+
+    async def wait(self) -> None:
+        """Ожидает завершения всего серверного RetryAfter без удержания lock."""
+        await self._restore()
+        while True:
+            async with self._lock:
+                remaining = self._wait_until - time.time()
+            if remaining <= 0:
+                return
+            await asyncio.sleep(remaining)
+
+    async def handle_retry_after(self, e: RetryAfter) -> None:
+        """Сохраняет полный RetryAfter; timedelta и числовые значения поддерживаются."""
+        await self._restore()
+        raw_wait = e.retry_after
+        wait_seconds = (
+            raw_wait.total_seconds()
+            if hasattr(raw_wait, "total_seconds")
+            else float(raw_wait)
+        )
+        deadline = time.time() + max(0.0, wait_seconds) + 1
+        async with self._lock:
+            self._wait_until = max(self._wait_until, deadline)
+            self._loaded = True
+            deadline = self._wait_until
+            # Keep persistence inside the same critical section. Otherwise two
+            # concurrent RetryAfter handlers can finish their SQLite writes out
+            # of order and persist an older deadline over the newer cooldown.
+            try:
+                db = await get_db()
+                await db.set_app_state(self.STATE_KEY, deadline)
+            except Exception as error:
+                # In-memory protection remains active if SQLite is temporarily unavailable.
+                logger.error("Не удалось сохранить Bot API RetryAfter: %s", error)
+        logger.warning(f"🌊 RetryAfter: ждём {wait_seconds:.1f}с")
 
 
 _flood: FloodControl = FloodControl()
@@ -315,48 +384,122 @@ _flood: FloodControl = FloodControl()
 async def _telegram_request(bot: Any, uid: int, action: str, text: str, msg_id: Optional[int],
                             kb: Optional[InlineKeyboardMarkup], parse_mode: str, timeout: float,
                             is_user_action: bool = False) -> Optional[int]:
-    """Выполняет запрос к Telegram API с контролем лимитов через aiolimiter."""
+    """Выполняет Bot API запрос с лимитами и полноценной обработкой RetryAfter."""
     limiter = _user_limiter if is_user_action else _watcher_limiter
-    
-    for attempt in range(3):
+    attempt = 0
+    while attempt < 3:
         try:
-            await limiter.acquire()
+            # Consume a rate-limit token only after the global cooldown.
+            # Otherwise queued requests could all wake and burst after RetryAfter.
             await _flood.wait()
-            
+            await limiter.acquire()
+            # A different in-flight request may have received RetryAfter while
+            # this request was waiting for its local limiter token.
+            await _flood.wait()
+
             if action == 'send':
                 msg: Any = await asyncio.wait_for(
                     bot.send_message(chat_id=uid, text=text, reply_markup=kb, parse_mode=parse_mode),
                     timeout=timeout)
                 return msg.message_id
-            else:
-                await asyncio.wait_for(
-                    bot.edit_message_text(chat_id=uid, message_id=msg_id, text=text,
-                                          reply_markup=kb, parse_mode=parse_mode),
-                    timeout=timeout)
-                return msg_id
-                
+
+            await asyncio.wait_for(
+                bot.edit_message_text(chat_id=uid, message_id=msg_id, text=text,
+                                      reply_markup=kb, parse_mode=parse_mode),
+                timeout=timeout)
+            return msg_id
+
         except asyncio.TimeoutError:
-            if attempt < 2:
-                await asyncio.sleep(2 ** attempt)
+            # A timed-out send may already have reached Telegram. Retrying it can
+            # create duplicate messages, so preserve the no-retry rule for sends.
+            if action == 'send':
+                logger.warning("Telegram send timed out; not retrying to avoid duplicate messages")
+                return 0
+            attempt += 1
+            if attempt < 3:
+                await asyncio.sleep(2 ** (attempt - 1))
+            else:
+                # The edit may have succeeded even if its response was lost.
+                return msg_id or 0
+
         except RetryAfter as e:
-            _flood.handle_retry_after(e)
-            if e.retry_after < 60:
-                continue
-            return 0
+            # Telegram rejected the request with 429, so retrying after the
+            # requested delay cannot duplicate a successfully accepted send.
+            await _flood.handle_retry_after(e)
+            await _flood.wait()
+            continue
+
         except BadRequest as e:
             if "Message is not modified" in str(e):
                 return msg_id if action == 'edit' else 0
-            if action == 'edit' and "message to edit not found" in str(e):
+            if action == 'edit' and "message to edit not found" in str(e).lower():
                 await _bot_state.pop_msg(uid)
-                return await _telegram_request(bot, uid, 'send', text, None, kb, parse_mode, timeout, is_user_action)
+                new_msg_id = await _telegram_request(
+                    bot, uid, 'send', text, None, kb, parse_mode, timeout, is_user_action
+                )
+                if new_msg_id:
+                    await _bot_state.set_msg(uid, new_msg_id)
+                return new_msg_id
             logger.error(f"❌ BadRequest: {str(e)[:100]}")
             return 0
+
+        except (TimedOut, NetworkError) as e:
+            # BadRequest also derives from NetworkError in supported PTB
+            # versions, so its specific handling must run first.
+            # Do not retry uncertain sends; edits are idempotent.
+            if action == 'send':
+                logger.warning(
+                    "Telegram send failed with an uncertain network result; "
+                    "not retrying to avoid duplicate messages: %s", e
+                )
+                return 0
+            attempt += 1
+            if attempt < 3:
+                await asyncio.sleep(2 ** (attempt - 1))
+            else:
+                return msg_id or 0
+
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            if attempt < 2:
-                await asyncio.sleep(2 ** attempt)
+            attempt += 1
+            if attempt < 3:
+                await asyncio.sleep(2 ** (attempt - 1))
             else:
                 logger.error(f"❌ Ошибка: {e}")
     return 0
+
+
+async def _telegram_api_call(method: Callable, *args, **kwargs) -> Any:
+    """Выполняет вспомогательный Bot API вызов с общим RetryAfter cooldown."""
+    while True:
+        await _flood.wait()
+        try:
+            return await method(*args, **kwargs)
+        except RetryAfter as e:
+            await _flood.handle_retry_after(e)
+        except asyncio.CancelledError:
+            raise
+
+
+async def safe_callback_answer(callback: Any, text: Optional[str] = None,
+                               show_alert: bool = False) -> None:
+    """Отвечает на callback без ожидания истечения срока callback query."""
+    await _flood._restore()
+    if _flood._wait_until > time.time():
+        logger.debug("Пропускаю callback answer: действует Bot API RetryAfter")
+        return
+    try:
+        await callback.answer(text, show_alert=show_alert)
+    except RetryAfter as e:
+        await _flood.handle_retry_after(e)
+        logger.warning("Telegram ограничил callback answer; cooldown сохранён")
+    except BadRequest as e:
+        logger.debug("Callback answer отклонён Telegram: %s", e)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.debug("Не удалось ответить на callback: %s", e)
 
 
 async def safe_edit_or_send(bot: Any, uid: int, edit_id: Optional[int], text: str,
@@ -376,21 +519,21 @@ async def safe_edit_or_send(bot: Any, uid: int, edit_id: Optional[int], text: st
 async def safe_edit(bot: Any, uid: int, msg_id: int, text: str, kb: Optional[InlineKeyboardMarkup] = None,
                     is_user_action: bool = False) -> bool:
     """Безопасно редактирует сообщение."""
-    return await _telegram_request(bot, uid, 'edit', text, msg_id, kb, 'HTML', 10.0, is_user_action) is not None
+    return bool(await _telegram_request(bot, uid, 'edit', text, msg_id, kb, 'HTML', 10.0, is_user_action))
 
 
 async def send_temp_message(bot: Any, uid: int, text: str, delay: int = 3, kb: Optional[InlineKeyboardMarkup] = None) -> None:
     """Отправляет временное сообщение."""
     msg_id: Optional[int] = await _telegram_request(bot, uid, 'send', text, None, kb, 'HTML', 10.0, is_user_action=True)
     if msg_id:
-        asyncio.create_task(_delete_later(bot, uid, msg_id, delay))
+        _bot_state.create_background_task(_delete_later(bot, uid, msg_id, delay), name=f"delete-temp-{uid}-{msg_id}")
 
 
 async def _delete_later(bot: Any, uid: int, msg_id: int, delay: int) -> None:
     """Удаляет сообщение через задержку."""
     await asyncio.sleep(delay)
     try:
-        await bot.delete_message(chat_id=uid, message_id=msg_id)
+        await _telegram_api_call(bot.delete_message, chat_id=uid, message_id=msg_id)
     except Exception:
         pass
 
@@ -511,13 +654,13 @@ class Keyboard:
         type_btns: List[InlineKeyboardButton] = []
         for ft, emoji in [('all', '📋'), ('photo', '📸'), ('video', '🎬'), ('audio', '🎵'), ('document', '📄'), ('archive', '🗜️')]:
             prefix: str = "✅" if type_filter == ft else ""
-            type_btns.append(Keyboard._btn(f"{prefix}{emoji}", f"files_type_filter:{chat_id}:{topic_id}:{ft}:{status_filter}"))
+            type_btns.append(Keyboard._btn(f"{prefix}{emoji}", f"fyt:{chat_id}:{topic_id}:{ft}"))
         kb.append(type_btns)
         
         status_btns: List[InlineKeyboardButton] = []
         for sf, emoji in [('all', '📋'), ('unuploaded', '⬜'), ('uploaded', '📥'), ('new', '🆕'), ('skipped', '⏭️'), ('error', '❌')]:
             prefix = "✅" if status_filter == sf else ""
-            status_btns.append(Keyboard._btn(f"{prefix}{emoji}", f"files_status_filter:{chat_id}:{topic_id}:{type_filter}:{sf}"))
+            status_btns.append(Keyboard._btn(f"{prefix}{emoji}", f"fys:{chat_id}:{topic_id}:{sf}"))
         kb.append(status_btns)
         
         sort_btns: List[InlineKeyboardButton] = []
@@ -525,7 +668,7 @@ class Keyboard:
             order_text: str = "▲" if sort_by == field and sort_order == 'asc' else "▼"
             new_order: str = 'asc' if sort_by != field or sort_order == 'desc' else 'desc'
             sort_btns.append(Keyboard._btn(f"{label} {order_text}", 
-                                           f"files_sort:{chat_id}:{topic_id}:{field}:{new_order}:{type_filter}:{status_filter}"))
+                                           f"fso:{chat_id}:{topic_id}:{field}:{new_order}"))
         kb.append(sort_btns)
         
         per_page: int = 10
@@ -550,26 +693,26 @@ class Keyboard:
             filename: str = f['filename'][:35] if 'filename' in f else 'unknown'
             size: int = f.get('size', f.get('file_size', 0))
             btn_text: str = f"{status_emoji} {type_emoji} {filename} ({fmt_size(size)})"
-            kb.append([Keyboard._btn(btn_text, f"file_toggle:{chat_id}:{topic_id}:{f['message_id']}:{type_filter}:{status_filter}:{page}")])
+            kb.append([Keyboard._btn(btn_text, f"ft:{chat_id}:{topic_id}:{f['message_id']}")])
         
         nav = []
         if total_pages > 1:
             if page > 0:
                 nav.append(Keyboard._btn(f"◀️ Стр. {page}/{total_pages}", 
-                                         f"files_page:{chat_id}:{topic_id}:{page-1}:{type_filter}:{status_filter}:{sort_by}:{sort_order}"))
+                                         f"fpg:{chat_id}:{topic_id}:{page-1}"))
             if page < total_pages - 1:
                 nav.append(Keyboard._btn(f"Стр. {page+2}/{total_pages} ▶️", 
-                                         f"files_page:{chat_id}:{topic_id}:{page+1}:{type_filter}:{status_filter}:{sort_by}:{sort_order}"))
+                                         f"fpg:{chat_id}:{topic_id}:{page+1}"))
         if nav:
             kb.append(nav)
         
-        kb.append([Keyboard._btn("✅ Выбрать всё", f"files_select_all:{chat_id}:{topic_id}:{type_filter}:{status_filter}"),
-                   Keyboard._btn("⬜ Снять всё", f"files_select_none:{chat_id}:{topic_id}:{type_filter}:{status_filter}")])
-        kb.append([Keyboard._btn("🆕 Выбрать новые", f"files_select_new:{chat_id}:{topic_id}:{type_filter}:{status_filter}"),
-                   Keyboard._btn("⬜ Выбрать нескачанные", f"files_select_unuploaded:{chat_id}:{topic_id}:{type_filter}:{status_filter}")])
+        kb.append([Keyboard._btn("✅ Выбрать всё", f"fsa:{chat_id}:{topic_id}"),
+                   Keyboard._btn("⬜ Снять всё", f"fsn:{chat_id}:{topic_id}")])
+        kb.append([Keyboard._btn("🆕 Выбрать новые", f"fsw:{chat_id}:{topic_id}"),
+                   Keyboard._btn("⬜ Выбрать нескачанные", f"fsu:{chat_id}:{topic_id}")])
         
         if any(f.get('state') == STATE_ERROR for f in files):
-            kb.append([Keyboard._btn("🔄 Сбросить ошибки", f"files_reset_errors:{chat_id}:{topic_id}:{type_filter}:{status_filter}")])
+            kb.append([Keyboard._btn("🔄 Сбросить ошибки", f"fre:{chat_id}:{topic_id}")])
         
         kb.append([Keyboard._btn(f"💾 Сохранить ({len(selected_ids)}/{len(files)})", f"files_save:{chat_id}:{topic_id}"),
                    Keyboard._btn("◀️ Назад", f"files_topics:{chat_id}")])
@@ -990,14 +1133,12 @@ class MenuRenderer:
         self._watcher_task: Optional[asyncio.Task] = None
     
     async def _stop_watcher(self) -> None:
-        """Останавливает watcher."""
+        """Останавливает предыдущий watcher этого пользователя."""
+        await _bot_state.cancel_watcher_task(f"menu_{self.uid}")
         if self._watcher_task and not self._watcher_task.done():
             self._watcher_task.cancel()
-            try:
-                await self._watcher_task
-            except asyncio.CancelledError:
-                pass
-            self._watcher_task = None
+            await asyncio.gather(self._watcher_task, return_exceptions=True)
+        self._watcher_task = None
         await _bot_state.set_menu(self.uid, '')
     
     async def render(self, menu_type: str, edit_id: Optional[int] = None, **kwargs) -> Optional[int]:
@@ -1031,8 +1172,14 @@ class MenuRenderer:
             db: DatabaseManager = await get_db()
             format_func: Callable = format_main_menu if menu_type == 'main' else format_stats_menu
             kb_func: Callable = lambda: Keyboard.main(is_backup_running()) if menu_type == 'main' else Keyboard.stats()
-            self._watcher_task = asyncio.create_task(watch_menu(self.uid, self.bot, menu_type, 
-                                                                lambda: format_func(db), kb_func))
+            self._watcher_task = asyncio.create_task(
+                watch_menu(
+                    self.uid, self.bot, menu_type,
+                    lambda: format_func(db), kb_func
+                ),
+                name=f"menu-watcher-{self.uid}",
+            )
+            await _bot_state.set_watcher_task(f"menu_{self.uid}", self._watcher_task)
         
         return msg_id
     
@@ -1509,11 +1656,12 @@ async def show_files(uid: int, bot: Any, chat_id: int, topic_id: str, page: int 
 
 async def handle_backup_start(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Запускает процесс бэкапа."""
-    global _launched_this_window
+    global _launched_this_window, _launched_identity
     if is_backup_running():
         await send_temp_message(bot, uid, "⚠️ Бэкап уже запущен")
         return
     _launched_this_window = False  # ручной запуск — не даём автостопу убить процесс
+    _launched_identity = None
     _schedule_exit_time.clear()
     subprocess.Popen([sys.executable, "main.py"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     await asyncio.sleep(2)
@@ -1525,22 +1673,11 @@ async def handle_backup_start(uid: int, bot: Any, edit_id: Optional[int] = None,
 async def handle_backup_stop(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Останавливает процесс бэкапа."""
     try:
-        pid_file: Path = Path(PID_FILE)
-        if pid_file.exists():
-            with open(pid_file, 'r') as f:
-                pid: int = int(f.read().strip())
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                pid_file.unlink(missing_ok=True)
-                await send_temp_message(bot, uid, "⚠️ Процесс уже завершён")
-                await show_main(uid, bot, edit_id)
-                return
-            os.kill(pid, signal.SIGTERM)
-            await send_temp_message(bot, uid, "🛑 Отправлен сигнал остановки")
-            asyncio.create_task(_wait_for_shutdown(uid, bot, edit_id))
-        else:
-            await send_temp_message(bot, uid, "⚠️ Процесс main.py не найден")
+        if not signal_owned_main(PID_FILE, Path(__file__).with_name("main.py"), signal.SIGTERM):
+            await send_temp_message(bot, uid, "⚠️ Не найден принадлежащий этому проекту процесс main.py")
+            return
+        await send_temp_message(bot, uid, "🛑 Отправлен сигнал остановки")
+        _bot_state.create_background_task(_wait_for_shutdown(uid, bot, edit_id), name=f"backup-shutdown-{uid}")
     except Exception as e:
         await send_temp_message(bot, uid, f"❌ Ошибка: {e}")
 
@@ -1569,36 +1706,24 @@ async def handle_force_kill(uid: int, bot: Any, edit_id: Optional[int] = None, c
 
 
 async def handle_force_kill_confirm(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Подтверждает принудительное завершение."""
-    pid_file: Path = Path(PID_FILE)
-    if not pid_file.exists():
-        await send_temp_message(bot, uid, "⚠️ PID-файл не найден")
+    """Подтверждает принудительное завершение только проверенного main.py."""
+    script = Path(__file__).with_name("main.py")
+    identity = get_owned_main_identity(PID_FILE, script)
+    if identity is None or not signal_owned_main(
+        PID_FILE, script, signal.SIGTERM, expected_identity=identity
+    ):
+        await send_temp_message(bot, uid, "⚠️ Процесс main.py уже завершён или не принадлежит проекту")
         await show_main(uid, bot, edit_id)
         return
-    try:
-        with open(pid_file, 'r') as f:
-            pid: int = int(f.read().strip())
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            pid_file.unlink(missing_ok=True)
-            await send_temp_message(bot, uid, "⚠️ Процесс уже завершён")
-            await show_main(uid, bot, edit_id)
-            return
-        os.kill(pid, signal.SIGTERM)
-        logger.info(f"📤 SIGTERM отправлен процессу {pid}")
-        await asyncio.sleep(3)
-        try:
-            os.kill(pid, 0)
-            os.kill(pid, signal.SIGKILL)
-            logger.warning(f"💀 SIGKILL отправлен процессу {pid}")
-            await send_temp_message(bot, uid, "💀 Процесс принудительно завершён (SIGKILL)")
-        except ProcessLookupError:
-            await send_temp_message(bot, uid, "✅ Процесс завершён (SIGTERM)")
-        pid_file.unlink(missing_ok=True)
-        invalidate_bot_status_cache()
-    except Exception as e:
-        await send_temp_message(bot, uid, f"❌ Ошибка: {e}")
+    await send_temp_message(bot, uid, "🛑 Отправлен SIGTERM, ожидаю завершения")
+    await asyncio.sleep(3)
+    if signal_owned_main(
+        PID_FILE, script, signal.SIGKILL, expected_identity=identity
+    ):
+        await send_temp_message(bot, uid, "💀 SIGKILL отправлен проверенному процессу")
+    else:
+        await send_temp_message(bot, uid, "✅ Процесс завершён штатно")
+    invalidate_bot_status_cache()
     await show_main(uid, bot, edit_id)
 
 
@@ -1607,26 +1732,44 @@ async def handle_clear_queue(uid: int, bot: Any, edit_id: Optional[int] = None, 
     if is_backup_running():
         await send_temp_message(bot, uid, "⚠️ Сначала остановите backup")
         return
-    db: DatabaseManager = await get_db()
-    await db.clear_queue()
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        await send_temp_message(bot, uid, "⚠️ Процесс запускается. Очистка отменена")
+        return
+    try:
+        db: DatabaseManager = await get_db()
+        await db.clear_queue()
+    finally:
+        release_instance_lock(lock_fd)
     invalidate_bot_status_cache()
     await safe_edit_or_send(bot, uid, edit_id, "✅ Очередь очищена", Keyboard.back("admin"), is_user_action=True)
 
 
 async def handle_cleanup_temp(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Очищает временные файлы."""
-    db: DatabaseManager = await get_db()
-    download_dir: str = await db.get_download_dir()
-    deleted: int = 0
-    for root, _, files in os.walk(download_dir):
-        for f in files:
-            if any(p in f for p in ('.tmp', '.compressed.', '_compressed.')):
-                try:
-                    os.unlink(os.path.join(root, f))
-                    deleted += 1
-                except Exception:
-                    pass
-    await safe_edit_or_send(bot, uid, edit_id, f"🧹 Удалено {deleted} временных файлов", Keyboard.back("admin"), is_user_action=True)
+    """Очищает временные файлы, не используемые заданиями очереди."""
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        await send_temp_message(bot, uid, "⚠️ Очистка доступна только при остановленном backup/scan")
+        return
+    try:
+        db: DatabaseManager = await get_db()
+        download_dir: str = await db.get_download_dir()
+        cursor = await db.execute("SELECT local_path, compressed_path FROM queue_items")
+        rows = await cursor.fetchall()
+        protected_paths = {
+            path
+            for row in rows
+            for path in (row["local_path"], row["compressed_path"])
+            if path
+        }
+        deleted = cleanup_temp_files(download_dir, protected_paths, base_dir=Path(__file__).resolve().parent)
+    finally:
+        release_instance_lock(lock_fd)
+    await safe_edit_or_send(
+        bot, uid, edit_id,
+        f"🧹 Удалено {deleted} временных файлов",
+        Keyboard.back("admin"), is_user_action=True
+    )
 
 
 async def handle_errors_clear(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
@@ -1638,11 +1781,23 @@ async def handle_errors_clear(uid: int, bot: Any, edit_id: Optional[int] = None,
     await show_stats(uid, bot, edit_id)
 
 
+def _scan_progress_complete(scan_progress: dict, chat_id: Optional[int] = None) -> bool:
+    """Проверяет завершение конкретного чата; пустой/устаревший прогресс не завершает скан."""
+    if chat_id is None:
+        return False
+    chat_scan = scan_progress.get(str(chat_id), {})
+    return bool(chat_scan) and chat_scan.get('completed', False)
+
+
 async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Обновляет кэш чата."""
+    if is_backup_running():
+        await send_temp_message(bot, uid, "⚠️ Сначала остановите backup или текущее сканирование")
+        return
     db: DatabaseManager = await get_db()
     status: dict = await get_cached_bot_status(db)
     name: str = status.get('chat_names', {}).get(str(chat_id), f"Chat {chat_id}")
+    await db.clear_scan_progress()
     subprocess.Popen([sys.executable, "main.py", "--scan-only", "--full-scan", f"--chat-id={chat_id}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     await asyncio.sleep(1)
     await show_chat_manage(uid, bot, chat_id, edit_id)
@@ -1652,8 +1807,7 @@ async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Option
         for _ in range(120):
             await asyncio.sleep(5)
             sp = await db.get_scan_progress()
-            chat_scan = sp.get(str(chat_id), {})
-            if chat_scan.get('completed', True) or not is_backup_running():
+            if _scan_progress_complete(sp, chat_id) or not is_backup_running():
                 break
             renderer = MenuRenderer(bot, uid)
             text, kb = await renderer._render_chat_manage(chat_id=chat_id)
@@ -1666,11 +1820,16 @@ async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Option
         msg_id = await _bot_state.get_msg(uid)
         if msg_id:
             await safe_edit(bot, uid, msg_id, text, kb, is_user_action=False)
-    asyncio.create_task(watch_scan())
+    _bot_state.create_background_task(watch_scan(), name=f"scan-watcher-{chat_id}")
 
 
 async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Обновляет кэш всех чатов."""
+    if is_backup_running():
+        await send_temp_message(bot, uid, "⚠️ Сначала остановите backup или текущее сканирование")
+        return
+    db: DatabaseManager = await get_db()
+    await db.clear_scan_progress()
     subprocess.Popen([sys.executable, "main.py", "--scan-only", "--full-scan"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     await asyncio.sleep(1)
     await show_chats(uid, bot, edit_id)
@@ -1680,7 +1839,9 @@ async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = 
         for _ in range(120):
             await asyncio.sleep(5)
             sp = await db.get_scan_progress()
-            if all(d.get('completed', False) for d in sp.values()) or not is_backup_running():
+            # Progress is per-chat: a completed first chat does not mean
+            # the full multi-chat scan has finished. Wait for the process.
+            if not is_backup_running():
                 break
             renderer = MenuRenderer(bot, uid)
             text, kb = await renderer._render_chats()
@@ -1694,7 +1855,7 @@ async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = 
         msg_id = await _bot_state.get_msg(uid)
         if msg_id:
             await safe_edit(bot, uid, msg_id, text, kb, is_user_action=False)
-    asyncio.create_task(watch_scan_all())
+    _bot_state.create_background_task(watch_scan_all(), name="scan-watcher-all")
 
 
 async def handle_remove_chat(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
@@ -1702,8 +1863,15 @@ async def handle_remove_chat(uid: int, bot: Any, chat_id: int, edit_id: Optional
     if is_backup_running():
         await send_temp_message(bot, uid, "⚠️ Сначала остановите backup")
         return
-    db: DatabaseManager = await get_db()
-    await db.delete_chat_completely(chat_id)
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        await send_temp_message(bot, uid, "⚠️ Процесс запускается. Удаление отменено")
+        return
+    try:
+        db: DatabaseManager = await get_db()
+        await db.delete_chat_completely(chat_id)
+    finally:
+        release_instance_lock(lock_fd)
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, "✅ Чат полностью удалён")
     await show_chats(uid, bot, edit_id)
@@ -1713,7 +1881,6 @@ async def handle_reset_errors(uid: int, bot: Any, chat_id: int, edit_id: Optiona
     """Сбрасывает ошибки чата."""
     db: DatabaseManager = await get_db()
     count: int = await db.reset_chat_errors(chat_id)
-    await db.commit()
     invalidate_bot_status_cache()
     if count > 0:
         await send_temp_message(bot, uid, f"✅ Сброшено {count} ошибок")
@@ -1736,9 +1903,19 @@ async def handle_reset_all_stats(uid: int, bot: Any, edit_id: Optional[int] = No
 
 
 async def handle_reset_all_stats_confirm(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Подтверждает сброс статистики."""
-    db: DatabaseManager = await get_db()
-    await db.reset_all_stats()
+    """Подтверждает сброс статистики после повторной проверки процесса."""
+    if is_backup_running():
+        await send_temp_message(bot, uid, "⚠️ Процесс запущен. Сброс отменён")
+        return
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        await send_temp_message(bot, uid, "⚠️ Процесс запускается. Сброс отменён")
+        return
+    try:
+        db: DatabaseManager = await get_db()
+        await db.reset_all_stats()
+    finally:
+        release_instance_lock(lock_fd)
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, "✅ Вся статистика сброшена")
     await show_main(uid, bot, edit_id)
@@ -1768,17 +1945,12 @@ async def handle_topic_select(uid: int, bot: Any, chat_id: int, topic_id: Option
                 await db.select_topic(chat_id, tid)
                 msg = "✅ Тема выбрана"
         if callback:
-            await callback.answer(msg, show_alert=False)
+            await safe_callback_answer(callback, msg, show_alert=False)
     else:
-        topics: List[dict] = await db.get_topics(chat_id)
-        for t in topics:
-            if action == 'select':
-                await db.select_topic(chat_id, t['topic_id'])
-            else:
-                await db.deselect_topic(chat_id, t['topic_id'])
+        await db.set_all_topics_selected(chat_id, selected=(action == 'select'))
         msg = "✅ Выбраны все темы" if action == 'select' else "⬜ Выбор снят со всех тем"
         if callback:
-            await callback.answer(msg, show_alert=False)
+            await safe_callback_answer(callback, msg, show_alert=False)
     
     invalidate_bot_status_cache()
     await show_files_topics(uid, bot, chat_id, edit_id, page=current_page)
@@ -1834,30 +2006,16 @@ async def handle_files_select(uid: int, bot: Any, chat_id: int, topic_id: str, s
     sort_order: str = state.get('sort_order', 'desc')
     
     if select_type == 'all':
-        files: List[dict] = await db.get_files(chat_id, tid)
-        count = 0
-        for f in files:
-            await db.update_file_state(chat_id, f['message_id'], STATE_SELECTED)
-            count += 1
+        count = await db.select_all_files(chat_id, tid)
         msg = f"✅ Выбрано {count} файлов"
     elif select_type == 'none':
         count = await db.deselect_all_files(chat_id, tid)
         msg = f"⬜ Выбор снят ({count} файлов)"
     elif select_type == 'unuploaded':
-        files: List[dict] = await db.get_files(chat_id, tid)
-        count = 0
-        for f in files:
-            if f['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR):
-                await db.update_file_state(chat_id, f['message_id'], STATE_SELECTED)
-                count += 1
+        count = await db.select_unuploaded_files(chat_id, tid)
         msg = f"✅ Выбрано {count} нескачанных файлов"
     elif select_type == 'new':
-        files = await db.get_files(chat_id, tid)
-        count = 0
-        for f in files:
-            if f['state'] == STATE_NEW:
-                await db.update_file_state(chat_id, f['message_id'], STATE_SELECTED)
-                count += 1
+        count = await db.select_new_files(chat_id, tid)
         msg = f"🆕 Выбрано {count} новых файлов"
     else:
         return
@@ -1867,16 +2025,45 @@ async def handle_files_select(uid: int, bot: Any, chat_id: int, topic_id: str, s
     await show_files(uid, bot, chat_id, topic_id, current_page, type_filter, status_filter, sort_by, sort_order, edit_id)
 
 
+async def handle_files_compact(uid: int, bot: Any, action: str, chat_id: int, topic_id: str,
+                              value: Optional[str] = None, extra: Optional[str] = None,
+                              edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
+    """Обрабатывает короткие callbacks, восстанавливая текущие фильтры из состояния."""
+    state = await _bot_state.get_files_state(f"{uid}_{chat_id}_{topic_id}")
+    type_filter = state.get('type_filter', 'all')
+    status_filter = state.get('status_filter', 'all')
+    sort_by = state.get('sort_by', 'date')
+    sort_order = state.get('sort_order', 'desc')
+    page = state.get('page', 0)
+    if action == 'type':
+        await show_files(uid, bot, chat_id, topic_id, 0, value or 'all', status_filter, sort_by, sort_order, edit_id)
+    elif action == 'status':
+        await show_files(uid, bot, chat_id, topic_id, 0, type_filter, value or 'all', sort_by, sort_order, edit_id)
+    elif action == 'sort':
+        await show_files(uid, bot, chat_id, topic_id, 0, type_filter, status_filter, value or 'date', extra or 'desc', edit_id)
+    elif action == 'page':
+        await show_files(uid, bot, chat_id, topic_id, int(value or 0), type_filter, status_filter, sort_by, sort_order, edit_id)
+    elif action in ('select_all', 'select_none', 'select_new', 'select_unuploaded'):
+        select_type = {'select_all': 'all', 'select_none': 'none', 'select_new': 'new', 'select_unuploaded': 'unuploaded'}[action]
+        await handle_files_select(uid, bot, chat_id, topic_id, select_type, type_filter, status_filter, edit_id, callback)
+    elif action == 'reset_errors':
+        await handle_files_reset_errors(uid, bot, chat_id, topic_id, type_filter, status_filter, edit_id, callback)
+async def handle_file_toggle_compact(uid: int, bot: Any, chat_id: int, topic_id: str,
+                                     file_id: int, edit_id: Optional[int] = None,
+                                     callback: Optional[Any] = None) -> None:
+    """Восстанавливает фильтры из состояния для короткого callback."""
+    state = await _bot_state.get_files_state(f"{uid}_{chat_id}_{topic_id}")
+    await handle_file_toggle(
+        uid, bot, chat_id, topic_id, file_id,
+        state.get('type_filter', 'all'), state.get('status_filter', 'all'),
+        state.get('page', 0), edit_id, callback
+    )
 async def handle_file_toggle(uid: int, bot: Any, chat_id: int, topic_id: str, file_id: int,
                              type_filter: str, status_filter: str, page: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Переключает выбор отдельного файла (включая загруженные для повторной загрузки)."""
+    """Переключает выбор файла; загруженные и пропущенные можно поставить на повтор."""
     db: DatabaseManager = await get_db()
     tid: int = int(topic_id) if topic_id != "0" else 0
-    current_state = await db.get_file_state(chat_id, file_id)
-    if current_state == STATE_UPLOADED:
-        await db.update_file_state(chat_id, file_id, STATE_SELECTED)
-    else:
-        await db.toggle_file_selected(chat_id, tid, file_id)
+    await db.toggle_file_selected(chat_id, tid, file_id)
     invalidate_bot_status_cache()
     state: dict = await _bot_state.get_files_state(f"{uid}_{chat_id}_{topic_id}")
     sort_by: str = state.get('sort_by', 'date')
@@ -1900,11 +2087,9 @@ async def handle_files_reset_errors(uid: int, bot: Any, chat_id: int, topic_id: 
     current_page: int = state.get('page', 0)
     sort_by: str = state.get('sort_by', 'date')
     sort_order: str = state.get('sort_order', 'desc')
-    files: List[dict] = await db.get_files(chat_id, tid, STATE_ERROR)
-    for f in files:
-        await db.update_file_state(chat_id, f['message_id'], STATE_UNLOADED)
+    count = await db.reset_topic_errors(chat_id, tid)
     invalidate_bot_status_cache()
-    await send_temp_message(bot, uid, f"✅ Сброшено {len(files)} ошибок")
+    await send_temp_message(bot, uid, f"✅ Сброшено {count} ошибок")
     await show_files(uid, bot, chat_id, topic_id, current_page, type_filter, status_filter, sort_by, sort_order, edit_id)
 
 
@@ -1915,6 +2100,30 @@ async def handle_add_chat(uid: int, bot: Any, context: ContextTypes.DEFAULT_TYPE
     await safe_edit_or_send(bot, uid, edit_id, "➕ <b>ДОБАВЛЕНИЕ ЧАТА</b>\nОтправьте ID чата (-1001234567890):", Keyboard.back("chats"), is_user_action=True)
 
 
+def _parse_chat_id_input(value: str) -> Optional[int]:
+    """Принимает ID с единственным необязательным минусом."""
+    value = value.strip()
+    if not re.fullmatch(r"-?\d+", value):
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def _parse_window_time_input(value: str) -> Optional[str]:
+    """Разбирает пользовательское время без молчаливой очистки некорректного ввода."""
+    value = value.strip()
+    match = re.fullmatch(r"(\d{1,2})(?:(:|\.)(\d{2}))?", value)
+    if match is None:
+        return None
+    hour = int(match.group(1))
+    minute = int(match.group(3) or 0)
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
 async def handle_add_chat_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Обрабатывает ввод ID чата."""
     uid: int = update.effective_user.id
@@ -1922,14 +2131,14 @@ async def handle_add_chat_input(update: Update, context: ContextTypes.DEFAULT_TY
         return
     text: str = update.message.text.strip()
     try:
-        await update.message.delete()
+        await _telegram_api_call(update.message.delete)
     except Exception:
         pass
-    if not text.lstrip('-').isdigit():
+    chat_id = _parse_chat_id_input(text)
+    if chat_id is None:
         await send_temp_message(context.bot, uid, "❌ Неверный формат. Введите ID чата (-1001234567890)")
         await show_chats(uid, context.bot, context.user_data.get('current_edit_id'))
         return
-    chat_id: int = int(text)
     if chat_id > 0:
         await send_temp_message(context.bot, uid, "⚠️ ID чата обычно начинается с -100", 4)
     db: DatabaseManager = await get_db()
@@ -1954,27 +2163,14 @@ async def handle_add_window_input(update: Update, context: ContextTypes.DEFAULT_
         return
     text: str = update.message.text.strip()
     try:
-        await update.message.delete()
+        await _telegram_api_call(update.message.delete)
     except Exception:
         pass
-    t: str = re.sub(r'[^\d:.]', '', text)
-    h: int
-    m: int
-    if ':' in t:
-        h, m = map(int, t.split(':'))
-    elif '.' in t:
-        h, m = map(int, t.split('.'))
-    elif t.isdigit():
-        h, m = int(t), 0
-    else:
-        await send_temp_message(context.bot, uid, "❌ Неверный формат")
+    start = _parse_window_time_input(text)
+    if start is None:
+        await send_temp_message(context.bot, uid, "❌ Неверный формат времени. Используйте 9, 9:30 или 9.30")
         await show_windows(uid, context.bot, context.user_data.get('current_edit_id'))
         return
-    if not (0 <= h <= 23 and 0 <= m <= 59):
-        await send_temp_message(context.bot, uid, "❌ Неверный формат")
-        await show_windows(uid, context.bot, context.user_data.get('current_edit_id'))
-        return
-    start: str = f"{h:02d}:{m:02d}"
     context.user_data['window_start'] = start
     context.user_data['state'] = 'add_window_end'
     await send_temp_message(context.bot, uid, f"✅ Начало: {start}\nТеперь введите конец")
@@ -1989,27 +2185,14 @@ async def handle_add_window_end(update: Update, context: ContextTypes.DEFAULT_TY
         return
     text: str = update.message.text.strip()
     try:
-        await update.message.delete()
+        await _telegram_api_call(update.message.delete)
     except Exception:
         pass
-    t: str = re.sub(r'[^\d:.]', '', text)
-    h: int
-    m: int
-    if ':' in t:
-        h, m = map(int, t.split(':'))
-    elif '.' in t:
-        h, m = map(int, t.split('.'))
-    elif t.isdigit():
-        h, m = int(t), 0
-    else:
-        await send_temp_message(context.bot, uid, "❌ Неверный формат")
+    end = _parse_window_time_input(text)
+    if end is None:
+        await send_temp_message(context.bot, uid, "❌ Неверный формат времени. Используйте 9, 9:30 или 9.30")
         await show_windows(uid, context.bot, context.user_data.get('current_edit_id'))
         return
-    if not (0 <= h <= 23 and 0 <= m <= 59):
-        await send_temp_message(context.bot, uid, "❌ Неверный формат")
-        await show_windows(uid, context.bot, context.user_data.get('current_edit_id'))
-        return
-    end: str = f"{h:02d}:{m:02d}"
     start: Optional[str] = context.user_data.get('window_start')
     if not start:
         await send_temp_message(context.bot, uid, "❌ Ошибка: не найдено время начала")
@@ -2081,6 +2264,9 @@ class CallbackRouter:
     
     def _register(self) -> None:
         """Регистрирует обработчики."""
+        async def noop(*args: Any) -> None:
+            return None
+
         self.routes.update({
             "main": lambda c, b, u, a, e, ctx: show_main(u, b, e),
             "stats": lambda c, b, u, a, e, ctx: show_stats(u, b, e),
@@ -2093,7 +2279,7 @@ class CallbackRouter:
             "logs": lambda c, b, u, a, e, ctx: show_logs(u, b, 1, e),
             "logs_refresh": lambda c, b, u, a, e, ctx: show_logs(u, b, 1, e),
             "logs_page": lambda c, b, u, a, e, ctx: show_logs(u, b, int(a[0]), e),
-            "noop": lambda *a: None,
+            "noop": noop,
             "backup_start": lambda c, b, u, a, e, ctx: handle_backup_start(u, b, e, c),
             "backup_stop": lambda c, b, u, a, e, ctx: handle_backup_stop(u, b, e, c),
             "force_kill": lambda c, b, u, a, e, ctx: handle_force_kill(u, b, e, c),
@@ -2133,6 +2319,16 @@ class CallbackRouter:
             "files_sort": lambda c, b, u, a, e, ctx: show_files(u, b, int(a[0]), a[1], 0, a[4], a[5], a[2], a[3], e),
             "files_page": lambda c, b, u, a, e, ctx: show_files(u, b, int(a[0]), a[1], int(a[2]), a[3], a[4], a[5], a[6], e),
             "file_toggle": lambda c, b, u, a, e, ctx: handle_file_toggle(u, b, int(a[0]), a[1], int(a[2]), a[3], a[4], int(a[5]), e, c),
+            "ft": lambda c, b, u, a, e, ctx: handle_file_toggle_compact(u, b, int(a[0]), a[1], int(a[2]), e, c),
+            "fyt": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'type', int(a[0]), a[1], a[2], None, e, c),
+            "fys": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'status', int(a[0]), a[1], a[2], None, e, c),
+            "fso": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'sort', int(a[0]), a[1], a[2], a[3], e, c),
+            "fpg": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'page', int(a[0]), a[1], a[2], None, e, c),
+            "fsa": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'select_all', int(a[0]), a[1], None, None, e, c),
+            "fsn": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'select_none', int(a[0]), a[1], None, None, e, c),
+            "fsw": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'select_new', int(a[0]), a[1], None, None, e, c),
+            "fsu": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'select_unuploaded', int(a[0]), a[1], None, None, e, c),
+            "fre": lambda c, b, u, a, e, ctx: handle_files_compact(u, b, 'reset_errors', int(a[0]), a[1], None, None, e, c),
         })
     
     async def handle(self, callback: Any, bot: Any, uid: int, data: str, edit_id: int, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2154,12 +2350,13 @@ class CallbackRouter:
 
 _schedule_exit_time: Dict[int, float] = {}
 _launched_this_window: bool = False
+_launched_identity: Optional[Tuple[int, float]] = None
 _shutdown: asyncio.Event = asyncio.Event()
 
 
 async def schedule_manager(app: Application) -> None:
     """Менеджер расписания — ТОЛЬКО запуск/остановка main.py, без API запросов."""
-    global _launched_this_window
+    global _launched_this_window, _launched_identity
     check_interval: int = 60
     while not _shutdown.is_set():
         try:
@@ -2168,66 +2365,92 @@ async def schedule_manager(app: Application) -> None:
             if not auto:
                 await asyncio.sleep(check_interval)
                 continue
-            windows: List[dict] = await db.get_windows()
-            if not windows:
-                await asyncio.sleep(check_interval)
-                continue
+            # should_run_now() defines an empty window list as always-on.
+            # Do not short-circuit here; keep scheduler behavior consistent with the DB policy.
             should_run: bool = await db.should_run_now()
             
             if should_run:
                 if not is_backup_running() and not _launched_this_window:
                     logger.info("🕐 Автозапуск бэкапа по расписанию")
-                    subprocess.Popen([sys.executable, "main.py"], stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, start_new_session=True)
+                    process = subprocess.Popen(
+                        [sys.executable, "main.py"], stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, start_new_session=True
+                    )
+                    try:
+                        _launched_identity = (
+                            process.pid, psutil.Process(process.pid).create_time()
+                        )
+                    except (psutil.Error, OSError):
+                        _launched_identity = None
                     invalidate_bot_status_cache()
                     _launched_this_window = True
                     _schedule_exit_time.clear()
             else:
                 was_launched = _launched_this_window
                 _launched_this_window = False
-                if was_launched and is_backup_running():
+                if was_launched:
                     logger.info("🕐 Остановка бэкапа (выход из окна)")
-                    pid_file: Path = Path(PID_FILE)
-                    if pid_file.exists():
-                        try:
-                            with open(pid_file, 'r') as f:
-                                pid: int = int(f.read().strip())
-                            os.kill(pid, signal.SIGTERM)
-                            await asyncio.sleep(2)
-                            try:
-                                os.kill(pid, 0)
-                                os.kill(pid, signal.SIGKILL)
-                            except ProcessLookupError:
-                                pass
-                            pid_file.unlink(missing_ok=True)
-                            invalidate_bot_status_cache()
-                        except Exception:
-                            pass
+                    script = Path(__file__).with_name("main.py")
+                    identity = _launched_identity
+                    _launched_identity = None
+                    if identity and signal_owned_main(
+                        PID_FILE, script, signal.SIGTERM, expected_identity=identity
+                    ):
+                        # Give the worker time to finish its current queue item
+                        # and run the complete shutdown sequence. Only escalate
+                        # if the same process identity is still registered.
+                        graceful_deadline = time.monotonic() + 300
+                        while time.monotonic() < graceful_deadline:
+                            if get_owned_main_identity(PID_FILE, script) != identity:
+                                break
+                            await asyncio.sleep(1)
+                        else:
+                            if get_owned_main_identity(PID_FILE, script) == identity:
+                                logger.warning(
+                                    "Бэкап не завершился за 5 минут; отправляю SIGKILL"
+                                )
+                                signal_owned_main(
+                                    PID_FILE, script, signal.SIGKILL,
+                                    expected_identity=identity
+                                )
+                        invalidate_bot_status_cache()
             await asyncio.sleep(check_interval)
         except asyncio.CancelledError:
             break
         except Exception as e:
             logger.error(f"❌ Ошибка в планировщике: {e}")
+            # Avoid a tight retry/logging loop while SQLite or another
+            # scheduler dependency is unavailable.
+            await asyncio.sleep(check_interval)
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Обработчик /start."""
-    uid: int = update.effective_user.id
-    if uid in ALLOWED_USERS:
-        try:
-            await _bot_state.cancel_watcher_task(f"menu_{uid}")
-            await _bot_state.pop_msg(uid)
-            await show_main(uid, context.bot)
-        except RetryAfter as e:
-            _flood.handle_retry_after(e)
-            await update.message.reply_text(f"⏳ Telegram пауза {e.retry_after}с. Попробуйте позже.")
+    user = update.effective_user
+    if user is None or user.id not in ALLOWED_USERS:
+        return
+
+    _cancel_pending_text_input(context.user_data)
+    try:
+        await _bot_state.cancel_watcher_task(f"menu_{user.id}")
+        await _bot_state.pop_msg(user.id)
+        await show_main(user.id, context.bot)
+    except RetryAfter as e:
+        await _flood.handle_retry_after(e)
+        logger.warning(
+            "Команда /start ограничена Telegram RetryAfter на %sс; "
+            "пауза сохранена для следующих Bot API запросов",
+            e.retry_after
+        )
 
 
 async def handle_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Обработчик текстовых сообщений."""
-    uid: int = update.effective_user.id
-    if uid not in ALLOWED_USERS:
+    user = update.effective_user
+    message = update.effective_message
+    if user is None or message is None or user.id not in ALLOWED_USERS:
         return
+
     state: Optional[str] = context.user_data.get('state')
     if state == 'add_chat':
         await handle_add_chat_input(update, context)
@@ -2237,150 +2460,160 @@ async def handle_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         else:
             await handle_add_window_end(update, context)
     else:
-        await show_main(uid, context.bot)
+        await show_main(user.id, context.bot)
+
+
+def _cancel_pending_text_input(user_data: dict) -> bool:
+    """Отменяет незавершённый ввод при переходе по кнопкам панели."""
+    pending = user_data.get('state') in ('add_chat', 'add_window', 'add_window_end')
+    if pending:
+        user_data.pop('state', None)
+        user_data.pop('window_start', None)
+        user_data.pop('current_edit_id', None)
+    return pending
 
 
 async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Обработчик callback-запросов."""
-    q: Any = update.callback_query
-    uid: int = q.from_user.id
-    if uid not in ALLOWED_USERS:
-        await q.answer("⛔ Доступ запрещён")
+    q = update.callback_query
+    if q is None:
         return
+
+    uid = q.from_user.id
+    if uid not in ALLOWED_USERS:
+        await safe_callback_answer(q, "⛔ Доступ запрещён", show_alert=True)
+        return
+
+    # Inline-mode callbacks do not contain a normal chat message. This bot's
+    # navigation is intentionally limited to its private control-panel messages.
+    if q.message is None:
+        await safe_callback_answer(
+            q, "Эта кнопка доступна в личной панели управления бота.", show_alert=True
+        )
+        return
+
+    # Any panel button leaves the text-entry flow (including its Back button).
+    _cancel_pending_text_input(context.user_data)
+
     logger.info(f"📱 [{uid}] Кнопка: {q.data}")
-    edit_id: int = q.message.message_id
+    edit_id = q.message.message_id
     await _bot_state.set_msg(uid, edit_id)
     _bot_state._last_user_action = time.time()
-    invalidate_bot_status_cache()
+
     try:
-        await q.answer()
-    except RetryAfter as e:
-        _flood.handle_retry_after(e)
-        try:
-            await q.answer(f"⏳ Пауза {e.retry_after}с", show_alert=True)
-        except Exception:
-            pass
+        await safe_callback_answer(q)
     except BadRequest as e:
         if "message not found" in str(e).lower():
             await _bot_state.cancel_watcher_task(f"menu_{uid}")
             await show_main(uid, context.bot)
             return
-    if 'callback_router' not in context.bot_data:
-        context.bot_data['callback_router'] = CallbackRouter()
-    await context.bot_data['callback_router'].handle(q, context.bot, uid, q.data, edit_id, context)
+        raise
+
+    router = context.bot_data.get('callback_router')
+    if router is None:
+        router = context.bot_data['callback_router'] = CallbackRouter()
+    await router.handle(q, context.bot, uid, q.data or "", edit_id, context)
 
 
-async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Обработчик ошибок."""
-    error: Optional[Exception] = context.error
-    if error and "CancelledError" in str(type(error)):
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Центральная обработка ошибок PTB."""
+    error = context.error
+    if error is None or isinstance(error, asyncio.CancelledError):
         return
+
     if isinstance(error, RetryAfter):
-        _flood.handle_retry_after(error)
-    elif "Unauthorized" in str(error) or "invalid token" in str(error).lower():
-        logger.critical("🔴 Ошибка авторизации бота!")
-        _shutdown.set()
-    else:
-        logger.error(f"❌ Ошибка: {type(error).__name__}: {error}")
-
-
-async def shutdown_bot(app: Application, scheduler: Optional[asyncio.Task] = None) -> None:
-    """Останавливает бота."""
-    if _shutdown.is_set():
+        await _flood.handle_retry_after(error)
+        logger.warning("Telegram flood control: пауза сохранена на %sс", error.retry_after)
         return
-    logger.info("🛑 Останавливаем бота...")
+
+    if "Unauthorized" in str(error) or "invalid token" in str(error).lower():
+        logger.critical("🔴 Ошибка авторизации бота: проверьте BOT_TOKEN")
+        _shutdown.set()
+        context.application.stop_running()
+        return
+
+    logger.error("❌ Ошибка Telegram update: %s", error, exc_info=error)
+
+
+async def post_init(app: Application) -> None:
+    """Настраивает нативное меню Telegram и запускает фоновые задачи."""
+    _shutdown.clear()
+    app.bot_data['callback_router'] = CallbackRouter()
+
+    # Telegram clients render this command menu themselves.
+    try:
+        await _telegram_api_call(
+            app.bot.set_my_commands,
+            [BotCommand("start", "Открыть панель управления")]
+        )
+        await _telegram_api_call(
+            app.bot.set_chat_menu_button, menu_button=MenuButtonCommands()
+        )
+    except Exception:
+        logger.exception("Не удалось настроить меню команд Telegram")
+
+    # Keep the long-running scheduler outside Application.create_task():
+    # Application.stop() waits for tracked tasks before post_shutdown is called.
+    app.bot_data['schedule_task'] = asyncio.create_task(
+        schedule_manager(app),
+        name="backup-schedule-manager",
+    )
+
+
+async def post_shutdown(app: Application) -> None:
+    """Завершает фоновые задачи после штатной остановки PTB."""
     _shutdown.set()
-    if scheduler and not scheduler.done():
+    scheduler = app.bot_data.pop('schedule_task', None)
+    if scheduler is not None and not scheduler.done():
         scheduler.cancel()
         try:
             await asyncio.wait_for(scheduler, timeout=3.0)
         except (asyncio.CancelledError, asyncio.TimeoutError):
             pass
     await _bot_state.clear_watcher_tasks()
-    if app and app.running:
-        try:
-            if app.updater and app.updater.running:
-                await app.updater.stop()
-            await app.stop()
-            await asyncio.sleep(0.5)
-            await app.shutdown()
-        except asyncio.CancelledError:
-            pass
-        except Exception as e:
-            logger.error(f"Ошибка при остановке приложения: {e}")
-    logger.info("✅ Бот остановлен")
+    await _bot_state.clear_background_tasks()
 
 
 def main() -> None:
-    """Точка входа."""
-    logger.info("🔌 Подключение к Telegram API...")
-    app: Application = Application.builder().token(BOT_TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CallbackQueryHandler(callback))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_input))
-    app.add_error_handler(error_handler)
-    logger.info(f"🚀 Бот запущен v{__version__}")
-    logger.info("✅ Бот готов к приёму команд")
-    
-    loop: asyncio.AbstractEventLoop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    
-    async def run() -> None:
-        await asyncio.sleep(3)
-        scheduler: asyncio.Task = asyncio.create_task(schedule_manager(app))
-        connect_errors: int = 0
-        max_delay: int = 300
-        
-        while not _shutdown.is_set():
-            try:
-                await app.initialize()
-                await app.start()
-                await app.updater.start_polling(allowed_updates=["message", "callback_query"],
-                                                drop_pending_updates=True, poll_interval=5.0, timeout=30)
-                connect_errors = 0
-                while not _shutdown.is_set():
-                    await asyncio.sleep(0.5)
-            except asyncio.CancelledError:
-                _shutdown.set()
-                break
-            except KeyboardInterrupt:
-                _shutdown.set()
-                break
-            except Exception as e:
-                connect_errors += 1
-                delay: float = min(5 * (2 ** (connect_errors - 1)), max_delay)
-                logger.warning(f"⚠️ Ошибка подключения (попытка {connect_errors}), повтор через {delay:.0f}с: {e}")
-                try:
-                    await shutdown_bot(app, scheduler)
-                except Exception:
-                    pass
-                await asyncio.sleep(delay)
-        
-        await shutdown_bot(app, scheduler)
-    
+    """Точка входа; блокирует параллельный запуск второго Telegram polling."""
+    existing_bot_pid = find_owned_script_process(__file__, exclude_pid=os.getpid())
+    if existing_bot_pid is not None:
+        logger.warning("Другой экземпляр Telegram-бота уже работает (PID %s)", existing_bot_pid)
+        return
+    bot_lock_fd = acquire_instance_lock(BOT_LOCK_FILE)
+    if bot_lock_fd is None:
+        logger.warning("Другой экземпляр Telegram-бота уже запущен")
+        return
     try:
-        loop.run_until_complete(run())
-    except KeyboardInterrupt:
-        _shutdown.set()
-        logger.info("👋 Прервано пользователем")
-    finally:
+        logger.info("🔌 Подключение к Telegram API...")
+        app = (
+            Application.builder()
+            .token(BOT_TOKEN)
+            .post_init(post_init)
+            .post_shutdown(post_shutdown)
+            .build()
+        )
+        app.add_handler(CommandHandler("start", start))
+        app.add_handler(CallbackQueryHandler(callback))
+        app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_input))
+        app.add_error_handler(error_handler)
+
+        logger.info("🚀 Бот запущен v%s", __version__)
+        logger.info("✅ Бот готов к приёму команд")
         try:
-            pending: Set[asyncio.Task] = asyncio.all_tasks(loop)
-            for task in pending:
-                task.cancel()
-            if pending:
-                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            app.run_polling(
+                poll_interval=1.0,
+                timeout=30,
+                bootstrap_retries=-1,
+                allowed_updates=["message", "callback_query"],
+                drop_pending_updates=False,
+            )
         except KeyboardInterrupt:
-            pass
-        except Exception:
-            pass
-        try:
-            loop.close()
-        except Exception:
-            pass
+            logger.info("👋 Прервано пользователем")
+    finally:
+        _shutdown.set()
+        release_instance_lock(bot_lock_fd)
         logger.info("👋 Бот завершён")
-        import os as _os
-        _os._exit(0)
 
 
 if __name__ == "__main__":

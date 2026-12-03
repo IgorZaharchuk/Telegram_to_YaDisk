@@ -14,18 +14,33 @@ import argparse
 import logging
 import logging.handlers
 import random
-import subprocess
 import time
+import psutil
 import atexit
 from pathlib import Path
 from typing import Optional, Dict, List, Any, Set, Tuple
 from dotenv import load_dotenv
 
+# Load project configuration before resolving PID/lock paths below.
+load_dotenv(Path(__file__).resolve().with_name('.env'))
+
 # ========== НАСТРОЙКА ЛОГИРОВАНИЯ ==========
-os.makedirs("logs", exist_ok=True)
+PROJECT_DIR = Path(__file__).resolve().parent
+
+
+def resolve_log_file() -> Path:
+    """Resolves the shared main/web log path against the project directory."""
+    configured = Path(
+        os.getenv("TG2YA_LOG_FILE", str(PROJECT_DIR / "logs" / "backup.log"))
+    ).expanduser()
+    return configured if configured.is_absolute() else PROJECT_DIR / configured
+
+
+LOG_FILE = resolve_log_file()
+LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
 file_handler: logging.handlers.RotatingFileHandler = logging.handlers.RotatingFileHandler(
-    "logs/backup.log", maxBytes=20*1024*1024, backupCount=3, encoding='utf-8')
+    str(LOG_FILE), maxBytes=20*1024*1024, backupCount=3, encoding='utf-8')
 file_handler.setLevel(logging.DEBUG)
 console_handler: logging.StreamHandler = logging.StreamHandler(sys.stdout)
 console_handler.setLevel(logging.INFO)
@@ -53,95 +68,84 @@ from telegram_client import TelegramDownloader
 from yandex_uploader import YandexUploader
 from compressor import Compressor
 
-PID_FILE: str = "backup.pid"
+PID_FILE: str = os.getenv("TG2YA_PID_FILE", str(Path(__file__).resolve().with_name("backup.pid")))
+LOCK_FILE: str = os.getenv("TG2YA_LOCK_FILE", str(Path(__file__).resolve().with_name("backup.lock")))
+_instance_lock_fd: Optional[int] = None
 
 
 def is_process_healthy(pid: int) -> bool:
-    """Проверяет, жив ли процесс и активна ли БД."""
+    """Проверяет существование процесса, не используя mtime SQLite как heartbeat."""
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    try:
-        db_path: Path = Path("backup.db")
-        if db_path.exists() and time.time() - db_path.stat().st_mtime > 300:
+        process = psutil.Process(pid)
+        if not process.is_running() or process.status() == psutil.STATUS_ZOMBIE:
             return False
-    except Exception:
-        pass
-    return True
 
-
-def cleanup_stale_process() -> None:
-    """Удаляет PID-файл зависшего процесса."""
-    pid_file: Path = Path(PID_FILE)
-    if not pid_file.exists():
-        return
-    
-    current_pid: int = os.getpid()
-    try:
-        with open(pid_file, 'r') as f:
-            old_pid: int = int(f.read().strip())
-        if old_pid == current_pid:
-            return
-        
+        # PID мог быть повторно использован другим процессом. В таком случае
+        # PID-файл устарел, но чужой процесс трогать нельзя.
+        expected_script = Path(__file__).resolve()
         try:
-            os.kill(old_pid, 0)
-        except ProcessLookupError:
-            pid_file.unlink()
-            return
-        
-        if not is_process_healthy(old_pid):
-            logger.warning(f"🔄 Обнаружен зависший процесс (PID {old_pid})")
-            os.kill(old_pid, signal.SIGTERM)
-            time.sleep(2)
-            try:
-                os.kill(old_pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            pid_file.unlink()
-        else:
-            logger.warning(f"⚠️ Обнаружен работающий процесс с PID {old_pid}")
-            sys.exit(1)
-    except (ValueError, OSError):
-        pid_file.unlink()
+            process_cwd = Path(process.cwd())
+            for argument in process.cmdline():
+                if Path(argument).name != "main.py":
+                    continue
+                candidate = Path(argument)
+                if not candidate.is_absolute():
+                    candidate = process_cwd / candidate
+                if candidate.resolve() == expected_script:
+                    return True
+            return False
+        except psutil.AccessDenied:
+            # При недостатке прав безопаснее считать процесс активным,
+            # чем случайно удалить его PID или послать ему сигнал.
+            return True
+    except (psutil.NoSuchProcess, ProcessLookupError):
+        return False
+    except psutil.AccessDenied:
+        return True
 
 
 def write_pid() -> None:
-    """Записывает PID текущего процесса."""
-    cleanup_stale_process()
-    with open(PID_FILE, 'w') as f:
-        f.write(str(os.getpid()))
-    logger.debug(f"📝 PID {os.getpid()} записан в {PID_FILE}")
+    """Захватывает единый межпроцессный lock и атомарно регистрирует процесс."""
+    global _instance_lock_fd
+    if _instance_lock_fd is not None:
+        return
+    from process_control import acquire_instance_lock, get_owned_main_pid, write_pid_file
+
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        raise RuntimeError("Другой процесс main.py или --scan-only уже выполняется")
+
+    try:
+        existing_pid = get_owned_main_pid(PID_FILE, __file__)
+        if existing_pid is not None and existing_pid != os.getpid():
+            raise RuntimeError(f"Обнаружен уже работающий main.py (PID {existing_pid})")
+        write_pid_file(PID_FILE, os.getpid(), __file__)
+        _instance_lock_fd = lock_fd
+        logger.debug("📝 PID %s записан в %s", os.getpid(), PID_FILE)
+    except BaseException:
+        from process_control import release_instance_lock
+        release_instance_lock(lock_fd)
+        raise
 
 
 def remove_pid() -> None:
-    """Удаляет PID-файл."""
+    """Удаляет только собственную регистрацию и освобождает lock."""
+    global _instance_lock_fd
+    from process_control import remove_pid_file, release_instance_lock
+
     try:
-        pid_file: Path = Path(PID_FILE)
-        if pid_file.exists():
-            with open(pid_file, 'r') as f:
-                if int(f.read().strip()) == os.getpid():
-                    pid_file.unlink()
-    except Exception:
-        pass
+        remove_pid_file(PID_FILE, os.getpid())
+    finally:
+        if _instance_lock_fd is not None:
+            release_instance_lock(_instance_lock_fd)
+            _instance_lock_fd = None
 
-
-def kill_orphan_ffmpeg() -> None:
-    """Убивает осиротевшие процессы ffmpeg."""
-    try:
-        subprocess.run(['pkill', '-9', '-f', 'ffmpeg.*compressed'], timeout=5, capture_output=True)
-        subprocess.run(['pkill', '-9', '-f', 'cpulimit.*ffmpeg'], timeout=5, capture_output=True)
-    except Exception:
-        pass
-
-
-atexit.register(kill_orphan_ffmpeg)
 atexit.register(remove_pid)
 
 
 class ExponentialBackoff:
     """Экспоненциальная задержка для повторных попыток."""
-    
+
     def __init__(self, base_delay: float = 1.0, max_delay: float = 60.0, max_retries: int = 5) -> None:
         """Инициализирует backoff."""
         self.base_delay: float = base_delay
@@ -167,38 +171,76 @@ class ExponentialBackoff:
 
 class ShutdownManager:
     """Управляет graceful shutdown."""
-    
+
     def __init__(self) -> None:
         """Инициализирует менеджер."""
         self.shutdown: bool = False
         self._shutting_down: bool = False
         self._components: Dict[str, Any] = {}
         self._event: asyncio.Event = asyncio.Event()
+        self._complete_event: asyncio.Event = asyncio.Event()
+        self._shutdown_task: Optional[asyncio.Task] = None
 
     def set_components(self, **components: Any) -> None:
         """Устанавливает компоненты для остановки."""
         self._components = components
 
     async def request(self, reason: str = "") -> None:
-        """Запрашивает завершение."""
-        if self._shutting_down:
+        """Запрашивает завершение и присоединяется к единой задаче очистки."""
+        if self._shutdown_task is not None:
+            await asyncio.shield(self._shutdown_task)
             return
-        self._shutting_down = True
+
         self.shutdown = True
         logger.info(f"🛑 Запрошено завершение: {reason}")
         self._event.set()
 
-        if 'queue_system' in self._components:
-            await self._components['queue_system'].stop()
-        if 'comp' in self._components:
-            await self._components['comp'].shutdown()
-        if 'tg' in self._components:
-            await self._components['tg'].disconnect()
-        if 'ya' in self._components:
-            await self._components['ya'].disconnect()
+        # A signal may arrive while startup is still constructing components.
+        # Keep the request pending until main_async registers every component.
+        if not self._components:
+            logger.info("⏳ Остановка отложена до регистрации компонентов")
+            return
 
-        
-        logger.info("✅ Все компоненты остановлены")
+        self._shutting_down = True
+        self._shutdown_task = asyncio.create_task(
+            self._run_shutdown(reason),
+            name="tg2ya-graceful-shutdown",
+        )
+        # Shield the cleanup task: cancelling the signal-handler/requester
+        # must not cancel resource cleanup halfway through.
+        await asyncio.shield(self._shutdown_task)
+
+    async def _run_shutdown(self, reason: str) -> None:
+        """Останавливает все компоненты независимо от отмены вызывающей задачи."""
+        shutdown_steps = (
+            ('queue_system', 'stop'),
+            ('comp', 'shutdown'),
+            ('tg', 'disconnect'),
+            ('ya', 'disconnect'),
+        )
+        failures = []
+        try:
+            for component_name, method_name in shutdown_steps:
+                component = self._components.get(component_name)
+                if component is None:
+                    continue
+                try:
+                    await getattr(component, method_name)()
+                except Exception:
+                    failures.append(component_name)
+                    logger.exception(
+                        "Ошибка при остановке компонента %s", component_name
+                    )
+
+            if failures:
+                logger.error(
+                    "⚠️ Завершение выполнено с ошибками компонентов: %s",
+                    ", ".join(failures)
+                )
+            else:
+                logger.info("✅ Все компоненты остановлены")
+        finally:
+            self._complete_event.set()
 
     def is_requested(self) -> bool:
         """Проверяет, запрошено ли завершение."""
@@ -230,39 +272,56 @@ async def _init_components() -> Optional[Tuple[DatabaseManager, TelegramDownload
         return None
 
     db: DatabaseManager = await get_db()
-    download_dir: str = await db.get_download_dir()
-    os.makedirs(download_dir, exist_ok=True)
+    try:
+        download_dir: str = await db.get_download_dir()
+        os.makedirs(download_dir, exist_ok=True)
 
-    file_types: Dict[str, List[str]] = await db.get_file_types()
+        file_types: Dict[str, List[str]] = await db.get_file_types()
 
-    tg: TelegramDownloader = TelegramDownloader({
-        'api_id': api_id, 'api_hash': api_hash, 'session_string': session_string,
-        'session_file': 'user_session', 'download_dir': download_dir,
-        **await db.get_telegram_client_settings(), 'file_types': file_types})
+        tg: TelegramDownloader = TelegramDownloader({
+            'api_id': api_id, 'api_hash': api_hash, 'session_string': session_string,
+            'session_file': 'user_session', 'download_dir': download_dir,
+            **await db.get_telegram_client_settings(), 'file_types': file_types})
 
-    ya: YandexUploader = YandexUploader({'token': ya_token, **await db.get_upload_settings()})
-    comp: Compressor = Compressor({**await db.get_compression_settings(), 'file_types': file_types})
-    
-    return db, tg, ya, comp
+        ya: YandexUploader = YandexUploader({'token': ya_token, **await db.get_upload_settings()})
+        comp: Compressor = Compressor({**await db.get_compression_settings(), 'file_types': file_types})
+
+        return db, tg, ya, comp
+    except BaseException:
+        try:
+            await db.close()
+        except Exception:
+            logger.exception("Не удалось закрыть БД после ошибки инициализации компонентов")
+        raise
 
 
 async def _connect_services(tg: TelegramDownloader, ya: YandexUploader) -> bool:
-    """Подключает сервисы."""
+    """Подключает сервисы и освобождает Telegram при отмене повторных попыток."""
     backoff: ExponentialBackoff = ExponentialBackoff(base_delay=2.0, max_delay=30.0, max_retries=5)
-    while not await tg.connect():
-        if not await backoff.wait():
-            logger.error("❌ Не удалось подключиться к Telegram")
-            return False
-    
-    backoff.reset()
-    while not await ya.connect():
-        if not await backoff.wait():
-            logger.error("❌ Не удалось подключиться к Яндекс.Диску")
+    try:
+        while not await tg.connect():
+            if not await backoff.wait():
+                logger.error("❌ Не удалось подключиться к Telegram")
+                return False
+
+        backoff.reset()
+        while not await ya.connect():
+            if not await backoff.wait():
+                logger.error("❌ Не удалось подключиться к Яндекс.Диску")
+                await tg.disconnect()
+                return False
+
+        logger.info("✅ Все сервисы подключены")
+        return True
+    except asyncio.CancelledError:
+        # YandexUploader.connect() cleans up its own partial session. Telegram
+        # may already be connected if cancellation happens during Yandex retry
+        # backoff, so close it before propagating cancellation.
+        try:
             await tg.disconnect()
-            return False
-    
-    logger.info("✅ Все сервисы подключены")
-    return True
+        except Exception:
+            logger.exception("Не удалось отключить Telegram после отмены подключения сервисов")
+        raise
 
 
 async def main_async(scan_only: bool = False, full_scan: bool = False,
@@ -276,29 +335,93 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, lambda s=sig: signal_handler(s, None))
 
-    components: Optional[Tuple] = await _init_components()
+    try:
+        components: Optional[Tuple] = await _init_components()
+    except BaseException:
+        remove_pid()
+        raise
     if not components:
         remove_pid()
         return 1
-    
+
     db, tg, ya, comp = components
-    
-    if not await _connect_services(tg, ya):
-        remove_pid()
+
+    try:
+        services_connected = await _connect_services(tg, ya)
+    except BaseException:
+        # Startup has not yet registered components with ShutdownManager.
+        # Cancellation here must still release the database and process lock.
+        try:
+            await db.close()
+        except Exception:
+            logger.exception("Не удалось закрыть БД после отмены/ошибки подключения сервисов")
+        finally:
+            remove_pid()
+        raise
+
+    if not services_connected:
+        try:
+            await db.close()
+        finally:
+            remove_pid()
         return 1
 
 
-    queue_system: QueueSystem = QueueSystem(tg, ya, comp, db, await db.get_download_dir())
-    queue_system.set_shutdown_manager(shutdown)
+    try:
+        download_dir = await db.get_download_dir()
+        queue_system: QueueSystem = QueueSystem(tg, ya, comp, db, download_dir)
+        queue_system.set_shutdown_manager(shutdown)
+    except BaseException:
+        # Services are already connected, but ShutdownManager has not yet
+        # received them. Release every acquired resource before propagating.
+        for component_name, component in (("Telegram", tg), ("Яндекс.Диск", ya)):
+            try:
+                await component.disconnect()
+            except Exception:
+                logger.exception("Не удалось отключить %s после ошибки подготовки очереди", component_name)
+        try:
+            await db.close()
+        except Exception:
+            logger.exception("Не удалось закрыть БД после ошибки подготовки очереди")
+        finally:
+            remove_pid()
+        raise
 
     shutdown.set_components(queue_system=queue_system, tg=tg, ya=ya, comp=comp)
 
+    if shutdown.is_requested():
+        try:
+            await shutdown.request("startup_interrupted")
+        finally:
+            # A second cancellation while joining signal-triggered shutdown
+            # must not bypass database and process-lock cleanup.
+            try:
+                await db.checkpoint()
+            except Exception:
+                logger.debug("Не удалось выполнить checkpoint после прерывания запуска", exc_info=True)
+            try:
+                await db.close()
+            finally:
+                remove_pid()
+        return 0
+
     if scan_only:
         mode: str = 'full' if full_scan else ('incremental' if incremental else 'full')
-        await tg.scan_all_chats(db, full=(mode == 'full'), chat_id=chat_id)
-        await shutdown.request("scan_complete")
-        remove_pid()
-        return 0
+        try:
+            await tg.scan_all_chats(db, full=(mode == 'full'), chat_id=chat_id)
+            return 0
+        finally:
+            try:
+                await shutdown.request("scan_complete_or_failed")
+            finally:
+                try:
+                    await db.checkpoint()
+                except Exception:
+                    logger.debug("Не удалось выполнить checkpoint после scan-only", exc_info=True)
+                try:
+                    await db.close()
+                finally:
+                    remove_pid()
 
 
     try:
@@ -309,14 +432,19 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
         logger.error(f"❌ Критическая ошибка: {e}", exc_info=True)
         await db.record_system_error("critical", str(e))
     finally:
-        if not shutdown.is_requested():
-            await shutdown.request("cleanup")
         try:
-            await db.checkpoint()
-        except Exception:
-            pass
-        await db.close()
-        remove_pid()
+            # Always join an in-flight signal-triggered shutdown before closing
+            # the database; checking only the requested flag can race cleanup.
+            await shutdown.request("cleanup")
+        finally:
+            try:
+                await db.checkpoint()
+            except Exception:
+                logger.debug("Не удалось выполнить checkpoint при завершении", exc_info=True)
+            try:
+                await db.close()
+            finally:
+                remove_pid()
 
     logger.info("🏁 Работа завершена")
     return 0
@@ -331,7 +459,7 @@ def main() -> int:
     else:
         logger.error(f"❌ Файл .env не найден в {env_path}")
         return 1
-    
+
     parser: argparse.ArgumentParser = argparse.ArgumentParser(description='Telegram Backup')
     parser.add_argument('--scan-only', action='store_true', help='Только сканирование')
     parser.add_argument('--full-scan', action='store_true', help='Полное сканирование')

@@ -11,12 +11,15 @@
 <body>
 {% include "_nav.html" %}
 <div class="container">
+    {% if request.args.get('msg') %}
+    <div class="error">{{ request.args.get('msg') }}</div>
+    {% endif %}
     <div class="header">
         <div style="display:flex;align-items:center;gap:4px;margin-bottom:8px">
         <span class="status-dot {% if running %}running{% else %}stopped{% endif %}"></span>
         <span style="font-weight:800;color:#ccd6f6;white-space:nowrap">Telegram Backup</span>
         <span id="blinker">🟢</span>
-        {% if running and heartbeat_age > 0 %}<small>❤️ {{ "%.1f"|format(heartbeat_age) }}s</small>{% endif %}
+        <small id="heartbeat-age" {% if not running %}hidden{% endif %}>❤️ {{ "%.1f"|format(heartbeat_age) }}s</small>
         <span style="flex:1"></span>
         <form method="POST" action="{{ url_for('backup.start_backup') }}" style="display:inline">
             <button class="btn btn-green" {% if running%}disabled{% endif %}>{% if running %}✅ Запущен{% else %}▶️ Запустить{% endif %}</button>
@@ -25,6 +28,7 @@
             <button class="btn btn-red" {% if not running %}disabled{% endif %}>⏹️ Остановить</button>
         </form>
         </div>
+    </div>
 <div class="cards">
         <div class="card"><div class="label">Всего</div><div class="num" id="stat-total">{{ stats.total }}</div></div>
         <div class="card"><div class="label">Загружено</div><div class="num green" id="stat-uploaded">{{ stats.uploaded }}</div></div>
@@ -46,112 +50,222 @@
         <div class="card"><div class="label">⏭️ Пропущено</div><div class="num" id="sess-skipped">{{ session.skipped }}</div></div>
     </div>
 
-    {% if active %}
-    <div class="section">
-        <h2>⚡ Активные ({{ active|length }})</h2>
-        <div class="active-grid">
+    <div class="section" id="active-section" {% if not active %}hidden{% endif %}>
+        <h2 id="active-heading">⚡ Активные ({{ active|length }})</h2>
+        <div class="active-grid" id="active-grid">
             {% for a in active %}
             <div class="active-item {% if a.worker_type=='download' %}download{% elif a.worker_type in ('compress_photo','compress_video') %}compress{% else %}upload{% endif %}">
                 <div class="file">{{ a.filename[:50] }}</div>
-                {% if a.progress %}<div class="progress-bar"><div class="progress-fill {% if a.worker_type=='download' %}download{% elif a.worker_type in ('compress_photo','compress_video') %}compress{% else %}upload{% endif %}"></div></div>{% endif %}
+                {% if a.progress %}<div class="progress-bar"><div class="progress-fill {% if a.worker_type=='download' %}download{% elif a.worker_type in ('compress_photo','compress_video') %}compress{% else %}upload{% endif %}" style="width:{{ a.progress or 0 }}%"></div></div>{% endif %}
                 <div class="info">{{ "%.0f"|format(a.progress or 0) }}% | {{ fmt_size(a.file_size or 0) }}{% if a.speed %} | ⚡{{ "%.1f"|format(a.speed) }}x{% endif %}{% if a.eta %} | ⏱️{{ a.eta|int }}s{% endif %}</div>
             </div>
             {% endfor %}
         </div>
     </div>
-    {% endif %}
 
-    {% if scan_progress %}
-    <div class="section">
+    <div class="section" id="scan-section" {% if not scan_progress %}hidden{% endif %}>
         <h2>🔄 Сканирование</h2>
-        {% for cid, s in scan_progress.items() %}
-        <div>
-            <strong>{{ s.chat_name or 'Чат '~cid }}</strong>{% if s.current_topic %} — {{ s.current_topic[:40] }}{% endif %}
-            <div class="progress-bar"><div class="progress-fill download"></div></div>
-            {{ "%.0f"|format(s.percent) }}% | Найдено: {{ s.files_found }}
+        <div id="scan-items">
+            {% for cid, s in scan_progress.items() %}
+            <div class="scan-item">
+                <strong>{{ s.chat_name or 'Чат '~cid }}</strong>{% if s.current_topic %} — {{ s.current_topic[:40] }}{% endif %}
+                <div class="progress-bar"><div class="progress-fill download" style="width:{{ s.percent or 0 }}%"></div></div>
+                {{ "%.0f"|format(s.percent) }}% | Найдено: {{ s.files_found }}
+            </div>
+            {% endfor %}
         </div>
-        {% endfor %}
     </div>
-    {% endif %}
 
     <div class="cards" id="sys-cards">
         <div class="card"><div class="label">💾 Свободно</div><div class="num green" id="sys-disk">—</div></div>
         <div class="card"><div class="label">🧠 RAM</div><div class="num blue" id="sys-ram">—</div></div>
-        <div class="card"><div class="label">⚡ Load</div><div class="num" id="sys-load">—</div></div>
+        <div class="card"><div class="label">⚡ Load 1/5/15m</div><div class="num" id="sys-load">—</div></div>
         <div class="card"><div class="label">📥 Сеть RX</div><div class="num green" id="sys-rx">—</div></div>
         <div class="card"><div class="label">📤 Сеть TX</div><div class="num blue" id="sys-tx">—</div></div>
     </div>
-    {% if chat_stats %}
-    <div class="section">
+    <div class="section" id="chat-stats-section" {% if not chat_stats %}hidden{% endif %}>
         <h2>Чаты</h2>
         <table>
-            <tr><th>Чат</th><th>Всего</th><th>Загружено</th><th>Ошибки</th><th>Сжато</th><th>Объём</th></tr>
-            {% for c in chat_stats %}
-            <tr><td>{{ c.name or 'Чат '~c.chat_id }}</td><td>{{ c.total }}</td><td>{{ c.uploaded }}</td><td>{{ c.errors }}</td><td>{{ c.compressed }}</td><td>{{ fmt_size(c.uploaded_bytes) }} / {{ fmt_size(c.total_bytes) }}</td></tr>
-            {% endfor %}
+            <thead><tr><th>Чат</th><th>Всего</th><th>Загружено</th><th>Ошибки</th><th>Сжато</th><th>Объём</th></tr></thead>
+            <tbody id="chat-stats-body">
+                {% for c in chat_stats %}
+                <tr><td>{{ c.name or 'Чат '~c.chat_id }}</td><td>{{ c.total }}</td><td>{{ c.uploaded }}</td><td>{{ c.errors }}</td><td>{{ c.compressed }}</td><td>{{ fmt_size(c.uploaded_bytes) }} / {{ fmt_size(c.total_bytes) }}</td></tr>
+                {% endfor %}
+            </tbody>
         </table>
     </div>
-    {% endif %}
 </div>
 
 <script>
-let controller = null;
-async function refresh() {
-    try {
-        // Отменяем предыдущий запрос если завис
-        if (controller) controller.abort();
-        controller = new AbortController();
-        let r = await fetch('/backup/api/status', {signal: controller.signal});
-        let d = await r.json();
-        lastUpdate = Date.now();
-        
-        document.getElementById('stat-total').textContent = (d.summary ? d.summary.total_files : d.stats.total);
-        document.getElementById('stat-uploaded').textContent = (d.summary ? d.summary.total_uploaded : d.stats.uploaded);
-        document.getElementById('stat-pending').textContent = (d.summary ? d.summary.pending : d.stats.pending);
-        document.getElementById('stat-selected').textContent = (d.summary ? d.summary.selected_snapshot : d.stats.selected);
-        document.getElementById('stat-new').textContent = (d.summary ? d.summary.new_files : d.stats.new_files);
-        document.getElementById('stat-errors').textContent = (d.summary ? d.summary.error_files : d.stats.errors);
-        document.getElementById('stat-skipped').textContent = (d.summary ? d.summary.total_skipped : d.stats.skipped);
-        document.getElementById('stat-unloaded').textContent = (d.summary ? d.summary.unloaded_files : d.stats.unloaded);
-        document.getElementById('sess-downloaded').textContent = (d.summary ? (d.summary.downloaded || 0) : d.session.downloaded) || 0;
-        document.getElementById('sess-compressed').textContent = (d.summary ? (d.summary.compressed || 0) : d.session.compressed) || 0;
-        document.getElementById('sess-uploaded').textContent = (d.summary ? (d.summary.uploaded || 0) : d.session.uploaded) || 0;
-        document.getElementById('sess-checked').textContent = (d.summary ? (d.summary.checked || 0) : d.session.checked) || 0;
-        document.getElementById('sess-skipped').textContent = (d.summary ? (d.summary.skipped || 0) : d.session.skipped) || 0;
-        document.getElementById('compressed-count').textContent = (d.summary ? d.summary.total_compressed : d.compressed_count) || 0;
-        document.getElementById('saved-bytes').textContent = fmtSize((d.summary ? d.summary.saved_bytes : d.saved_bytes) || 0);
-        
-        if (d.system && d.system.disk_free) {
-            document.getElementById('sys-disk').textContent = fmtSize(d.system.disk_free || 0);
-            document.getElementById('sys-ram').textContent = fmtSize(d.system.mem_avail || 0);
-            document.getElementById('sys-load').textContent = (d.system && d.system.load ? (d.system.load[0] * 50).toFixed(0) : '0') + '%';
-            document.getElementById('sys-rx').textContent = fmtSize(d.system.net_rx || 0);
-            document.getElementById('sys-tx').textContent = fmtSize(d.system.net_tx || 0);
+let refreshing = false;
+function fmtSize(bytes) {
+    const value = Number(bytes) || 0;
+    if (value < 1024) return value + 'B';
+    if (value < 1048576) return (value / 1024).toFixed(1) + 'KB';
+    if (value < 1073741824) return (value / 1048576).toFixed(1) + 'MB';
+    return (value / 1073741824).toFixed(1) + 'GB';
+}
+function setText(id, value) {
+    const element = document.getElementById(id);
+    if (element && value !== undefined && value !== null) element.textContent = value;
+}
+function makeProgressBar(percent, kind) {
+    const bar = document.createElement('div');
+    bar.className = 'progress-bar';
+    const fill = document.createElement('div');
+    fill.className = 'progress-fill ' + kind;
+    fill.style.width = Math.max(0, Math.min(100, Number(percent) || 0)) + '%';
+    bar.appendChild(fill);
+    return bar;
+}
+function renderActive(items) {
+    const section = document.getElementById('active-section');
+    const heading = document.getElementById('active-heading');
+    const grid = document.getElementById('active-grid');
+    if (!section || !heading || !grid) return;
+    const active = Array.isArray(items) ? items : [];
+    section.hidden = active.length === 0;
+    heading.textContent = '⚡ Активные (' + active.length + ')';
+    grid.replaceChildren();
+    active.forEach(function (item) {
+        const worker = String(item.worker_type || '');
+        const kind = worker === 'download' ? 'download' :
+            (worker === 'compress_photo' || worker === 'compress_video' ? 'compress' : 'upload');
+        const card = document.createElement('div');
+        card.className = 'active-item ' + kind;
+        const filename = document.createElement('div');
+        filename.className = 'file';
+        filename.textContent = String(item.filename || '').slice(0, 50);
+        card.appendChild(filename);
+        const percent = Number(item.progress) || 0;
+        if (item.progress !== null && item.progress !== undefined) {
+            card.appendChild(makeProgressBar(percent, kind));
         }
-        
-        // Мигалка
-        
-        
-        let blinker = document.getElementById('blinker');
-        if (blinker) { blinker.textContent = (Math.floor(Date.now() / 4000) % 2 === 0) ? '🟢' : '⚪'; }
-        
-        let dot = document.getElementById('status-dot');
-        dot.className = 'status-dot ' + (d.running ? 'running' : 'stopped');
-    } catch(e) {
-        setTimeout(refresh, 1000);
+        const info = document.createElement('div');
+        info.className = 'info';
+        let description = percent.toFixed(0) + '% | ' + fmtSize(item.file_size || 0);
+        if (Number(item.speed) > 0) description += ' | ⚡' + Number(item.speed).toFixed(1) + 'x';
+        if (Number(item.eta) > 0) description += ' | ⏱️' + Math.floor(Number(item.eta)) + 's';
+        info.textContent = description;
+        card.appendChild(info);
+        grid.appendChild(card);
+    });
+}
+function renderScan(progress) {
+    const section = document.getElementById('scan-section');
+    const container = document.getElementById('scan-items');
+    if (!section || !container) return;
+    const entries = progress && typeof progress === 'object' ? Object.entries(progress) : [];
+    section.hidden = entries.length === 0;
+    container.replaceChildren();
+    entries.forEach(function (entry) {
+        const chatId = entry[0];
+        const scan = entry[1] || {};
+        const item = document.createElement('div');
+        item.className = 'scan-item';
+        const title = document.createElement('strong');
+        title.textContent = String(scan.chat_name || ('Чат ' + chatId));
+        item.appendChild(title);
+        if (scan.current_topic) {
+            const topic = document.createTextNode(' — ' + String(scan.current_topic).slice(0, 40));
+            item.appendChild(topic);
+        }
+        item.appendChild(makeProgressBar(scan.percent, 'download'));
+        const details = document.createElement('div');
+        details.textContent = (Number(scan.percent) || 0).toFixed(0) +
+            '% | Найдено: ' + (Number(scan.files_found) || 0);
+        item.appendChild(details);
+        container.appendChild(item);
+    });
+}
+function renderChatStats(rows) {
+    const section = document.getElementById('chat-stats-section');
+    const body = document.getElementById('chat-stats-body');
+    if (!section || !body) return;
+    const chats = Array.isArray(rows) ? rows : [];
+    section.hidden = chats.length === 0;
+    body.replaceChildren();
+    chats.forEach(function (chat) {
+        const row = document.createElement('tr');
+        const values = [
+            chat.name || ('Чат ' + chat.chat_id),
+            Number(chat.total) || 0,
+            Number(chat.uploaded) || 0,
+            Number(chat.errors) || 0,
+            Number(chat.compressed) || 0,
+            fmtSize(chat.uploaded_bytes || 0) + ' / ' + fmtSize(chat.total_bytes || 0)
+        ];
+        values.forEach(function (value) {
+            const cell = document.createElement('td');
+            cell.textContent = String(value);
+            row.appendChild(cell);
+        });
+        body.appendChild(row);
+    });
+}
+async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+        const response = await fetch('/backup/api/status', {
+            headers: {'Accept': 'application/json'}, cache: 'no-store'
+        });
+        if (!response.ok) throw new Error('Status request failed: ' + response.status);
+        const data = await response.json();
+        const stats = data.stats || {};
+        const session = data.session || {};
+        const system = data.system || {};
+        setText('stat-total', stats.total);
+        setText('stat-uploaded', stats.uploaded);
+        setText('stat-pending', stats.pending);
+        setText('stat-selected', stats.selected);
+        setText('stat-new', stats.new_files);
+        setText('stat-errors', stats.errors);
+        setText('stat-skipped', stats.skipped);
+        setText('stat-unloaded', stats.unloaded);
+        setText('sess-downloaded', session.downloaded || 0);
+        setText('sess-compressed', session.compressed || 0);
+        setText('sess-uploaded', session.uploaded || 0);
+        setText('sess-checked', session.checked || 0);
+        setText('sess-skipped', session.skipped || 0);
+        setText('compressed-count', data.compressed_count || 0);
+        setText('saved-bytes', fmtSize(data.saved_bytes || 0));
+        if (system.disk_free !== undefined) setText('sys-disk', fmtSize(system.disk_free));
+        if (system.mem_avail !== undefined) setText('sys-ram', fmtSize(system.mem_avail));
+        if (system.load) setText('sys-load', system.load.slice(0, 3).map(function (value) { return (Number(value) || 0).toFixed(2); }).join(' / '));
+        if (system.net_rx !== undefined) setText('sys-rx', fmtSize(system.net_rx));
+        if (system.net_tx !== undefined) setText('sys-tx', fmtSize(system.net_tx));
+
+        renderActive(data.active);
+        renderScan(data.scan_progress);
+        renderChatStats(data.chat_stats);
+
+        const statusDot = document.querySelector('.status-dot');
+        if (statusDot) statusDot.className = 'status-dot ' + (data.running ? 'running' : 'stopped');
+        const blinker = document.getElementById('blinker');
+        if (blinker) blinker.textContent = data.running ? '🟢' : '⚪';
+        const heartbeat = document.getElementById('heartbeat-age');
+        if (heartbeat) {
+            heartbeat.hidden = !data.running;
+            heartbeat.textContent = '❤️ ' + (Number(data.heartbeat_age) || 0).toFixed(1) + 's';
+        }
+        const startButton = document.querySelector('form[action$="/start"] button');
+        const stopButton = document.querySelector('form[action$="/stop"] button');
+        if (startButton) {
+            startButton.disabled = !!data.running;
+            startButton.textContent = data.running ? '✅ Запущен' : '▶️ Запустить';
+        }
+        if (stopButton) {
+            stopButton.disabled = !data.running;
+        }
+    } catch (error) {
+        console.warn('Не удалось обновить состояние дашборда:', error);
+    } finally {
+        refreshing = false;
     }
 }
-function fmtSize(b) {
-    if (!b) return '0B';
-    b = parseInt(b);
-    if (b < 1024) return b + 'B';
-    if (b < 1048576) return (b/1024).toFixed(1) + 'KB';
-    if (b < 1048576*1024) return (b/1048576).toFixed(1) + 'MB';
-    return (b/(1048576*1024)).toFixed(1) + 'GB';
-}
-setInterval(refresh, 1000);
-    setInterval(function(){ location.reload(); }, 4000);
 refresh();
+setInterval(refresh, 3000);
 </script>
 </body>
 </html>

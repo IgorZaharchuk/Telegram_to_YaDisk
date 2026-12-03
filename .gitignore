@@ -18,6 +18,8 @@ env/
 .venv/
 
 # Файлы сессий
+session.txt
+*.session.txt
 *.session
 *.session-journal
 pyro_session/
@@ -53,6 +55,7 @@ downloads/
 .env.local
 .env.*.local
 !.env.example
+!env.example
 
 # Systemd
 *.service
@@ -67,8 +70,7 @@ downloads/
 *~
 .DS_Store
 
-# GitHub Actions
-.github/
+# GitHub Actions configuration is source and must remain trackable.
 
 # Временные файлы
 *.tmp

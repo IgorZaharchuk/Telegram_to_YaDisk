@@ -27,7 +27,7 @@
     <form method="POST" action="{{ url_for('backup.reset_chat_errors', chat_id=chat_id) }}">
         <button class="btn btn-gray">🔄 Сбросить ошибки</button>
     </form>
-    <form method="POST" action="{{ url_for('backup.delete_chat', chat_id=chat_id) }}" onsubmit="return confirm('Удалить чат полностью? Все данные будут потеряны!')" onsubmit="return confirm('Удалить чат полностью?')">
+    <form method="POST" action="{{ url_for('backup.delete_chat', chat_id=chat_id) }}" onsubmit="return confirm('Удалить чат из списка? История и очередь будут удалены. Файлы на Яндекс.Диске и в папке загрузок останутся.')">
         <button class="btn btn-red">❌ Удалить чат</button>
     </form>
 </div>
@@ -39,7 +39,7 @@
         <span>📁 Всего: <strong>{{ stats.total or 0 }}</strong></span>
         <span>✅ Загружено: <strong>{{ stats.uploaded or 0 }}</strong></span>
     </div>
-    <div><div></div></div>
+    <div class="progress-bar"><div class="progress-fill download" style="width:{{ scan.percent }}%"></div></div>
     <span>{{ "%.0f"|format(scan.percent) }}%</span>
 </div>
 {% endif %}

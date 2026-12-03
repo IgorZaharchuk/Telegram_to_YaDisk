@@ -79,7 +79,8 @@ choose_systemd_action() {
     
     case "$SYSTEMD_ACTION" in
         1)
-            INSTALL_DIR="$HOME/Telegram_to_YaDisk"
+            INSTALL_DIR="$(cat "$HOME/.config/tg2ya/install_dir" 2>/dev/null || true)"
+            [[ -z "$INSTALL_DIR" ]] && INSTALL_DIR="$HOME/Telegram_to_YaDisk"
             if [[ ! -d "$INSTALL_DIR" ]]; then
                 print_error "Директория $INSTALL_DIR не найдена!"
                 print_info "Сначала выполните установку в режиме 1 или 2"
@@ -112,7 +113,16 @@ clone_repository() {
     
     if [[ -d "$INSTALL_DIR/.git" ]]; then
         print_warning "Репозиторий уже существует"
-        cd "$INSTALL_DIR" && git pull && print_success "Обновлено" && return
+        if [[ -n "$(git -C "$INSTALL_DIR" status --porcelain)" ]]; then
+            print_error "В репозитории есть локальные изменения. Сначала сохраните их; git pull отменён."
+            exit 1
+        fi
+        git -C "$INSTALL_DIR" pull --ff-only || {
+            print_error "Не удалось безопасно обновить репозиторий"
+            exit 1
+        }
+        print_success "Обновлено"
+        return
     fi
     
     if git clone https://github.com/IgorZaharchuk/Telegram_to_YaDisk.git "$INSTALL_DIR" 2>/dev/null; then
@@ -121,13 +131,53 @@ clone_repository() {
     fi
     
     print_warning "git clone не сработал (проверьте интернет), скачиваю ZIP..."
-    wget -q https://github.com/IgorZaharchuk/Telegram_to_YaDisk/archive/refs/heads/main.zip -O /tmp/tg.zip || {
+
+    # Never merge an archive into an existing installation or unrelated directory.
+    if [[ -e "$INSTALL_DIR" || -L "$INSTALL_DIR" ]]; then
+        print_error "Каталог $INSTALL_DIR уже существует; ZIP не будет распакован поверх него."
+        exit 1
+    fi
+
+    local INSTALL_PARENT STAGING_DIR ZIP_FILE EXTRACTED_DIR
+    INSTALL_PARENT="$(dirname "$INSTALL_DIR")"
+    mkdir -p "$INSTALL_PARENT"
+    STAGING_DIR="$(mktemp -d "$INSTALL_PARENT/.tg2ya-install.XXXXXX")"
+    ZIP_FILE="$(mktemp "${TMPDIR:-/tmp}/tg2ya.XXXXXX.zip")"
+
+    if ! wget -q https://github.com/IgorZaharchuk/Telegram_to_YaDisk/archive/refs/heads/main.zip -O "$ZIP_FILE"; then
+        rm -rf -- "$STAGING_DIR"
+        rm -f -- "$ZIP_FILE"
         print_error "Не удалось скачать ZIP. Проверьте интернет-соединение."
         exit 1
-    }
-    unzip -q /tmp/tg.zip -d "$HOME"
-    mv "$HOME/Telegram_to_YaDisk-main" "$INSTALL_DIR"
-    rm /tmp/tg.zip
+    fi
+
+    if ! unzip -q "$ZIP_FILE" -d "$STAGING_DIR"; then
+        rm -rf -- "$STAGING_DIR"
+        rm -f -- "$ZIP_FILE"
+        print_error "Не удалось распаковать ZIP-архив."
+        exit 1
+    fi
+
+    EXTRACTED_DIR="$STAGING_DIR/Telegram_to_YaDisk-main"
+    if [[ ! -d "$EXTRACTED_DIR" ]]; then
+        rm -rf -- "$STAGING_DIR"
+        rm -f -- "$ZIP_FILE"
+        print_error "В ZIP-архиве не найдена папка проекта."
+        exit 1
+    fi
+
+    # -T prevents treating INSTALL_DIR as a parent; -n prevents replacing a
+    # directory that appeared after the initial existence check.
+    mv -Tn -- "$EXTRACTED_DIR" "$INSTALL_DIR"
+    if [[ -e "$EXTRACTED_DIR" ]]; then
+        rm -rf -- "$STAGING_DIR"
+        rm -f -- "$ZIP_FILE"
+        print_error "Каталог установки появился во время распаковки; существующие файлы не изменены."
+        exit 1
+    fi
+
+    rm -rf -- "$STAGING_DIR"
+    rm -f -- "$ZIP_FILE"
     print_success "ZIP распакован"
 }
 
@@ -136,6 +186,9 @@ clone_repository() {
 # ════════════════════════════════════════════════════════════
 enter_project_dir() {
     cd "$INSTALL_DIR" || exit 1
+    mkdir -p "$HOME/.config/tg2ya"
+    printf '%s' "$INSTALL_DIR" > "$HOME/.config/tg2ya/install_dir"
+    chmod 600 "$HOME/.config/tg2ya/install_dir"
     print_info "Рабочая директория: $(pwd)"
 }
 
@@ -172,8 +225,15 @@ create_venv() {
         exit 1
     fi
     
-    [[ -d "venv" ]] && { print_warning "venv существует"; rm -rf venv; }
-    python3 -m venv venv
+    if [[ -d "venv" ]]; then
+        if [[ ! -x "venv/bin/python" ]]; then
+            print_error "Существующий venv повреждён или неполон. Он не будет удалён автоматически."
+            exit 1
+        fi
+        print_warning "Используем существующее виртуальное окружение без удаления"
+    else
+        python3 -m venv venv
+    fi
     source "$(pwd)/venv/bin/activate"
     [[ -z "$VIRTUAL_ENV" ]] && { print_error "Не удалось активировать venv!"; exit 1; }
     print_success "✅ venv активирован: $VIRTUAL_ENV"
@@ -196,7 +256,9 @@ create_env_file() {
         [[ ! $REPLY =~ ^[Yy]$ ]] && { print_info "Оставляем существующий"; return; }
     fi
     
-    if [[ -f ".env.example" ]]; then
+    if [[ -f "env.example" ]]; then
+        cp env.example .env
+    elif [[ -f ".env.example" ]]; then
         cp .env.example .env
     else
         cat > .env << 'EOF'
@@ -248,12 +310,11 @@ create_session() {
         if [[ $REPLY =~ ^[Yy]$ ]]; then
             read -r NEW_SESSION
             if [[ -n "$NEW_SESSION" ]]; then
-                python3 -c "
-import re
-s = open('.env').read()
-s = re.sub(r'^STRING_SESSION=.*', 'STRING_SESSION=' + '''"'"'${NEW_SESSION}'"'"''', s, flags=re.M)
-open('.env','w').write(s)
-" 2>/dev/null || echo "STRING_SESSION=$NEW_SESSION" >> .env
+                TG2YA_ENV_VALUE="$NEW_SESSION" python3 -c '
+import os
+from util.env_file import update_env_value
+update_env_value(".env", "STRING_SESSION", os.environ["TG2YA_ENV_VALUE"])
+'
             fi
             print_success "STRING_SESSION обновлена"
         fi
@@ -282,39 +343,26 @@ setup_permissions() {
 # ════════════════════════════════════════════════════════════
 create_run_script() {
     [[ "$SETUP_SYSTEMD_LATER" != true ]] && return
-    
     print_step "Создание скрипта запуска..."
-    
     cat > "run_bot.sh" << RUNEOF
 #!/bin/bash
-cd $HOME/Telegram_to_YaDisk || { echo "❌ Директория не найдена"; exit 1; }
-
-# Убить старые процессы бота (кроме себя)
-CURRENT_PID=\$\$
-OLD_PIDS=\$(pgrep -f "python.*telegram_bot.py" 2>/dev/null | grep -v "\$CURRENT_PID" || true)
-if [[ -n "\$OLD_PIDS" ]]; then
-    echo "🛑 Завершение старых процессов бота: \$OLD_PIDS"
-    kill \$OLD_PIDS 2>/dev/null || true
-    sleep 2
-    STILL=\$(pgrep -f "python.*telegram_bot.py" 2>/dev/null | grep -v "\$CURRENT_PID" || true)
-    [[ -n "\$STILL" ]] && kill -9 \$STILL 2>/dev/null || true
-fi
-
-echo "🔄 Активация виртуального окружения..."
-source venv/bin/activate || { echo "❌ Ошибка активации"; exit 1; }
+set -u
+cd "$INSTALL_DIR" || { echo "❌ Директория не найдена: $INSTALL_DIR"; exit 1; }
+source "$INSTALL_DIR/venv/bin/activate" || { echo "❌ Ошибка активации venv"; exit 1; }
 echo "🚀 Запуск telegram_bot.py..."
-
-# Цикл перезапуска при падении
 while true; do
-    python telegram_bot.py
+    python "$INSTALL_DIR/telegram_bot.py"
     EXIT_CODE=\$?
-    echo "⚠️ Бот упал с кодом \$EXIT_CODE, перезапуск через 5с..."
+    if [[ "\$EXIT_CODE" -eq 0 ]]; then
+        echo "Бот завершился штатно."
+        break
+    fi
+    echo "⚠️ Бот завершился с кодом \$EXIT_CODE, перезапуск через 5с..."
     sleep 5
 done
 RUNEOF
-    
     chmod +x run_bot.sh
-    print_success "run_bot.sh создан (автоперезапуск при падении, защита от двойного запуска)"
+    print_success "run_bot.sh создан без поиска и завершения посторонних процессов"
 }
 
 # ════════════════════════════════════════════════════════════
@@ -325,15 +373,19 @@ run_project_check() {
     
     print_step "Проверка проекта..."
     if [[ -f "util/check_project.py" ]]; then
-        source "$(pwd)/venv/bin/activate" 2>/dev/null || true
-        python3 util/check_project.py || true
-        if [[ ${PIPESTATUS[0]} -eq 0 ]]; then
+        source "$(pwd)/venv/bin/activate" || {
+            print_error "Не удалось активировать venv"
+            return 1
+        }
+        if python3 util/check_project.py; then
             print_success "✅ Все проверки пройдены!"
         else
-            print_warning "⚠️ Есть проблемы (проверьте вывод выше)"
+            print_error "Проверка проекта завершилась с ошибкой"
+            return 1
         fi
     else
-        print_warning "util/check_project.py не найден"
+        print_error "util/check_project.py не найден"
+        return 1
     fi
 }
 
@@ -349,13 +401,12 @@ setup_systemd_service() {
     echo "  • С автоматическим перезапуском при сбоях"
     echo ""
     
-    if [[ ! -d "$HOME/Telegram_to_YaDisk" ]]; then
-        print_warning "Директория ~/Telegram_to_YaDisk не найдена"
-        print_info "Systemd сервис доступен только для установки в домашнюю директорию"
-        return
+    if [[ -z "$INSTALL_DIR" || ! -d "$INSTALL_DIR" ]]; then
+        print_error "Каталог установки не найден. Повторите режим 1 или 2."
+        return 1
     fi
     
-    cd "$HOME/Telegram_to_YaDisk" || return
+    cd "$INSTALL_DIR" || return
     
     # Пересоздаём run_bot.sh
     SETUP_SYSTEMD_LATER=true
@@ -373,13 +424,13 @@ Wants=network-online.target
 Type=simple
 User=$(whoami)
 Group=$(whoami)
-WorkingDirectory=$HOME/Telegram_to_YaDisk
+WorkingDirectory="$INSTALL_DIR"
 Environment="HOME=$HOME"
 Environment="USER=$(whoami)"
-ExecStart=$HOME/Telegram_to_YaDisk/run_bot.sh
-Restart=always
+ExecStart="$INSTALL_DIR/run_bot.sh"
+Restart=on-failure
 RestartSec=10
-StandardError=append:$HOME/Telegram_to_YaDisk/logs/bot_error.log
+StandardError="append:$INSTALL_DIR/logs/bot_error.log"
 SyslogIdentifier=tg2ya-bot
 
 KillMode=mixed

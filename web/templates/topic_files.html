@@ -13,10 +13,6 @@
     <span style="flex:1"></span>
     <a href="{{ url_for('backup.chat_detail', chat_id=chat_id) }}" class="btn btn-blue">◀ Назад</a>
 </div>
-    
-</div>
-    
-</div>
     <p>
         <span class="tag tag-green counter-tag">Всего: {{ stats.total }}</span>
         <span class="tag tag-green counter-tag">Загруж.: {{ stats.uploaded }}</span>
@@ -51,7 +47,14 @@
             <input type="hidden" name="status" value="{{ status_filter }}">
             <input type="hidden" name="sort" value="{{ sort_by }}">
             <input type="hidden" name="order" value="{{ sort_order }}">
-            <button type="submit" class="act-btn">☑️ Выбрать</button>
+            <button type="submit" class="act-btn">☑️ Выбрать незагруженные</button>
+        </form>
+        <form method="POST" action="{{ url_for('backup.select_all_topic_files', chat_id=chat_id, topic_id=topic_id) }}">
+            <input type="hidden" name="type" value="{{ type_filter }}">
+            <input type="hidden" name="status" value="{{ status_filter }}">
+            <input type="hidden" name="sort" value="{{ sort_by }}">
+            <input type="hidden" name="order" value="{{ sort_order }}">
+            <button type="submit" class="act-btn">✅ Выбрать все</button>
         </form>
         <form method="POST" action="{{ url_for('backup.select_new_files', chat_id=chat_id, topic_id=topic_id) }}">
             <input type="hidden" name="type" value="{{ type_filter }}">
@@ -104,7 +107,7 @@
                 <button class="btn-sm {% if f.state==1 %}btn-gray{% else %}btn-green{% endif %}">{% if f.state==1 %}⬜{% else %}☑️{% endif %}</button>
             </form>
             {% if f.state == 2 or f.state == 3 %}
-            <a href="{{ url_for('backup.yadisk_file', path=disk_path + '/' + f.filename) }}" target="_blank" class="btn-sm btn-purple">👁️</a>
+            <a href="{{ url_for('backup.yadisk_file', path=disk_path + '/' + (f.remote_filename or f.filename)) }}" data-disk-path="{{ disk_path }}/{{ f.remote_filename or f.filename }}" target="_blank" class="btn-sm btn-purple">👁️</a>
             {% endif %}
         </div>
     </div>
@@ -113,8 +116,23 @@
 
 
 <script>
-var fp=[{% for f in files %}{% if f.state==2 or f.state==3 %}"{{ disk_path }}/{{ f.filename }}"{% if not loop.last %},{% endif %}{% endif %}{% endfor %}];
-if(fp.length){fetch("/backup/yadisk/links?paths="+encodeURIComponent(fp.join(","))).then(function(r){return r.json()}).then(function(l){for(var k in l){var b=document.querySelector('[href*="'+encodeURIComponent(k.split('/').pop())+'"]');if(b&&b.classList.contains('btn-purple')){b.href=l[k]}}})}
+const diskPaths = {{ disk_paths|tojson }};
+if (diskPaths.length) {
+    fetch("/backup/yadisk/links?paths=" + encodeURIComponent(JSON.stringify(diskPaths)))
+        .then(function (response) {
+            if (!response.ok) throw new Error("Не удалось получить ссылки Яндекс.Диска");
+            return response.json();
+        })
+        .then(function (links) {
+            document.querySelectorAll("a[data-disk-path]").forEach(function (anchor) {
+                const url = links[anchor.dataset.diskPath];
+                if (url) anchor.href = url;
+            });
+        })
+        .catch(function (error) {
+            console.warn("Не удалось обновить ссылки на файлы:", error);
+        });
+}
 </script>
 </body>
 </html>

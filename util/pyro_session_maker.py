@@ -6,12 +6,29 @@
 """
 
 import asyncio
+import getpass
 import sys
 from pyrogram import Client
 from pyrogram.errors import (
     PhoneNumberInvalid, PhoneCodeInvalid, PhoneCodeExpired,
     SessionPasswordNeeded, FloodWait
 )
+
+async def _get_authorized_user(client):
+    """Fetch the authenticated account after sign-in or 2FA."""
+    return await client.get_me()
+
+
+async def _close_client(client):
+    """Close a manually connected client using the matching Pyrogram lifecycle."""
+    if not client.is_connected:
+        return False
+    if client.is_initialized:
+        await client.stop()
+    else:
+        await client.disconnect()
+    return True
+
 
 async def create_session():
     print("\n" + "="*60)
@@ -79,7 +96,7 @@ async def create_session():
             except SessionPasswordNeeded:
                 # Если включена двухфакторка
                 print("🔐 Требуется пароль двухфакторной аутентификации")
-                password = input("Введите пароль: ").strip()
+                password = getpass.getpass("Введите пароль: ").strip()
                 try:
                     await client.check_password(password)
                     break
@@ -117,7 +134,7 @@ async def create_session():
         print("="*60)
         
         # Информация о пользователе
-        me = client.me
+        me = await _get_authorized_user(client)
         print(f"\n👤 Пользователь: {me.first_name or ''} {me.last_name or ''}".strip())
         if me.username:
             print(f"📧 Username: @{me.username}")
@@ -125,11 +142,20 @@ async def create_session():
         print(f"📱 Номер: {phone}")
         
         # Спрашиваем, сохранить ли в файл
-        save = input("\n💾 Сохранить сессию в файл session.txt? (y/N): ").strip().lower()
+        save = input("\n💾 Сохранить сессию в защищённый файл sessions/telegram_string_session.txt? (y/N): ").strip().lower()
         if save == 'y':
-            with open('session.txt', 'w') as f:
-                f.write(session_string)
-            print("✅ Сессия сохранена в session.txt")
+            import os
+            from pathlib import Path
+
+            session_dir = Path("sessions")
+            session_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.chmod(session_dir, 0o700)
+            session_path = session_dir / "telegram_string_session.txt"
+            fd = os.open(session_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as session_file:
+                session_file.write(session_string)
+            os.chmod(session_path, 0o600)
+            print(f"✅ Сессия сохранена: {session_path} (права 600)")
         
     except KeyboardInterrupt:
         print("\n\n👋 Работа прервана пользователем")
@@ -137,8 +163,8 @@ async def create_session():
     except Exception as e:
         print(f"❌ Неожиданная ошибка: {e}")
     finally:
-        await client.stop()
-        print("\n🔒 Соединение закрыто")
+        if await _close_client(client):
+            print("\n🔒 Соединение закрыто")
 
 def main():
     """Точка входа с обработкой ошибок"""

@@ -11,6 +11,7 @@ import asyncio
 import logging
 import subprocess
 import time
+import uuid
 import shutil
 import json
 import re
@@ -144,9 +145,26 @@ class FFmpegRunner:
         return self._shutdown_requested
     
     async def add_process(self, process: asyncio.subprocess.Process) -> None:
-        """Добавляет процесс в отслеживание."""
+        """Добавляет процесс, если остановка ещё не началась."""
         async with self._lock:
-            self._active_processes[process.pid] = process
+            if self._shutdown_requested:
+                rejected = True
+            else:
+                self._active_processes[process.pid] = process
+                rejected = False
+
+        if rejected:
+            try:
+                if os.name == 'posix':
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+            except ProcessLookupError:
+                pass
+            except Exception as error:
+                logger.warning("Не удалось остановить поздний ffmpeg PID=%s: %s", process.pid, error)
+            await process.wait()
+            raise RuntimeError("FFmpeg shutdown already requested")
     
     async def remove_process(self, pid: int) -> None:
         """Удаляет процесс из отслеживания."""
@@ -165,32 +183,49 @@ class FFmpegRunner:
         
         logger.info(f"🛑 Остановка {len(processes)} процессов ffmpeg...")
         
-        for p in processes:
-            if p.returncode is None:
-                try:
-                    if os.name == 'posix':
-                        try:
-                            os.killpg(os.getpgid(p.pid), signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                    else:
-                        p.kill()
-                except Exception:
-                    pass
+        async def stop_owned_process(process: asyncio.subprocess.Process) -> None:
+            if process.returncode is not None:
+                return
+            try:
+                if os.name == 'posix':
+                    # Каждый ffmpeg запускается в собственной process group.
+                    # Завершаем только группу, созданную этим экземпляром приложения.
+                    os.killpg(process.pid, signal.SIGTERM)
+                else:
+                    process.terminate()
+            except ProcessLookupError:
+                pass
+            except Exception as exc:
+                logger.warning(f"Не удалось отправить SIGTERM процессу {process.pid}: {exc}")
+
+            try:
+                await asyncio.wait_for(process.wait(), timeout=5.0)
+                return
+            except asyncio.TimeoutError:
+                pass
+
+            try:
+                if os.name == 'posix':
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+            except ProcessLookupError:
+                pass
+            except Exception as exc:
+                logger.warning(f"Не удалось принудительно завершить процесс {process.pid}: {exc}")
+            try:
+                await process.wait()
+            except Exception:
+                pass
         
-        try:
-            subprocess.run(['pkill', '-9', '-f', 'ffmpeg'], timeout=5, capture_output=True)
-            subprocess.run(['pkill', '-9', '-f', 'cpulimit'], timeout=5, capture_output=True)
-            subprocess.run(['pkill', '-9', '-f', 'x265'], timeout=5, capture_output=True)
-            logger.info("🔪 Радикально убиты все процессы ffmpeg/cpulimit/x265")
-        except Exception:
-            pass
-        
-        logger.info("✅ Все процессы ffmpeg остановлены")
+        await asyncio.gather(*(stop_owned_process(p) for p in processes), return_exceptions=True)
+        logger.info("✅ Все отслеживаемые процессы ffmpeg остановлены")
     
     async def run(self, cmd: List[str], file_path: str, total_duration: float,
                   progress_callback: Optional[Callable] = None, timeout: Optional[float] = None) -> Tuple[int, str, str]:
         """Запускает ffmpeg и отслеживает прогресс."""
+        if self._shutdown_requested:
+            raise RuntimeError("FFmpeg shutdown already requested")
         if os.name == 'posix':
             process: asyncio.subprocess.Process = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, start_new_session=True)
@@ -198,7 +233,32 @@ class FFmpegRunner:
             process = await asyncio.create_subprocess_exec(
                 *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         
-        await self.add_process(process)
+        try:
+            await self.add_process(process)
+        except asyncio.CancelledError:
+            # The subprocess exists before it can enter the shared registry.
+            # If registration is cancelled while waiting for the lock, stop it here.
+            try:
+                if process.returncode is None:
+                    if os.name == 'posix':
+                        os.killpg(process.pid, signal.SIGKILL)
+                    else:
+                        process.kill()
+            except ProcessLookupError:
+                pass
+            except Exception as error:
+                logger.warning(
+                    "Не удалось завершить незарегистрированный ffmpeg PID=%s: %s",
+                    process.pid, error
+                )
+            try:
+                await process.wait()
+            except Exception as error:
+                logger.warning(
+                    "Не удалось дождаться незарегистрированного ffmpeg PID=%s: %s",
+                    process.pid, error
+                )
+            raise
         logger.debug(f"🎬 Запущен ffmpeg PID={process.pid} для {os.path.basename(file_path)}")
         
         safe_duration: float = max(total_duration, 0.1)
@@ -248,21 +308,31 @@ class FFmpegRunner:
                 await process.wait()
             await stderr_task
         except asyncio.TimeoutError:
-            process.kill()
+            try:
+                if os.name == 'posix':
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+            except ProcessLookupError:
+                pass
             await process.wait()
             stderr_task.cancel()
+            await asyncio.gather(stderr_task, return_exceptions=True)
             raise
         except asyncio.CancelledError:
             logger.info(f"🛑 Принудительное завершение ffmpeg PID={process.pid}")
             try:
                 if os.name == 'posix':
-                    os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+                    os.killpg(process.pid, signal.SIGKILL)
                 else:
                     process.kill()
-            except Exception:
+            except ProcessLookupError:
                 pass
+            except Exception as error:
+                logger.warning("Не удалось завершить ffmpeg PID=%s: %s", process.pid, error)
             await process.wait()
             stderr_task.cancel()
+            await asyncio.gather(stderr_task, return_exceptions=True)
             raise
         finally:
             await self.remove_process(process.pid)
@@ -414,18 +484,34 @@ class Compressor:
                 decision=f"Фото меньше {self.min_photo_size_kb}KB",
                 duration_sec=time.time() - start, was_compressed=False, should_compress=False)
         
-        temp_path: str = file_path + '.compressed.jpg'
-        
+        # Unique temp files prevent a timed-out process-pool job from racing
+        # with a later attempt for the same Telegram message.
+        temp_path: str = f"{file_path}.{uuid.uuid4().hex}.compressed.jpg"
+        compression_future: Optional[asyncio.Future] = None
+
+        def cleanup_late_result(_future: Optional[asyncio.Future]) -> None:
+            try:
+                if os.path.exists(temp_path):
+                    os.unlink(temp_path)
+            except OSError as cleanup_error:
+                logger.warning("Не удалось удалить поздний temp-файл %s: %s", temp_path, cleanup_error)
+            if _future is not None and not _future.cancelled():
+                # Consume a late worker exception after timeout/cancellation.
+                _future.exception()
+
         try:
             pool: ProcessPoolExecutor = await _get_photo_pool(self.photo_processes)
-            loop: asyncio.AbstractEventLoop = asyncio.get_event_loop()
-            
+            loop: asyncio.AbstractEventLoop = asyncio.get_running_loop()
+
+            compression_future = loop.run_in_executor(
+                pool, self._compress_photo_sync,
+                file_path, temp_path, self.max_image_dimension, self.image_quality
+            )
             success: bool
             compressed_size: int
             success, compressed_size = await asyncio.wait_for(
-                loop.run_in_executor(pool, self._compress_photo_sync,
-                                     file_path, temp_path, self.max_image_dimension, self.image_quality),
-                timeout=900)
+                asyncio.shield(compression_future), timeout=900
+            )
             
             if not success or not os.path.exists(temp_path):
                 raise Exception("Compression failed")
@@ -480,21 +566,30 @@ class Compressor:
                     decision="Ошибка пула процессов после 3 попыток", duration_sec=time.time() - start,
                     error="Process pool broken after retries", was_compressed=False, should_compress=True)
         except asyncio.TimeoutError:
-            logger.error(f"⏰ Таймаут сжатия фото {file_path} (5 минут)")
+            logger.error(f"⏰ Таймаут сжатия фото {file_path} (15 минут)")
             self.stats['failed'] += 1
-            if os.path.exists(temp_path):
-                os.unlink(temp_path)
+            if compression_future is not None:
+                # wait_for must not cancel a running ProcessPool job. Let it
+                # finish in isolation, then remove its unique temporary output.
+                compression_future.add_done_callback(cleanup_late_result)
+            else:
+                cleanup_late_result(None)
             return CompressionResult(
                 success=False, original_path=file_path, compressed_path=file_path,
                 original_size=original_size, compressed_size=original_size,
                 saved_bytes=0, saved_percent=0, compression_type='none',
-                decision="Таймаут сжатия (10 минут)", duration_sec=time.time() - start,
+                decision="Таймаут сжатия (15 минут)", duration_sec=time.time() - start,
                 error="timeout", was_compressed=False, should_compress=True)
+        except asyncio.CancelledError:
+            if compression_future is not None and not compression_future.done():
+                compression_future.add_done_callback(cleanup_late_result)
+            else:
+                cleanup_late_result(None)
+            raise
         except Exception as e:
             self.stats['failed'] += 1
             logger.error(f"❌ Ошибка сжатия фото: {e}")
-            if os.path.exists(temp_path):
-                os.unlink(temp_path)
+            cleanup_late_result(None)
             return CompressionResult(
                 success=False, original_path=file_path, compressed_path=file_path,
                 original_size=original_size, compressed_size=original_size,
@@ -511,9 +606,39 @@ class Compressor:
         
         try:
             cmd: List[str] = ['ffprobe', '-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', file_path]
-            process: asyncio.subprocess.Process = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-            stdout, _ = await process.communicate()
-            
+            process_kwargs = {
+                "stdout": asyncio.subprocess.PIPE,
+                "stderr": asyncio.subprocess.PIPE,
+            }
+            if os.name == 'posix':
+                process_kwargs["start_new_session"] = True
+            process: asyncio.subprocess.Process = await asyncio.create_subprocess_exec(
+                *cmd, **process_kwargs
+            )
+            try:
+                stdout, _ = await asyncio.wait_for(process.communicate(), timeout=30)
+            except asyncio.TimeoutError:
+                try:
+                    if os.name == 'posix':
+                        os.killpg(process.pid, signal.SIGKILL)
+                    else:
+                        process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.communicate()
+                logger.warning("ffprobe timeout for %s", file_path)
+                return None
+            except asyncio.CancelledError:
+                try:
+                    if os.name == 'posix':
+                        os.killpg(process.pid, signal.SIGKILL)
+                    else:
+                        process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.communicate()
+                raise
+
             if process.returncode != 0:
                 return None
             
@@ -560,14 +685,21 @@ class Compressor:
                 decision="heif-convert не найден", duration_sec=time.time() - start,
                 error="heif-convert not available", was_compressed=False, should_compress=True)
         
-        temp_path: str = file_path + '.converted.jpg'
+        temp_path: str = file_path + f'.{uuid.uuid4().hex}.converted.jpg'
         
         try:
             def convert() -> bool:
                 result: subprocess.CompletedProcess = subprocess.run(['heif-convert', file_path, temp_path], capture_output=True, text=True, timeout=60)
                 return result.returncode == 0 and os.path.exists(temp_path)
             
-            if await asyncio.get_event_loop().run_in_executor(None, convert) and os.path.exists(temp_path):
+            conversion = asyncio.get_running_loop().run_in_executor(None, convert)
+            try:
+                converted = await asyncio.shield(conversion)
+            except asyncio.CancelledError:
+                conversion.add_done_callback(lambda _: Path(temp_path).unlink(missing_ok=True))
+                raise
+
+            if converted and os.path.exists(temp_path):
                 converted_size: int = os.path.getsize(temp_path)
                 saved: int = original_size - converted_size
                 percent: float = (saved / original_size * 100) if original_size > 0 else 0
@@ -638,11 +770,12 @@ class Compressor:
             'ffmpeg', '-y', '-nostdin', '-i', input_path,
             '-c:v', 'libx265', '-preset', self.video_preset, '-crf', str(self.video_crf),
             '-threads', str(self.video_threads), '-c:a', 'copy',
-            '-movflags', '+faststart', '-pix_fmt', 'yuv420p', '-progress', 'pipe:2', output_path])
+            '-movflags', '+faststart', '-pix_fmt', 'yuv420p'])
         
         if self.video_threads > 1:
             cmd.extend(['-x265-params', f'frame-threads={min(self.video_threads, 3)}:slice-threads=1:no-wpp=1'])
         
+        cmd.extend(['-progress', 'pipe:2', output_path])
         return cmd
     
     async def compress_video(self, file_path: str, progress_callback: Optional[Callable] = None) -> CompressionResult:
@@ -792,7 +925,12 @@ class Compressor:
                 was_compressed=False, should_compress=True)
         except asyncio.CancelledError:
             logger.info(f"🎬 [{filename}] Сжатие отменено")
-            await self._ffmpeg_runner.stop_all()
+            try:
+                os.unlink(temp_path)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logger.warning("Не удалось удалить временный файл %s", temp_path)
             raise
         except Exception as e:
             self.stats['failed'] += 1

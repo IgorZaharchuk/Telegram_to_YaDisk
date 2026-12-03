@@ -10,6 +10,7 @@ import os
 import asyncio
 import json
 import time
+import uuid
 import re
 import logging
 from dataclasses import dataclass
@@ -20,10 +21,27 @@ from collections import defaultdict
 from database import (
     DatabaseManager, get_db,
     STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
-    fmt_size
+    fmt_size, build_local_path, calculate_md5
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _remove_stale_local_file(stale_path: str, download_root: str | os.PathLike[str]) -> bool:
+    """Remove a stale regular file without following a symlink target."""
+    root = Path(download_root).resolve()
+    candidate = Path(os.path.abspath(stale_path))
+    try:
+        candidate.relative_to(root)
+        resolved_parent = candidate.parent.resolve()
+        if resolved_parent != root and root not in resolved_parent.parents:
+            return False
+        if candidate.is_symlink() or not candidate.is_file():
+            return False
+        candidate.unlink()
+        return True
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 async def _call_with_timeout(func: Callable, timeout: float, *args, **kwargs) -> Any:
@@ -56,21 +74,29 @@ class RateLimiter:
         
         self.stats: Dict[str, float] = {'total_waited': 0.0, 'max_wait': 0.0, 'avg_wait': 0.0, 'wait_count': 0}
         self._consecutive_waits: int = 0
+        self._fallback_lock: asyncio.Lock = asyncio.Lock()
 
     async def acquire(self) -> float:
         """Захватывает слот для выполнения запроса."""
         start: float = time.monotonic()
-        
+
         if HAS_AIO_LIMITER and self._limiter:
             await self._limiter.acquire()
         else:
-            now: float = time.time()
-            self._calls = [c for c in self._calls if now - c < self._period]
-            if len(self._calls) >= self._max_calls:
-                sleep_time: float = self._calls[0] + self._period - now
-                if sleep_time > 0:
-                    await asyncio.sleep(sleep_time)
-            self._calls.append(time.time())
+            # Recheck after every wait while holding the lock. Otherwise many
+            # callers wake together and all consume the same expired slot.
+            async with self._fallback_lock:
+                while True:
+                    now = time.monotonic()
+                    self._calls = [
+                        call_time for call_time in self._calls
+                        if now - call_time < self._period
+                    ]
+                    if len(self._calls) < self._max_calls:
+                        self._calls.append(now)
+                        break
+                    sleep_time = self._calls[0] + self._period - now
+                    await asyncio.sleep(max(0.001, sleep_time))
         
         wait_time: float = time.monotonic() - start
         
@@ -149,11 +175,11 @@ class SimpleAdaptiveDownloader:
 
     async def acquire(self) -> None:
         """Захватывает слот для скачивания."""
-        if self._closed:
-            raise RuntimeError(f"{self.name} семафор закрыт")
         async with self._condition:
-            while self._active_count >= self._current_limit:
+            while self._active_count >= self._current_limit and not self._closed:
                 await self._condition.wait()
+            if self._closed:
+                raise RuntimeError(f"{self.name} семафор закрыт")
             self._active_count += 1
 
     async def release(self) -> None:
@@ -204,6 +230,7 @@ class SimpleAdaptiveDownloader:
 
     async def _record_flood(self) -> None:
         """Записывает ошибку FloodWait."""
+        cooldown = False
         async with self._lock:
             self._flood_count += 1
             self.stats['flood_count'] = self._flood_count
@@ -212,7 +239,11 @@ class SimpleAdaptiveDownloader:
                 new_limit: int = max(self.min_limit, self._current_limit - 1)
                 await self._adjust_limit(new_limit, f"flood×{self._flood_count}")
                 self._flood_count = 0
-                await asyncio.sleep(self.cooldown_seconds)
+                cooldown = True
+        # Не удерживаем общий lock во время cooldown: другие workers должны
+        # иметь возможность регистрировать события и завершаться.
+        if cooldown:
+            await asyncio.sleep(self.cooldown_seconds)
 
     @staticmethod
     def _is_flood_error(exc: Optional[Exception]) -> bool:
@@ -287,6 +318,8 @@ class TelegramDownloader:
         self._topics_cache: Dict[int, Dict[int, str]] = {}
         self._topics_cache_time: Dict[int, float] = {}
         self._topics_cache_ttl: int = config.get('topics_cache_ttl', 3600)
+        # True only after a complete, successful Raw GetForumTopics pagination.
+        self._topics_load_complete: Dict[int, bool] = {}
 
         self.rate_limiter: RateLimiter = RateLimiter(
             max_calls=config.get('rate_limit_calls', 30),
@@ -335,43 +368,57 @@ class TelegramDownloader:
             return self._dialogs_cache
         
         self.stats['dialogs_cache_misses'] += 1
-        dialogs: Dict[int, Any] = {}
         max_retries: int = 3
-        
-        for attempt in range(max_retries):
+        attempt: int = 0
+
+        while attempt < max_retries:
+            dialogs: Dict[int, Any] = {}
             try:
                 await self.rate_limiter.acquire()
                 async for dialog in self.client.get_dialogs(limit=200):
                     dialogs[dialog.chat.id] = dialog.chat
                 self._dialogs_cache = dialogs
-                self._dialogs_cache_time = now
+                self._dialogs_cache_time = time.time()
                 return dialogs
             except FloodWait as e:
-                wait_time: float = min(e.value + 1, 60)
-                logger.warning(f"🌊 FloodWait в _get_dialogs: ждём {wait_time}с")
+                wait_time = max(1, float(e.value) + 1)
+                logger.warning(f"🌊 FloodWait в _get_dialogs: ждём полные {wait_time:.0f}с")
                 await asyncio.sleep(wait_time)
-                if attempt == max_retries - 1:
+                # FloodWait не расходует лимит обычных повторов.
+                continue
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                attempt += 1
+                if attempt >= max_retries:
                     if self._dialogs_cache:
+                        logger.warning("Возвращаю последний кэш диалогов после ошибки Telegram")
                         return self._dialogs_cache
                     raise
-            except Exception as e:
-                if attempt == max_retries - 1:
-                    if self._dialogs_cache:
-                        return self._dialogs_cache
-                    raise
-                await asyncio.sleep(2 ** attempt)
-        
+                await asyncio.sleep(2 ** (attempt - 1))
+
         return self._dialogs_cache if self._dialogs_cache else {}
 
     async def find_chat(self, chat_id: int) -> Any:
-        """Находит чат по ID."""
+        """Находит чат по ID, соблюдая полный Telegram FloodWait."""
         dialogs: Dict[int, Any] = await self._get_dialogs()
         if chat_id in dialogs:
             return dialogs[chat_id]
-        await self.rate_limiter.acquire()
-        chat: Any = await _call_with_timeout(self.client.get_chat, 15.0, str(chat_id))
-        self._dialogs_cache[chat_id] = chat
-        return chat
+
+        while True:
+            try:
+                await self.rate_limiter.acquire()
+                chat: Any = await _call_with_timeout(
+                    self.client.get_chat, 15.0, str(chat_id)
+                )
+                self._dialogs_cache[chat_id] = chat
+                return chat
+            except FloodWait as e:
+                wait_time = max(1, float(e.value) + 1)
+                logger.warning(f"🌊 FloodWait find_chat: ждём полные {wait_time:.0f}с")
+                await asyncio.sleep(wait_time)
+            except asyncio.CancelledError:
+                raise
 
     async def invalidate_dialogs_cache(self) -> None:
         """Инвалидирует кэш диалогов."""
@@ -385,6 +432,16 @@ class TelegramDownloader:
                 return False
             await asyncio.wait_for(self.client.get_me(), timeout=5.0)
             return True
+        except FloodWait as e:
+            # A rate limit does not mean the session is disconnected.
+            logger.warning(
+                "🌊 FloodWait в health-check: сессию считаем подключённой, "
+                "повторный запрос не отправляем (ожидание %sс)",
+                e.value
+            )
+            return bool(self.client and self.client.is_connected)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             return False
 
@@ -398,31 +455,52 @@ class TelegramDownloader:
             return False
 
     async def connect(self) -> bool:
-        """Подключается к Telegram."""
+        """Подключается к Telegram и освобождает неудачные сессии."""
+        if self.client is not None:
+            try:
+                await self.disconnect()
+            except Exception as cleanup_error:
+                logger.error("❌ Не удалось закрыть предыдущую сессию Telegram: %s", cleanup_error)
+                return False
+
+        client: Optional[Client] = None
         try:
+            client_kwargs = {
+                'name': self.session_file,
+                'api_id': self.api_id,
+                'api_hash': self.api_hash,
+                'in_memory': False,
+                'workdir': self.download_dir
+            }
             if self.session_string:
-                self.client = Client(
-                    name=self.session_file,
-                    api_id=self.api_id,
-                    api_hash=self.api_hash,
-                    session_string=self.session_string,
-                    in_memory=False,
-                    workdir=self.download_dir
-                )
-            else:
-                self.client = Client(
-                    name=self.session_file,
-                    api_id=self.api_id,
-                    api_hash=self.api_hash,
-                    in_memory=False,
-                    workdir=self.download_dir
-                )
-            await self.client.start()
-            self._me = self.client.me
+                client_kwargs['session_string'] = self.session_string
+
+            client = Client(**client_kwargs)
+            self.client = client
+            await client.start()
+            self._me = client.me
             await self._get_dialogs()
             logger.info(f"✅ Подключено к Telegram как {self._me.first_name}")
             return True
+        except asyncio.CancelledError:
+            if client is not None and client.is_connected:
+                try:
+                    await client.stop()
+                except Exception:
+                    logger.exception("Не удалось закрыть Telegram после отмены подключения")
+            if self.client is client:
+                self.client = None
+            self._me = None
+            raise
         except Exception as e:
+            if client is not None and client.is_connected:
+                try:
+                    await client.stop()
+                except Exception as cleanup_error:
+                    logger.error("❌ Ошибка закрытия неудачной сессии Telegram: %s", cleanup_error)
+            if self.client is client:
+                self.client = None
+            self._me = None
             logger.error(f"❌ Ошибка подключения: {e}")
             return False
 
@@ -435,6 +513,7 @@ class TelegramDownloader:
         self._dialogs_cache_time = 0
         self._topics_cache.clear()
         self._topics_cache_time.clear()
+        self._topics_load_complete.clear()
         logger.info("🔌 Отключено от Telegram")
 
     # ========================================================================
@@ -442,49 +521,96 @@ class TelegramDownloader:
     # ========================================================================
 
     async def load_all_topics(self, chat_id: int, force_refresh: bool = False) -> Dict[str, str]:
-        """Загружает все темы чата."""
+        """Загружает темы через Raw MTProto; ошибки не превращаются в пустой снимок."""
+        self._topics_load_complete[chat_id] = False
         try:
             db: DatabaseManager = await self._get_db()
-            
+
             if not force_refresh:
                 topics: List[dict] = await db.get_topics(chat_id)
                 if topics:
                     self._topics_cache[chat_id] = {t['topic_id']: t['topic_name'] for t in topics}
                     self._topics_cache_time[chat_id] = time.time()
                     return {str(t['topic_id']): t['topic_name'] for t in topics}
-            
+
             logger.info(f"📂 Загрузка тем чата {chat_id}...")
             target_chat: Any = await self.find_chat(chat_id)
-            channel: Any = await self.client.resolve_peer(target_chat.id)
+
+            # resolve_peer тоже может получить FloodWait; ждём ровно столько,
+            # сколько потребовал Telegram, и не считаем это обычной попыткой.
+            while True:
+                try:
+                    channel: Any = await self.client.resolve_peer(target_chat.id)
+                    break
+                except FloodWait as e:
+                    wait_time = max(1, float(e.value) + 1)
+                    logger.warning(f"🌊 FloodWait resolve_peer: ждём полные {wait_time:.0f}с")
+                    await asyncio.sleep(wait_time)
+
             offset_topic: int = 0
             topics_dict: Dict[str, str] = {}
             topic_count: int = 0
-            
+
             while True:
                 await self.rate_limiter.acquire()
-                result: Any = await self.client.invoke(
-                    GetForumTopics(channel=channel, offset_date=0, offset_id=0, offset_topic=offset_topic, limit=100)
-                )
-                if not hasattr(result, 'topics') or not result.topics:
+                try:
+                    result: Any = await self.client.invoke(
+                        GetForumTopics(channel=channel, offset_date=0, offset_id=0,
+                                       offset_topic=offset_topic, limit=100)
+                    )
+                except FloodWait as e:
+                    wait_time = max(1, float(e.value) + 1)
+                    logger.warning(f"🌊 FloodWait GetForumTopics: ждём полные {wait_time:.0f}с")
+                    await asyncio.sleep(wait_time)
+                    continue
+
+                if not hasattr(result, 'topics'):
+                    raise RuntimeError("Raw GetForumTopics вернул ответ без поля topics")
+
+                if not result.topics:
                     break
+
+                page_ids = {str(topic.id) for topic in result.topics}
+                if not (page_ids - topics_dict.keys()):
+                    raise RuntimeError(
+                        "Raw GetForumTopics pagination repeated a page without new topic IDs"
+                    )
+
                 for topic in result.topics:
                     topics_dict[str(topic.id)] = topic.title
                     topic_count += 1
+
                 if len(result.topics) < 100:
                     break
-                offset_topic = result.topics[-1].id
+                next_offset = result.topics[-1].id
+                if next_offset == offset_topic:
+                    raise RuntimeError("Raw GetForumTopics pagination offset did not advance")
+                offset_topic = next_offset
                 await asyncio.sleep(0.5)
-            
+
+            # Только полностью завершённая пагинация может обновлять БД/кэш
+            # и разрешать последующую очистку устаревших тем.
             await db.update_topics(chat_id, topics_dict)
-            
             self._topics_cache[chat_id] = {int(tid): tname for tid, tname in topics_dict.items()}
             self._topics_cache_time[chat_id] = time.time()
-            
+            self._topics_load_complete[chat_id] = True
+
             logger.info(f"✅ Загружено {topic_count} тем для чата {chat_id}")
             return topics_dict
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.error(f"❌ Ошибка загрузки тем: {e}")
-            return {}
+            try:
+                db = await self._get_db()
+                cached_topics = await db.get_topics(chat_id)
+                if cached_topics:
+                    return {str(topic['topic_id']): topic['topic_name'] for topic in cached_topics}
+            except Exception as fallback_error:
+                logger.error(f"❌ Не удалось прочитать сохранённые темы: {fallback_error}")
+
+            cached = self._topics_cache.get(chat_id, {})
+            return {str(topic_id): name for topic_id, name in cached.items()}
 
     async def get_topic_name(self, chat_id: int, topic_id: int) -> Optional[str]:
         """Возвращает имя темы с кэшированием."""
@@ -507,13 +633,15 @@ class TelegramDownloader:
         return self._topics_cache[chat_id].get(topic_id)
 
     def get_topic_id_from_message(self, message: Message) -> Optional[int]:
-        """Извлекает ID темы из сообщения."""
+        """Извлекает ID темы, предпочитая корневое сообщение forum thread."""
         if not message:
             return None
-        if hasattr(message, 'reply_to_top_id') and message.reply_to_top_id:
-            return message.reply_to_top_id
-        if hasattr(message, 'reply_to_message_id') and message.reply_to_message_id:
-            return message.reply_to_message_id
+        top_message_id = getattr(message, 'reply_to_top_message_id', None)
+        if top_message_id:
+            return top_message_id
+        reply_message_id = getattr(message, 'reply_to_message_id', None)
+        if reply_message_id:
+            return reply_message_id
         return 0
 
     # ========================================================================
@@ -544,6 +672,12 @@ class TelegramDownloader:
 
                 if not messages:
                     break
+
+                if last_id and messages[-1].id >= last_id:
+                    raise RuntimeError(
+                        f"Telegram history pagination did not advance for chat {chat_id}: "
+                        f"offset={last_id}, last_message={messages[-1].id}"
+                    )
 
                 if max_id == 0 and messages:
                     max_id = messages[0].id
@@ -589,8 +723,10 @@ class TelegramDownloader:
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                logger.error(f"Ошибка сканирования: {e}")
-                break
+                logger.error(f"Ошибка сканирования чата {chat_id}: {e}")
+                # Частичный список нельзя считать полным снимком: вызывающий
+                # код может использовать его для удаления отсутствующих файлов.
+                raise
 
         logger.info(f"✅ Поиск завершён. Найдено {len(files)} файлов в чате {chat_name}")
         
@@ -631,7 +767,17 @@ class TelegramDownloader:
                     })
             
             if files_info:
-                await db.add_files(chat_id, tid, files_info, topic_name)
+                chat_name = await db.get_chat_name(chat_id)
+                base_path = os.getenv('YA_DISK_PATH', '/tg_backup')
+                remote_dir = PathSanitizer.build_path(base_path, chat_name, topic_name or '')
+                stale_paths = await db.add_files(chat_id, tid, files_info, topic_name, remote_dir=remote_dir)
+                root = Path(self.download_dir).resolve()
+                for stale_path in stale_paths:
+                    if not _remove_stale_local_file(stale_path, root):
+                        logger.debug(
+                            'Устаревший локальный файл не удалён или уже отсутствует: %s',
+                            stale_path
+                        )
                 total_files += len(files_info)
                 logger.info(f"   ✅ Сохранено {len(files_info)} файлов в тему {tid}")
         
@@ -642,40 +788,93 @@ class TelegramDownloader:
         """Выполняет полное сканирование чата."""
         logger.info(f"🔍 Начинаем полное сканирование чата {chat_id}")
         
-        try:
-            real_chat: Any = await self.get_chat(chat_id)
-            if real_chat:
-                real_name: Optional[str] = getattr(real_chat, 'title', None) or getattr(real_chat, 'first_name', None)
-                if real_name:
-                    await db.set_chat_name(chat_id, real_name)
-                    logger.info(f"📝 Обновлено имя чата: {real_name}")
-        except Exception as e:
-            logger.debug(f"Не удалось получить имя чата: {e}")
-        
-        topics_dict = await self.load_all_topics(chat_id, force_refresh=True)
-        
-        # Удаляем из БД темы, которых уже нет в чате
-        db_topics = await db.get_topics(chat_id)
-        actual_ids = {int(tid) for tid in topics_dict.keys()}
-        for t in db_topics:
-            if t['topic_id'] not in actual_ids and t['topic_id'] != 0:
-                await db.execute("DELETE FROM topics WHERE chat_id = ? AND topic_id = ?", (chat_id, t['topic_id']))
-                await db.execute("DELETE FROM files WHERE chat_id = ? AND topic_id = ?", (chat_id, t['topic_id']))
-                logger.info(f"   🗑️ Удалена несуществующая тема: {t['topic_name']} ({t['topic_id']})")
-        await db.commit()
-        
-        # Сбрасываем статус для файлов которых больше нет в чате
-        new_ids = {msg.id for msg in (await self._scan_chat(chat_id, 'full', None)) if self._has_file(msg)}
-        existing_ids = {f['message_id'] for f in await db.get_files(chat_id)}
-        for mid in existing_ids - new_ids:
-            await db.execute("DELETE FROM files WHERE chat_id = ? AND message_id = ?", (chat_id, mid))
-        await db.commit()
+        # Never reconcile/delete a database snapshot if Telegram cannot resolve
+        # the configured chat. A stale dialog cache must not turn lookup failure
+        # into an apparently empty history scan.
+        real_chat: Any = await self.get_chat(chat_id)
+        if real_chat is None:
+            raise RuntimeError(
+                f"Не удалось подтвердить доступ к чату {chat_id}; полное сканирование отменено"
+            )
+        real_name: Optional[str] = (
+            getattr(real_chat, 'title', None) or getattr(real_chat, 'first_name', None)
+        )
+        if real_name:
+            await db.set_chat_name(chat_id, real_name)
+            logger.info(f"📝 Обновлено имя чата: {real_name}")
 
+        topics_dict = await self.load_all_topics(chat_id, force_refresh=True)
+
+        # Сначала получаем полный снимок сообщений. До успешного завершения
+        # сканирования существующие записи БД не удаляем.
         messages: List[Message] = await self._scan_chat(chat_id, 'full', progress_callback)
-        if not messages:
-            logger.warning(f"⚠️ В чате {chat_id} не найдено файлов")
-            return 0
-        
+        new_ids = {msg.id for msg in messages if self._has_file(msg)}
+
+        # Reconcile the complete message snapshot in one serialized transaction.
+        # If topic pagination failed, preserve all saved topics and their files.
+        async def reconcile_snapshot(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT topic_id, topic_name FROM topics WHERE chat_id = ?",
+                (chat_id,)
+            )
+            db_topics = await cursor.fetchall()
+
+            if self._topics_load_complete.get(chat_id, False):
+                actual_topic_ids = {int(topic_id) for topic_id in topics_dict.keys()}
+                for topic in db_topics:
+                    if topic['topic_id'] not in actual_topic_ids and topic['topic_id'] != 0:
+                        for table in ("queue_retry", "active_progress", "queue_processing"):
+                            await db_conn.execute(
+                                "DELETE FROM " + table + " WHERE key IN "
+                                "(SELECT key FROM queue_items WHERE chat_id = ? AND topic_id = ?)",
+                                (chat_id, topic['topic_id'])
+                            )
+                        await db_conn.execute(
+                            "DELETE FROM queue_items WHERE chat_id = ? AND topic_id = ?",
+                            (chat_id, topic['topic_id'])
+                        )
+                        await db_conn.execute(
+                            "DELETE FROM topics WHERE chat_id = ? AND topic_id = ?",
+                            (chat_id, topic['topic_id'])
+                        )
+                        await db_conn.execute(
+                            "DELETE FROM files WHERE chat_id = ? AND topic_id = ?",
+                            (chat_id, topic['topic_id'])
+                        )
+                        logger.info(
+                            f"   🗑️ Удалена несуществующая тема: "
+                            f"{topic['topic_name']} ({topic['topic_id']})"
+                        )
+            else:
+                logger.warning(
+                    f"⚠️ Список тем чата {chat_id} неполный — очистку устаревших тем пропускаем"
+                )
+
+            cursor = await db_conn.execute(
+                "SELECT message_id FROM files WHERE chat_id = ?", (chat_id,)
+            )
+            existing_ids = {row['message_id'] for row in await cursor.fetchall()}
+            stale_ids = existing_ids - new_ids
+            for message_id in stale_ids:
+                key = str(chat_id) + ":" + str(message_id)
+                for table in ("queue_retry", "active_progress", "queue_processing", "queue_items"):
+                    await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (key,))
+                await db_conn.execute(
+                    "DELETE FROM files WHERE chat_id = ? AND message_id = ?",
+                    (chat_id, message_id)
+                )
+
+            # Remove old orphan queue entries even if their file row is already absent.
+            cursor = await db_conn.execute(
+                "SELECT key, message_id FROM queue_items WHERE chat_id = ?", (chat_id,)
+            )
+            for queued in await cursor.fetchall():
+                if queued['message_id'] not in new_ids:
+                    for table in ("queue_retry", "active_progress", "queue_processing", "queue_items"):
+                        await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (queued['key'],))
+
+        await db._with_transaction(reconcile_snapshot)
+
         total_files: int = await self._save_files_to_db(chat_id, messages, STATE_UNLOADED)
         
         if progress_callback:
@@ -686,14 +885,27 @@ class TelegramDownloader:
             )
         
         # Пересчитываем статистику чата из реальных данных
-        cursor = await db.execute("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE chat_id = ?", (chat_id,))
-        row = await cursor.fetchone()
-        actual_total, actual_bytes = row[0], row[1] or 0
-        cursor = await db.execute("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE chat_id = ? AND state IN (?, ?)", (chat_id, STATE_UPLOADED, STATE_SKIPPED))
-        uploaded_row = await cursor.fetchone()
-        actual_uploaded, uploaded_bytes = uploaded_row[0], uploaded_row[1] or 0
-        await db.execute("UPDATE chat_stats SET total = ?, uploaded = ?, total_bytes = ?, uploaded_bytes = ?, updated_at = ? WHERE chat_id = ?", (actual_total, actual_uploaded, actual_bytes, uploaded_bytes, time.time(), chat_id))
-        await db.commit()
+        async def update_snapshot_stats(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE chat_id = ?",
+                (chat_id,)
+            )
+            row = await cursor.fetchone()
+            actual_total, actual_bytes = row[0], row[1] or 0
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files "
+                "WHERE chat_id = ? AND state IN (?, ?)",
+                (chat_id, STATE_UPLOADED, STATE_SKIPPED)
+            )
+            uploaded_row = await cursor.fetchone()
+            actual_uploaded, uploaded_bytes = uploaded_row[0], uploaded_row[1] or 0
+            await db_conn.execute(
+                "UPDATE chat_stats SET total = ?, uploaded = ?, total_bytes = ?, "
+                "uploaded_bytes = ?, updated_at = ? WHERE chat_id = ?",
+                (actual_total, actual_uploaded, actual_bytes, uploaded_bytes, time.time(), chat_id)
+            )
+
+        await db._with_transaction(update_snapshot_stats)
 
         logger.info(f"✅ Полное сканирование чата {chat_id} завершено. Всего файлов: {total_files}")
         return total_files
@@ -801,12 +1013,22 @@ class TelegramDownloader:
         return self._generate_filename_by_type(message)
 
     async def get_chat(self, identifier: Union[int, str]) -> Any:
-        """Возвращает чат по идентификатору."""
+        """Возвращает чат по идентификатору с полным ожиданием FloodWait."""
         try:
             if isinstance(identifier, int):
                 return await self.find_chat(identifier)
-            await self.rate_limiter.acquire()
-            return await _call_with_timeout(self.client.get_chat, 15.0, str(identifier))
+            while True:
+                try:
+                    await self.rate_limiter.acquire()
+                    return await _call_with_timeout(
+                        self.client.get_chat, 15.0, str(identifier)
+                    )
+                except FloodWait as e:
+                    wait_time = max(1, float(e.value) + 1)
+                    logger.warning(f"🌊 FloodWait get_chat: ждём полные {wait_time:.0f}с")
+                    await asyncio.sleep(wait_time)
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.error(f"❌ Ошибка получения чата {identifier}: {e}")
             return None
@@ -820,15 +1042,17 @@ class TelegramDownloader:
             pass
         
         max_retries: int = 5
-        for attempt in range(max_retries):
+        attempt: int = 0
+        while attempt < max_retries:
             try:
                 await self.rate_limiter.acquire()
                 return await _call_with_timeout(
                     self.client.get_messages, 15.0, chat_id_str, message_ids=message_id
                 )
             except (asyncio.TimeoutError, TimeoutError):
-                if attempt < max_retries - 1:
-                    await asyncio.sleep(2 ** attempt)
+                attempt += 1
+                if attempt < max_retries:
+                    await asyncio.sleep(2 ** (attempt - 1))
                     continue
                 logger.error(f"Таймаут получения сообщения {message_id} после {max_retries} попыток")
                 return None
@@ -836,14 +1060,18 @@ class TelegramDownloader:
                 logger.debug(f"Сообщение {message_id} не найдено в чате {chat_id}")
                 return None
             except FloodWait as e:
-                wait_time: float = min(e.value + 1, 60)
-                logger.warning(f"🌊 FloodWait в get_message_by_id: ждём {wait_time}с")
+                wait_time = max(1, float(e.value) + 1)
+                logger.warning(f"🌊 FloodWait в get_message_by_id: ждём полные {wait_time:.0f}с")
                 await asyncio.sleep(wait_time)
+                # FloodWait не расходует лимит обычных попыток.
                 continue
+            except asyncio.CancelledError:
+                raise
             except Exception as e:
+                attempt += 1
                 logger.error(f"❌ Ошибка получения сообщения {message_id}: {e}")
-                if attempt < max_retries - 1:
-                    await asyncio.sleep(2 ** attempt)
+                if attempt < max_retries:
+                    await asyncio.sleep(2 ** (attempt - 1))
                     continue
                 return None
         return None
@@ -859,6 +1087,30 @@ class TelegramDownloader:
     async def _get_client_for_dc(self, dc_id: Optional[int] = None) -> Client:
         """Возвращает клиент для скачивания. Pyrogram сам маршрутизирует в нужный DC."""
         return self.client
+
+    async def _is_valid_cached_download(
+        self, path: str, expected_size: int, chat_id: int, message_id: int
+    ) -> bool:
+        """Кэш принимается только при совпадении сохранённого MD5."""
+        if expected_size <= 0 or not os.path.exists(path):
+            return False
+        try:
+            if os.path.getsize(path) != expected_size:
+                return False
+            db = await self._get_db()
+            expected_md5 = await db.get_file_md5(chat_id, message_id)
+            if not expected_md5:
+                return False
+            actual_md5 = await asyncio.to_thread(calculate_md5, path)
+            return bool(
+                actual_md5
+                and actual_md5.lower() == expected_md5.lower()
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            logger.warning("Не удалось проверить MD5 локального кэша %s: %s", path, error)
+            return False
 
     async def download(self, message: Message, progress_callback: Optional[Callable] = None) -> DownloadResult:
         """Скачивает файл из сообщения."""
@@ -882,24 +1134,39 @@ class TelegramDownloader:
         topic_id: Optional[int] = self.get_topic_id_from_message(message)
         topic_name: Optional[str] = await self.get_topic_name(message.chat.id, topic_id) if topic_id else None
         chat_title: str = getattr(message.chat, 'title', f"chat_{message.chat.id}")
-        chat_folder: str = self._sanitize_name(chat_title)
-        topic_folder: str = self._sanitize_name(topic_name) if topic_name else "general"
-        relative_path: str = os.path.join(chat_folder, topic_folder, filename)
-        full_path: str = os.path.join(self.download_dir, relative_path)
+        try:
+            db = await self._get_db()
+            stored_chat_name = await db.get_chat_name(message.chat.id)
+            if stored_chat_name:
+                chat_title = stored_chat_name
+        except Exception as error:
+            logger.debug("Не удалось получить сохранённое имя чата для пути: %s", error)
+        full_path: str = build_local_path(
+            self.download_dir, chat_title, topic_name or "", filename,
+            message.id, message.chat.id
+        )
+        relative_path: str = os.path.relpath(full_path, self.download_dir)
+        path_parts = Path(relative_path).parts
+        chat_folder: str = path_parts[0] if path_parts else f"chat_{message.chat.id}"
+        topic_folder: str = path_parts[1] if len(path_parts) > 1 else "general"
 
         logger.debug(f"📥 Скачивание {filename} из чата {chat_title}" + (f", тема {topic_name}" if topic_name else ""))
 
         if os.path.exists(full_path):
             existing_size: int = os.path.getsize(full_path)
-            if existing_size > 0 and (file_size == 0 or existing_size == file_size):
+            if await self._is_valid_cached_download(
+                full_path, file_size, message.chat.id, message.id
+            ):
                 self.stats['cache_hits'] += 1
-                logger.debug(f"📦 Файл уже существует: {full_path} ({existing_size} байт)")
+                logger.debug(f"📦 MD5 кэша подтверждён: {full_path} ({existing_size} байт)")
                 return DownloadResult(success=True, local_path=full_path, filename=filename, file_type=file_type,
                                       chat_id=message.chat.id, message_id=message.id, topic_id=topic_id,
                                       topic_name=topic_name, file_size=existing_size, already_existed=True,
                                       from_cache=True, chat_folder=chat_folder, topic_folder=topic_folder,
                                       relative_path=relative_path, duration_sec=time.time()-start_time)
+            logger.info("♻️ Локальный файл не прошёл проверку MD5; заменю его только после полной загрузки")
 
+        temp_path = full_path + f".{uuid.uuid4().hex}.part"
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
         self.stats['total_downloads'] += 1
         timeout: int = max(3600, int(file_size / (1024 * 1024) * 2)) if file_size else 3600
@@ -908,30 +1175,52 @@ class TelegramDownloader:
             dc_id: Optional[int] = getattr(message, 'dc_id', None)
             client: Client = await self._get_client_for_dc(dc_id)
             
-            async with self.download_semaphore:
-                await self.rate_limiter.acquire()
-                logger.info(f"📥 Начинаем скачивание {filename} ({file_size/1024/1024:.1f}MB)" if file_size else f"📥 Начинаем скачивание {filename}")
-                
-                if progress_callback:
-                    last_percent: float = 0.0
-                    async def filtered_progress(current: int, total: int) -> None:
-                        nonlocal last_percent
-                        if total > 0:
-                            percent: float = (current / total) * 100
-                            if percent >= 99.9 and current < total:
-                                return
-                            if percent - last_percent >= 5 or percent >= 99:
-                                last_percent = percent
-                                await progress_callback(percent, current, total)
-                    
-                    downloaded: str = await asyncio.wait_for(
-                        client.download_media(message, file_name=full_path,
-                                              progress=filtered_progress),
-                        timeout=timeout
+            last_percent: float = 0.0
+
+            async def filtered_progress(current: int, total: int) -> None:
+                nonlocal last_percent
+                if progress_callback and total > 0:
+                    percent: float = (current / total) * 100
+                    if percent >= 99.9 and current < total:
+                        return
+                    if percent - last_percent >= 5 or percent >= 99:
+                        last_percent = percent
+                        await progress_callback(percent, current, total)
+
+            # A FloodWait is a server instruction, not a failed download attempt.
+            # Retry the same media request after the complete server-specified wait.
+            while True:
+                try:
+                    async with self.download_semaphore:
+                        await self.rate_limiter.acquire()
+                        logger.info(
+                            f"📥 Начинаем скачивание {filename} ({file_size/1024/1024:.1f}MB)"
+                            if file_size else f"📥 Начинаем скачивание {filename}"
+                        )
+                        if progress_callback:
+                            downloaded: str = await asyncio.wait_for(
+                                client.download_media(
+                                    message, file_name=temp_path, progress=filtered_progress
+                                ),
+                                timeout=timeout
+                            )
+                        else:
+                            downloaded = await asyncio.wait_for(
+                                client.download_media(message, file_name=temp_path),
+                                timeout=timeout
+                            )
+                    break
+                except FloodWait as e:
+                    if os.path.exists(temp_path):
+                        try:
+                            os.unlink(temp_path)
+                        except OSError:
+                            logger.warning("Не удалось удалить частичный файл после FloodWait: %s", temp_path)
+                    wait_time = max(1, float(e.value) + 1)
+                    logger.warning(
+                        f"🌊 FloodWait скачивания {filename}: ждём полные {wait_time:.0f}с"
                     )
-                else:
-                    downloaded = await asyncio.wait_for(client.download_media(message, file_name=full_path),
-                                                        timeout=timeout)
+                    await asyncio.sleep(wait_time)
             
             if downloaded and os.path.exists(downloaded):
                 final_size: int = os.path.getsize(downloaded)
@@ -945,17 +1234,33 @@ class TelegramDownloader:
                                           chat_folder=chat_folder, topic_folder=topic_folder, relative_path=relative_path,
                                           error=f"Size mismatch: {final_size} vs {file_size}",
                                           duration_sec=time.time()-start_time)
+                # Publish only a fully downloaded and size-verified file.
+                os.replace(downloaded, full_path)
                 self.stats['successful_downloads'] += 1
                 self.stats['total_bytes'] += final_size
                 logger.info(f"✅ Скачан {filename} ({final_size/1024/1024:.1f}MB)")
-                return DownloadResult(success=True, local_path=downloaded, filename=filename, file_type=file_type,
+                return DownloadResult(success=True, local_path=full_path, filename=filename, file_type=file_type,
                                       chat_id=message.chat.id, message_id=message.id, topic_id=topic_id,
                                       topic_name=topic_name, file_size=final_size, already_existed=False,
                                       from_cache=False, chat_folder=chat_folder, topic_folder=topic_folder,
                                       relative_path=relative_path, duration_sec=time.time()-start_time)
             else:
                 raise Exception("Download failed")
+        except asyncio.CancelledError:
+            if os.path.exists(temp_path):
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
+            raise
         except Exception as e:
+            # Any file left after a failed download is untrusted, including
+            # messages whose Telegram metadata did not include a file size.
+            if os.path.exists(temp_path):
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    logger.warning("Не удалось удалить неполный файл после ошибки: %s", temp_path)
             self.stats['failed_downloads'] += 1
             logger.error(f"❌ Ошибка скачивания {filename}: {e}")
             return DownloadResult(success=False, local_path="", filename=filename, file_type=file_type,

@@ -9,6 +9,9 @@
 <body>
 {% include "_nav.html" %}
 <div class="container">
+    {% if request.args.get('msg') %}
+    <div class="error">{{ request.args.get('msg') }}</div>
+    {% endif %}
     {% if request.args.get('scanning') == '1' %}<p>🔄 Идёт сканирование... Страница обновляется автоматически.</p>{% endif %}
 <h1>💬 Управление чатами</h1>
 <div class="section">
@@ -37,10 +40,12 @@
         <span class="tag tag-blue">📂 Тем: {{ chat.topics_count }}</span>
     </p>
     <div>
-        <div style="display:flex;gap:8px;margin-top:8px"><a href="{{ url_for('backup.chat_detail', chat_id=chat.id) }}" class="btn btn-blue">📂 Управление</a>
-        <form method="POST" action="{{ url_for('backup.delete_chat', chat_id=chat.id) }}" onsubmit="return confirm('Удалить чат?')">
-            <button class="btn btn-red">❌ Удалить</button></div>
-        </form>
+        <div class="flex chat-actions" style="margin-top:8px">
+            <a href="{{ url_for('backup.chat_detail', chat_id=chat.id) }}" class="btn btn-blue">📂 Управление</a>
+            <form method="POST" action="{{ url_for('backup.delete_chat', chat_id=chat.id) }}" onsubmit="return confirm('Удалить чат из списка? История и очередь будут удалены. Файлы на Яндекс.Диске и в папке загрузок останутся.')">
+                <button type="submit" class="btn btn-red">❌ Удалить</button>
+            </form>
+        </div>
     </div>
     {% if chat.scan and not chat.scan.completed %}
     <div>
@@ -50,7 +55,7 @@
             <span>📁 Всего: <strong>{{ chat.stats.total or 0 }}</strong></span>
             <span>✅ Загружено: <strong>{{ chat.stats.uploaded or 0 }}</strong></span>
         </div>
-        <div><div></div></div>
+        <div class="progress-bar"><div class="progress-fill download" style="width:{{ chat.scan.percent }}%"></div></div>
         <span>{{ "%.0f"|format(chat.scan.percent) }}%</span>
     </div>
     {% endif %}

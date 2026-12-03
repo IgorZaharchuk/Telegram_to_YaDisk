@@ -1,16 +1,21 @@
 # ========== ОСНОВНЫЕ ЗАВИСИМОСТИ ==========
-pyrogram>=2.0.106
-TgCrypto>=1.2.5
-yadisk[async-defaults]>=3.4.0
-Pillow>=10.2.0
-python-dotenv>=1.0.0
+pyrogram>=2.0.106,<3
+TgCrypto>=1.2.5,<2
+yadisk[async-defaults]>=3.4.0,<4
+Pillow>=10.2.0,<13
+python-dotenv>=1.0.0,<2
 
 # ========== TELEGRAM BOT ==========
-python-telegram-bot>=20.0
+python-telegram-bot==22.8
 
 # ========== БАЗА ДАННЫХ ==========
-aiosqlite>=0.19.0
+aiosqlite>=0.19.0,<1
 
 # ========== МОНИТОРИНГ И ОГРАНИЧЕНИЯ ==========
-psutil>=5.9.0
-aiolimiter>=1.1.0
+psutil>=5.9.0,<8
+aiolimiter>=1.1.0,<2
+
+# ========== ВЕБ-ПАНЕЛЬ ==========
+Flask>=3.0,<4
+gunicorn>=26,<27
+requests>=2.31,<3

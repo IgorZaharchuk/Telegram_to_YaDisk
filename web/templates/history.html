@@ -11,9 +11,9 @@
     <div>
     <div><div class="page-header"><h1>📜 История операций</h1>
     {% if total_pages > 1 %}
-    <span style="display:inline-flex;align-items:center;background:#0984e3;border-radius:4px;overflow:hidden">
-    {% if page > 1 %}<a href="?page={{ page-1 }}" style="color:#fff;padding:4px 12px;text-decoration:none;font-weight:700">◀</a>{% endif %}
-    <span style="color:#fff;padding:4px 12px;border-left:1px solid rgba(255,255,255,.3);border-right:1px solid rgba(255,255,255,.3);font-weight:700">{{ page }}/{{ total_pages }}</span>
+    <span class="pag-block">
+    {% if page > 1 %}<a href="?page={{ page-1 }}" >◀</a>{% endif %}
+    <span class="pag-num">{{ page }}/{{ total_pages }}</span>
     {% if page < total_pages %}<a href="?page={{ page+1 }}" style="color:#fff;padding:4px 12px;text-decoration:none;font-weight:700">▶</a>{% endif %}
     </span>
     {% endif %}

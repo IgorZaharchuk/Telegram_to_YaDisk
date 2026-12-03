@@ -23,7 +23,7 @@
 
 ## 📦 ТРЕБОВАНИЯ
 
-- Python 3.8+
+- Python 3.10+ (для `python-telegram-bot 22.8`)
 - FFmpeg (для сжатия видео)
 - cpulimit (опционально, для ограничения CPU при сжатии)
 - libheif-examples (для конвертации HEIC)
@@ -77,7 +77,7 @@ chmod +x util/install.sh
 Режим 2: Установка в текущую папку
 
 · Использует существующие файлы в текущей директории
-· Требует наличия requirements.txt и .env.example
+· Требует наличия requirements.txt и env.example
 
 Режим 3: Настройка systemd сервиса
 
@@ -146,7 +146,7 @@ python util/pyro_session_maker.py
 · API_HASH — из предыдущего шага
 · Номер телефона в формате +7XXXXXXXXXX
 
-После ввода кода подтверждения вы получите длинную строку — это ваша STRING_SESSION.
+После ввода кода подтверждения вы получите длинную строку — это ваша STRING_SESSION. Если согласитесь сохранить её в файл, скрипт запишет секрет в `sessions/telegram_string_session.txt`; каталог будет иметь права 700, файл — 600. Не публикуйте эту строку и не добавляйте её в Git.
 
 Яндекс.Диск Token
 
@@ -211,17 +211,19 @@ Telegram_to_YaDisk/
 ├── compressor.py           # Сжатие фото и видео
 ├── queue_system.py         # Система очередей с воркерами
 ├── database.py             # Работа с SQLite (все данные)
+├── process_control.py      # PID ownership и межпроцессная блокировка
+├── file_cleanup.py         # Общая безопасная очистка временных файлов
 ├── telegram_bot.py         # Telegram бот для управления
 ├── run_bot.sh              # Скрипт безопасного запуска бота
 ├── backup.db               # База данных SQLite (создаётся)
-├── backup.pid              # PID-файл запущенного процесса
+├── backup.pid              # PID + идентификатор процесса
+├── backup.lock             # Блокировка backup/scan
 ├── util/
 │   ├── install.sh          # Универсальный скрипт установки
 │   ├── pyro_session_maker.py # Создание STRING_SESSION
 │   ├── check_project.py    # Проверка проекта
-│   └── telegram-bot.service # Шаблон systemd сервиса
 ├── requirements.txt        # Python зависимости
-├── .env.example            # Шаблон переменных окружения
+├── env.example            # Шаблон переменных окружения
 ├── .env                    # Конфигурация (создаётся)
 ├── downloads/              # Временные файлы (создаётся)
 ├── logs/                   # Логи (создаётся)
@@ -249,10 +251,10 @@ Telegram_to_YaDisk/
 ### Установка
 
 ```bash
-# Автоматически: chmod +x util/setup_web.sh && ./util/setup_web.sh
-# Или вручную:
-pip install flask gunicorn python-dotenv requests
-gunicorn -w 2 -b 127.0.0.1:5000 web.server:app --timeout 10
+# Безопасная установка зависимостей (не меняет Nginx/SSL):
+chmod +x util/setup_web.sh && ./util/setup_web.sh
+# Запуск панели:
+venv/bin/gunicorn -w 1 -b 127.0.0.1:5000 web.server:app --timeout 30
 ```
 
 Nginx
@@ -395,7 +397,7 @@ location /backup {
 
 · Настраиваются в боте: Настройки → Окна работы
 · Можно задать несколько временных интервалов (например, 02:00–06:00)
-· При выходе из окна бэкап получает 5 минут на завершение текущего файла, затем останавливается
+· При выходе из окна бэкапу даётся до 5 минут на штатное завершение; если процесс не завершился, отправляется SIGKILL
 
 📊 МОНИТОРИНГ
 
@@ -477,13 +479,14 @@ sqlite3 backup.db "SELECT status, COUNT(*) FROM queue_items GROUP BY status;"
 
 Процессы ffmpeg не завершаются
 
-```bash
-# Принудительно убить все процессы ffmpeg
-pkill -9 -f ffmpeg
-pkill -9 -f cpulimit
+Останавливайте только экземпляр приложения, чтобы не завершить посторонние процессы:
 
-# Или через бота: Админ-панель → Завершить main.py
+```bash
+sudo systemctl stop tg2ya-bot
+# При ручном запуске используйте штатную кнопку остановки в боте
 ```
+
+Компрессор отслеживает собственные процессы и завершает только их process group. Не используйте глобальные `pkill -f ffmpeg` или `pkill -f cpulimit` на сервере с другими задачами.
 
 Бот не отвечает
 
@@ -495,7 +498,6 @@ sudo systemctl status tg2ya-bot
 sudo journalctl -u tg2ya-bot -f
 
 # Перезапустите бота
-pkill -f telegram_bot.py
 ./run_bot.sh
 ```
 
@@ -505,7 +507,7 @@ pkill -f telegram_bot.py
 
 ```bash
 # Скопировать шаблон
-sudo cp util/telegram-bot.service /etc/systemd/system/tg2ya-bot.service
+# Сервис создаётся установщиком через режим 1/2 → настройка systemd
 
 # Перезагрузить systemd
 sudo systemctl daemon-reload

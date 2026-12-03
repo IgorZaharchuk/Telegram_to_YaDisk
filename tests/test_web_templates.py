@@ -1,0 +1,102 @@
+import re
+import unittest
+from html.parser import HTMLParser
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader
+from unittest.mock import patch
+
+from web.server import _build_topic_disk_path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATE_DIR = ROOT / "web" / "templates"
+STRICT_TAGS = {"div", "form", "table", "thead", "tbody", "tr", "td", "th", "button"}
+
+
+class StructureParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.errors = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in STRICT_TAGS:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag not in STRICT_TAGS:
+            return
+        if not self.stack:
+            self.errors.append(f"Unexpected closing tag </{tag}>")
+            return
+        current = self.stack.pop()
+        if current != tag:
+            self.errors.append(f"Expected </{current}> but found </{tag}>")
+
+    def close(self):
+        super().close()
+        if self.stack:
+            self.errors.append("Unclosed tags: " + ", ".join(self.stack))
+
+
+class WebTemplateTests(unittest.TestCase):
+    def test_general_chat_name_is_preserved_in_yandex_path(self):
+        self.assertEqual(_build_topic_disk_path("general", "general"), "/tg_backup/general")
+        self.assertEqual(_build_topic_disk_path("Chat", "general"), "/tg_backup/Chat")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.environment = Environment(loader=FileSystemLoader(str(TEMPLATE_DIR)))
+
+    def test_all_templates_compile(self):
+        for template_path in sorted(TEMPLATE_DIR.glob("*.html")):
+            with self.subTest(template=template_path.name):
+                self.environment.get_template(template_path.name)
+
+    def test_template_structure_is_balanced(self):
+        for template_path in sorted(TEMPLATE_DIR.glob("*.html")):
+            with self.subTest(template=template_path.name):
+                parser = StructureParser()
+                parser.feed(template_path.read_text(encoding="utf-8"))
+                parser.close()
+                self.assertEqual(parser.errors, [], "\n".join(parser.errors))
+
+    def test_topic_file_paths_use_safe_json_serialization(self):
+        source = (TEMPLATE_DIR / "topic_files.html").read_text(encoding="utf-8")
+        self.assertIn("disk_paths|tojson", source)
+        self.assertIn("data-disk-path", source)
+        self.assertIn("f.remote_filename or f.filename", source)
+        self.assertIn("JSON.stringify(diskPaths)", source)
+        self.assertNotIn('var fp=[{% for f in files %}', source)
+
+    def test_dashboard_updates_dynamic_sections_without_reload(self):
+        source = (TEMPLATE_DIR / "dashboard.html").read_text(encoding="utf-8")
+        self.assertIn("renderActive(data.active)", source)
+        self.assertIn("renderScan(data.scan_progress)", source)
+        self.assertIn("renderChatStats(data.chat_stats)", source)
+        self.assertNotIn("location.reload", source)
+
+    def test_topic_preview_uses_upload_path_sanitization(self):
+        with patch("web.server.YA_BASE_PATH", "/tg_backup"):
+            self.assertEqual(
+                _build_topic_disk_path("Chat/Name", "Topic:One"),
+                "/tg_backup/Chat_Name/Topic_One"
+            )
+            self.assertEqual(
+                _build_topic_disk_path("Chat", "general"),
+                "/tg_backup/Chat"
+            )
+
+    def test_stylesheet_references_resolve(self):
+        for template_path in sorted(TEMPLATE_DIR.glob("*.html")):
+            source = template_path.read_text(encoding="utf-8")
+            for href in re.findall(r'<link[^>]+href=["\']([^"\']+\.css)["\']', source):
+                if href.startswith("/backup/static/"):
+                    stylesheet = TEMPLATE_DIR / "static" / href.rsplit("/", 1)[-1]
+                    with self.subTest(template=template_path.name, stylesheet=href):
+                        self.assertTrue(stylesheet.is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

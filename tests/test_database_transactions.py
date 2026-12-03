@@ -1,0 +1,720 @@
+import asyncio
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import aiosqlite
+import database
+
+from database import DatabaseManager
+
+
+class FakeConnection:
+    def __init__(self, fail_begin=False, fail_commit=False):
+        self.fail_begin = fail_begin
+        self.fail_commit = fail_commit
+        self.calls = []
+
+    async def execute(self, sql, params=()):
+        self.calls.append(sql)
+        if sql == "BEGIN IMMEDIATE" and self.fail_begin:
+            raise sqlite3.OperationalError("cannot start a transaction within a transaction")
+        return None
+
+    async def commit(self):
+        self.calls.append("COMMIT")
+        if self.fail_commit:
+            raise sqlite3.OperationalError("disk I/O error")
+
+    async def rollback(self):
+        self.calls.append("ROLLBACK")
+
+
+class ScheduleTimeValidationTests(unittest.TestCase):
+    def test_valid_single_digit_hour_is_supported(self):
+        self.assertEqual(DatabaseManager._time_to_minutes("9:05"), 545)
+
+    def test_out_of_range_or_malformed_time_is_rejected(self):
+        for value in ("24:00", "12:60", "abc", "12", "1:2:3"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    DatabaseManager._time_to_minutes(value)
+
+
+class FileErrorResetQueueConsistencyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chat_and_topic_error_reset_remove_terminal_queue_rows(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE files (
+                chat_id INTEGER, topic_id INTEGER, message_id INTEGER,
+                state INTEGER, attempts INTEGER, last_error TEXT
+            );
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, chat_id INTEGER, topic_id INTEGER,
+                status TEXT
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
+            CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, errors INTEGER);
+            INSERT INTO files VALUES
+                (10, 1, 101, 4, 3, 'topic error'),
+                (10, 1, 102, 4, 4, 'topic error 2'),
+                (10, 2, 201, 4, 5, 'chat error'),
+                (20, 1, 301, 4, 2, 'other chat error');
+            INSERT INTO queue_items VALUES
+                ('10:101', 10, 1, 'failed'),
+                ('10:102', 10, 1, 'failed'),
+                ('10:201', 10, 2, 'failed'),
+                ('20:301', 20, 1, 'failed'),
+                ('10:999', 10, 9, 'pending_check');
+            INSERT INTO queue_retry VALUES
+                ('10:101'), ('10:102'), ('10:201'), ('20:301');
+            INSERT INTO active_progress VALUES
+                ('10:101'), ('10:102'), ('10:201'), ('20:301');
+            INSERT INTO chat_stats VALUES (10, 3), (20, 1);
+        """)
+        await connection.commit()
+        manager = DatabaseManager.__new__(DatabaseManager)
+        manager._write_lock = asyncio.Lock()
+        manager.get_connection = AsyncMock(return_value=connection)
+        try:
+            self.assertEqual(await manager.reset_topic_errors(10, 1), 2)
+            cursor = await connection.execute(
+                "SELECT message_id, state, attempts, last_error FROM files "
+                "WHERE chat_id=10 ORDER BY message_id"
+            )
+            self.assertEqual(
+                [(r["message_id"], r["state"], r["attempts"], r["last_error"])
+                 for r in await cursor.fetchall()],
+                [
+                    (101, database.STATE_UNLOADED, 0, None),
+                    (102, database.STATE_UNLOADED, 0, None),
+                    (201, database.STATE_ERROR, 5, "chat error"),
+                ],
+            )
+            cursor = await connection.execute("SELECT key FROM queue_items ORDER BY key")
+            self.assertEqual(
+                [r["key"] for r in await cursor.fetchall()],
+                ["10:201", "10:999", "20:301"],
+            )
+            cursor = await connection.execute("SELECT key FROM queue_retry ORDER BY key")
+            self.assertEqual([r["key"] for r in await cursor.fetchall()],
+                             ["10:201", "20:301"])
+            cursor = await connection.execute("SELECT key FROM active_progress ORDER BY key")
+            self.assertEqual([r["key"] for r in await cursor.fetchall()],
+                             ["10:201", "20:301"])
+            cursor = await connection.execute("SELECT errors FROM chat_stats WHERE chat_id=10")
+            self.assertEqual((await cursor.fetchone())["errors"], 1)
+
+            self.assertEqual(await manager.reset_chat_errors(10), 1)
+            cursor = await connection.execute(
+                "SELECT message_id, state FROM files WHERE chat_id=10 ORDER BY message_id"
+            )
+            self.assertEqual(
+                [(r["message_id"], r["state"]) for r in await cursor.fetchall()],
+                [
+                    (101, database.STATE_UNLOADED),
+                    (102, database.STATE_UNLOADED),
+                    (201, database.STATE_UNLOADED),
+                ],
+            )
+            cursor = await connection.execute("SELECT key FROM queue_items ORDER BY key")
+            self.assertEqual([r["key"] for r in await cursor.fetchall()],
+                             ["10:999", "20:301"])
+            cursor = await connection.execute("SELECT errors FROM chat_stats WHERE chat_id=10")
+            self.assertEqual((await cursor.fetchone())["errors"], 0)
+        finally:
+            await connection.close()
+
+
+class MainProcessStatusTests(unittest.TestCase):
+    def test_status_uses_configured_json_pid_record(self):
+        with patch.dict("os.environ", {"TG2YA_PID_FILE": "/tmp/tg2ya-test.pid"}):
+            with patch(
+                "process_control.get_owned_main_pid", return_value=12345
+            ) as get_owned:
+                self.assertTrue(database._is_main_process_alive())
+        args = get_owned.call_args.args
+        self.assertEqual(args[0], "/tmp/tg2ya-test.pid")
+        self.assertEqual(Path(args[1]).name, "main.py")
+
+    def test_status_reports_missing_or_unowned_process(self):
+        with patch(
+            "process_control.get_owned_main_pid", return_value=None
+        ):
+            self.assertFalse(database._is_main_process_alive())
+
+
+class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unuploaded_excludes_uploaded_but_all_includes_every_file(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE files (
+                chat_id INTEGER, topic_id INTEGER, message_id INTEGER,
+                state INTEGER, md5 TEXT, force_overwrite INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(chat_id, message_id)
+            );
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, status TEXT, attempts INTEGER,
+                last_error TEXT, last_attempt_time REAL, updated_at REAL,
+                local_path TEXT, compressed_path TEXT
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, errors INTEGER);
+            INSERT INTO files (chat_id, topic_id, message_id, state, md5) VALUES
+                (123, 7, 10, 5, NULL),
+                (123, 7, 20, 0, NULL),
+                (123, 7, 30, 4, NULL),
+                (123, 7, 40, 2, 'uploaded-md5'),
+                (123, 7, 50, 3, 'skipped-md5');
+            INSERT INTO queue_items VALUES
+                ('123:30', 'failed', 2, 'error', 1, 1, '/error', ''),
+                ('123:40', 'completed', 1, NULL, 2, 2, '/uploaded', '/compressed'),
+                ('123:50', 'completed', 1, NULL, 3, 3, '/skipped', '/compressed');
+            INSERT INTO queue_retry VALUES ('123:30'), ('123:40'), ('123:50');
+            INSERT INTO chat_stats VALUES (123, 1);
+        """)
+        await connection.commit()
+        manager = DatabaseManager.__new__(DatabaseManager)
+        manager._write_lock = asyncio.Lock()
+        manager.get_connection = AsyncMock(return_value=connection)
+        try:
+            count = await manager.select_unuploaded_files(123, 7)
+            self.assertEqual(count, 3)
+            cursor = await connection.execute(
+                "SELECT message_id, state, md5, force_overwrite FROM files ORDER BY message_id"
+            )
+            rows = await cursor.fetchall()
+            self.assertEqual(
+                [(row["message_id"], row["state"], row["md5"], row["force_overwrite"]) for row in rows],
+                [
+                    (10, database.STATE_SELECTED, None, 0),
+                    (20, database.STATE_SELECTED, None, 0),
+                    (30, database.STATE_SELECTED, None, 0),
+                    (40, database.STATE_UPLOADED, "uploaded-md5", 0),
+                    (50, database.STATE_SKIPPED, "skipped-md5", 0),
+                ],
+            )
+            count = await manager.select_all_files(123, 7)
+            self.assertEqual(count, 2)
+            cursor = await connection.execute(
+                "SELECT message_id, state, md5, force_overwrite FROM files ORDER BY message_id"
+            )
+            rows = await cursor.fetchall()
+            self.assertEqual(
+                [(row["message_id"], row["state"], row["md5"], row["force_overwrite"]) for row in rows],
+                [
+                    (10, database.STATE_SELECTED, None, 0),
+                    (20, database.STATE_SELECTED, None, 0),
+                    (30, database.STATE_SELECTED, None, 0),
+                    (40, database.STATE_SELECTED, None, 1),
+                    (50, database.STATE_SELECTED, None, 1),
+                ],
+            )
+        finally:
+            await connection.close()
+
+
+class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_select_and_deselect_all_topics_are_atomic_and_reset_terminal_files(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE topics (
+                chat_id INTEGER, topic_id INTEGER, is_selected INTEGER,
+                PRIMARY KEY (chat_id, topic_id)
+            );
+            CREATE TABLE files (
+                chat_id INTEGER, topic_id INTEGER, message_id INTEGER,
+                state INTEGER, md5 TEXT, force_overwrite INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (chat_id, message_id)
+            );
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, chat_id INTEGER, topic_id INTEGER,
+                status TEXT, attempts INTEGER, last_error TEXT,
+                last_attempt_time REAL, updated_at REAL,
+                local_path TEXT, compressed_path TEXT
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            INSERT INTO topics VALUES (10, 1, 0), (10, 2, 0);
+            INSERT INTO files VALUES
+                (10, 1, 101, 2, 'uploaded-md5', 0),
+                (10, 1, 102, 3, 'skipped-md5', 0),
+                (10, 2, 201, 5, NULL, 0),
+                (10, 2, 202, 4, NULL, 0),
+                (20, 1, 301, 2, 'other-chat', 0);
+            INSERT INTO queue_items VALUES
+                ('10:101', 10, 1, 'completed', 2, NULL, 1, 1, '/old/101', '/old/101-c'),
+                ('10:102', 10, 1, 'completed', 2, NULL, 1, 1, '/old/102', '/old/102-c'),
+                ('10:201', 10, 2, 'failed', 3, 'error', 2, 2, '', ''),
+                ('10:202', 10, 2, 'failed', 3, 'terminal error', 3, 3, '', ''),
+                ('20:301', 20, 1, 'completed', 1, NULL, 1, 1, '/other', '');
+            INSERT INTO queue_retry VALUES ('10:101'), ('10:102'), ('10:201');
+        """)
+        await connection.commit()
+        manager = object.__new__(DatabaseManager)
+        manager._write_lock = asyncio.Lock()
+        manager.get_connection = AsyncMock(return_value=connection)
+        try:
+            await manager.set_all_topics_selected(10, selected=True)
+            cursor = await connection.execute(
+                "SELECT topic_id, is_selected FROM topics WHERE chat_id=10 ORDER BY topic_id"
+            )
+            self.assertEqual([(r["topic_id"], r["is_selected"]) for r in await cursor.fetchall()],
+                             [(1, 1), (2, 1)])
+            cursor = await connection.execute(
+                "SELECT message_id, state, md5, force_overwrite FROM files WHERE chat_id=10 ORDER BY message_id"
+            )
+            self.assertEqual(
+                [(r["message_id"], r["state"], r["md5"], r["force_overwrite"]) for r in await cursor.fetchall()],
+                [
+                    (101, database.STATE_SELECTED, None, 1),
+                    (102, database.STATE_SELECTED, None, 1),
+                    (201, database.STATE_SELECTED, None, 0),
+                    (202, database.STATE_ERROR, None, 0),
+                ],
+            )
+            cursor = await connection.execute(
+                "SELECT key, status, attempts, local_path, compressed_path FROM queue_items WHERE chat_id=10 ORDER BY key"
+            )
+            rows = await cursor.fetchall()
+            self.assertEqual(
+                [(r["key"], r["status"], r["attempts"], r["local_path"], r["compressed_path"]) for r in rows],
+                [
+                    ("10:101", "pending_check", 0, "", ""),
+                    ("10:102", "pending_check", 0, "", ""),
+                    ("10:201", "pending_check", 0, "", ""),
+                    ("10:202", "failed", 3, "", ""),
+                ],
+            )
+            cursor = await connection.execute("SELECT COUNT(*) FROM queue_retry WHERE key LIKE '10:%'")
+            self.assertEqual((await cursor.fetchone())[0], 0)
+
+            await manager.set_all_topics_selected(10, selected=False)
+            cursor = await connection.execute(
+                "SELECT topic_id, is_selected FROM topics WHERE chat_id=10 ORDER BY topic_id"
+            )
+            self.assertEqual([(r["topic_id"], r["is_selected"]) for r in await cursor.fetchall()],
+                             [(1, 0), (2, 0)])
+            cursor = await connection.execute(
+                "SELECT message_id, state, force_overwrite FROM files WHERE chat_id=10 ORDER BY message_id"
+            )
+            self.assertEqual(
+                [(r["message_id"], r["state"], r["force_overwrite"]) for r in await cursor.fetchall()],
+                [
+                    (101, database.STATE_UNLOADED, 0),
+                    (102, database.STATE_UNLOADED, 0),
+                    (201, database.STATE_UNLOADED, 0),
+                    (202, database.STATE_ERROR, 0),
+                ],
+            )
+            cursor = await connection.execute(
+                "SELECT state FROM files WHERE chat_id=20 AND message_id=301"
+            )
+            self.assertEqual((await cursor.fetchone())["state"], database.STATE_UPLOADED)
+        finally:
+            await connection.close()
+
+    async def test_select_new_files_uses_single_bulk_transaction(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE files (
+                chat_id INTEGER, topic_id INTEGER, message_id INTEGER,
+                state INTEGER, md5 TEXT, force_overwrite INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(chat_id, message_id)
+            );
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, status TEXT, attempts INTEGER,
+                last_error TEXT, last_attempt_time REAL, updated_at REAL,
+                local_path TEXT, compressed_path TEXT
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, errors INTEGER);
+            INSERT INTO files VALUES (10, 1, 101, 0, NULL, 0), (10, 1, 102, 1, NULL, 0), (10, 1, 103, 2, 'done', 0);
+        """)
+        await connection.commit()
+        manager = object.__new__(DatabaseManager)
+        manager._write_lock = asyncio.Lock()
+        manager.get_connection = AsyncMock(return_value=connection)
+        try:
+            self.assertEqual(await manager.select_new_files(10, 1), 1)
+            cursor = await connection.execute("SELECT message_id, state FROM files ORDER BY message_id")
+            self.assertEqual([(r["message_id"], r["state"]) for r in await cursor.fetchall()],
+                             [(101, database.STATE_SELECTED), (102, database.STATE_SELECTED), (103, database.STATE_UPLOADED)])
+        finally:
+            await connection.close()
+
+
+class DatabaseMigrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_v4_database_migrates_remote_overwrite_columns(self):
+        connection = await aiosqlite.connect(":memory:")
+        try:
+            connection.row_factory = aiosqlite.Row
+            await connection.execute(
+                "CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT, updated_at REAL)"
+            )
+            await connection.execute(
+                """CREATE TABLE files (
+                    chat_id INTEGER, topic_id INTEGER, message_id INTEGER,
+                    filename TEXT, file_type TEXT, size INTEGER, state INTEGER,
+                    attempts INTEGER, last_error TEXT, file_id TEXT, dc_id INTEGER,
+                    timestamp REAL, md5 TEXT, PRIMARY KEY(chat_id, message_id)
+                )"""
+            )
+            await connection.execute(
+                "INSERT INTO app_state (key, value, updated_at) VALUES ('schema_version', '4', 0)"
+            )
+            await connection.commit()
+
+            manager = object.__new__(DatabaseManager)
+            manager._db = connection
+            await manager._migrate_schema()
+
+            cursor = await connection.execute("PRAGMA table_info(files)")
+            columns = {row["name"] for row in await cursor.fetchall()}
+            version = await connection.execute(
+                "SELECT value FROM app_state WHERE key='schema_version'"
+            )
+            version_row = await version.fetchone()
+
+            self.assertIn("remote_filename", columns)
+            self.assertIn("remote_dir", columns)
+            self.assertIn("force_overwrite", columns)
+            self.assertEqual(json.loads(version_row["value"]), database.SCHEMA_VERSION)
+        finally:
+            await connection.close()
+
+
+class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
+    def make_manager(self, connection):
+        manager = DatabaseManager.__new__(DatabaseManager)
+        manager._write_lock = asyncio.Lock()
+        manager.get_connection = AsyncMock(return_value=connection)
+        return manager
+
+    async def test_deselection_guard_is_atomic_and_respects_worker_ownership(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE files (chat_id INTEGER, message_id INTEGER, state INTEGER);
+            CREATE TABLE queue_items (key TEXT PRIMARY KEY);
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY, worker_id TEXT);
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
+            INSERT INTO files VALUES (10, 101, 1);
+            INSERT INTO files VALUES (10, 102, 5);
+            INSERT INTO queue_items VALUES ('10:101');
+            INSERT INTO queue_items VALUES ('10:102');
+            INSERT INTO queue_processing VALUES ('10:101', 'worker-a');
+            INSERT INTO queue_processing VALUES ('10:102', 'worker-b');
+            INSERT INTO queue_retry VALUES ('10:101');
+            INSERT INTO active_progress VALUES ('10:101');
+        """)
+        manager = self.make_manager(connection)
+
+        try:
+            # A selected file remains queued, even if this worker calls the guard.
+            self.assertFalse(await manager.discard_queue_item_if_unselected(
+                10, 101, "10:101", "worker-a"
+            ))
+            self.assertTrue(await manager.discard_queue_item_if_unselected(
+                10, 101, "10:101", "worker-b"
+            ))
+            cursor = await connection.execute(
+                "SELECT COUNT(*) FROM queue_items WHERE key='10:101'"
+            )
+            self.assertEqual((await cursor.fetchone())[0], 1)
+            # A deselected file is not deleted by a worker that lost ownership.
+            self.assertTrue(await manager.discard_queue_item_if_unselected(
+                10, 102, "10:102", "worker-a"
+            ))
+            cursor = await connection.execute(
+                "SELECT COUNT(*) FROM queue_items WHERE key='10:102'"
+            )
+            self.assertEqual((await cursor.fetchone())[0], 1)
+
+            # The current owner atomically removes the deselected task and auxiliaries.
+            self.assertTrue(await manager.discard_queue_item_if_unselected(
+                10, 102, "10:102", "worker-b"
+            ))
+            for table in ("queue_items", "queue_processing"):
+                cursor = await connection.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE key='10:102'"
+                )
+                self.assertEqual((await cursor.fetchone())[0], 0)
+            for table in ("queue_retry", "active_progress"):
+                cursor = await connection.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE key='10:101'"
+                )
+                self.assertEqual((await cursor.fetchone())[0], 1)
+        finally:
+            await connection.close()
+
+    async def test_begin_failure_is_not_silently_ignored(self):
+        connection = FakeConnection(fail_begin=True)
+        manager = self.make_manager(connection)
+        operation = AsyncMock()
+
+        with self.assertRaisesRegex(sqlite3.OperationalError, "within a transaction"):
+            await manager._with_transaction(operation)
+
+        operation.assert_not_awaited()
+        self.assertNotIn("COMMIT", connection.calls)
+
+    async def test_reselecting_uploaded_or_skipped_file_resets_queue_and_cache(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE files (
+                chat_id INTEGER, message_id INTEGER, state INTEGER, md5 TEXT,
+                force_overwrite INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (chat_id, message_id)
+            );
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, status TEXT, attempts INTEGER,
+                last_error TEXT, last_attempt_time REAL,
+                local_path TEXT, compressed_path TEXT, updated_at REAL
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            INSERT INTO files (chat_id, message_id, state, md5) VALUES (10, 101, 2, 'uploaded-md5');
+            INSERT INTO files (chat_id, message_id, state, md5) VALUES (10, 102, 3, 'skipped-md5');
+            INSERT INTO queue_items VALUES
+                ('10:101', 'completed', 2, NULL, 123, '/tmp/old-101', '/tmp/old-101-c', 123),
+                ('10:102', 'completed', 1, NULL, 123, '/tmp/old-102', '/tmp/old-102-c', 123);
+            INSERT INTO queue_retry VALUES ('10:101');
+            INSERT INTO queue_retry VALUES ('10:102');
+        """)
+        manager = self.make_manager(connection)
+
+        try:
+            self.assertEqual(await manager.toggle_file_selected(10, 1, 101), database.STATE_SELECTED)
+            self.assertEqual(await manager.toggle_file_selected(10, 1, 102), database.STATE_SELECTED)
+
+            cursor = await connection.execute(
+                "SELECT message_id, state, md5, force_overwrite FROM files ORDER BY message_id"
+            )
+            self.assertEqual(
+                [tuple(row) for row in await cursor.fetchall()],
+                [
+                    (101, database.STATE_SELECTED, None, 1),
+                    (102, database.STATE_SELECTED, None, 1),
+                ],
+            )
+            cursor = await connection.execute(
+                "SELECT key, status, attempts, last_error, local_path, compressed_path "
+                "FROM queue_items ORDER BY key"
+            )
+            self.assertEqual(
+                [tuple(row) for row in await cursor.fetchall()],
+                [
+                    ('10:101', database.STATUS_PENDING_CHECK, 0, None, '', ''),
+                    ('10:102', database.STATUS_PENDING_CHECK, 0, None, '', ''),
+                ],
+            )
+            cursor = await connection.execute("SELECT COUNT(*) FROM queue_retry")
+            self.assertEqual((await cursor.fetchone())[0], 0)
+        finally:
+            await connection.close()
+
+    async def test_remaining_files_ignores_individually_deselected_files(self):
+        connection = await aiosqlite.connect(":memory:")
+        await connection.executescript("""
+            CREATE TABLE topics (
+                chat_id INTEGER, topic_id INTEGER, is_selected INTEGER,
+                PRIMARY KEY (chat_id, topic_id)
+            );
+            CREATE TABLE files (
+                chat_id INTEGER, topic_id INTEGER, message_id INTEGER, state INTEGER
+            );
+            INSERT INTO topics VALUES (10, 1, 1);
+            INSERT INTO files VALUES (10, 1, 101, 5);
+            INSERT INTO files VALUES (10, 1, 102, 0);
+        """)
+        manager = DatabaseManager.__new__(DatabaseManager)
+
+        async def execute(sql, params=()):
+            return await connection.execute(sql, params)
+
+        manager.execute = execute
+        try:
+            # UNLOADED and NEW files are not queued by _add_selected_files_batch.
+            self.assertFalse(await manager.has_selected_files_remaining([10]))
+            self.assertFalse(await manager.has_selected_files_remaining())
+
+            await connection.execute(
+                "UPDATE files SET state = ? WHERE message_id = 102",
+                (database.STATE_SELECTED,),
+            )
+            await connection.commit()
+            self.assertTrue(await manager.has_selected_files_remaining([10]))
+            self.assertTrue(await manager.has_selected_files_remaining())
+
+            # Once the user deselects the only remaining file, the session can finish.
+            await connection.execute(
+                "UPDATE files SET state = ? WHERE message_id = 102",
+                (database.STATE_UNLOADED,),
+            )
+            await connection.commit()
+            self.assertFalse(await manager.has_selected_files_remaining([10]))
+        finally:
+            await connection.close()
+
+    async def test_commit_failure_rolls_back_and_propagates(self):
+        connection = FakeConnection(fail_commit=True)
+        manager = self.make_manager(connection)
+        operation = AsyncMock(return_value="written")
+
+        with self.assertRaisesRegex(sqlite3.OperationalError, "disk I/O"):
+            await manager._with_transaction(operation)
+
+        operation.assert_awaited_once()
+        self.assertIn("ROLLBACK", connection.calls)
+
+    async def test_cancellation_rolls_back_transaction(self):
+        connection = FakeConnection()
+        manager = self.make_manager(connection)
+
+        async def cancel_operation(_connection):
+            raise asyncio.CancelledError()
+
+        with self.assertRaises(asyncio.CancelledError):
+            await manager._with_transaction(cancel_operation)
+
+        self.assertIn("ROLLBACK", connection.calls)
+
+    async def test_chat_ids_refresh_after_external_web_panel_change(self):
+        class Cursor:
+            async def fetchone(self):
+                return {"value": json.dumps([101, 202])}
+
+        manager = DatabaseManager.__new__(DatabaseManager)
+        manager._loaded = True
+        manager._cache = {"chat_ids": [1, 2]}
+        manager.execute = AsyncMock(return_value=Cursor())
+        manager._save_key = AsyncMock()
+
+        chat_ids = await manager.get_chat_ids()
+
+        self.assertEqual(chat_ids, [101, 202])
+        self.assertEqual(manager._cache["chat_ids"], [101, 202])
+
+    async def test_windows_refresh_after_external_web_panel_change(self):
+        class Cursor:
+            async def fetchone(self):
+                return {"value": json.dumps([{"start": "10:00", "end": "18:00"}])}
+
+        manager = DatabaseManager.__new__(DatabaseManager)
+        manager._loaded = True
+        manager._cache = {"windows": [{"start": "01:00", "end": "02:00"}]}
+        manager.execute = AsyncMock(return_value=Cursor())
+
+        windows = await manager.get_windows()
+
+        self.assertEqual(windows, [{"start": "10:00", "end": "18:00"}])
+        self.assertEqual(manager._cache["windows"], windows)
+
+    async def test_bot_status_refreshes_settings_changed_by_web_panel(self):
+        # Bypass DatabaseManager.__new__ so this test cannot mutate the shared singleton.
+        manager = object.__new__(DatabaseManager)
+        manager._cache = {
+            "chat_ids": [1],
+            "windows": [{"start": "01:00", "end": "02:00"}],
+            "auto_backup_enabled": False,
+        }
+        manager.ensure_loaded = AsyncMock()
+        manager.get_all_stats = AsyncMock(return_value={
+            "total_files": 0, "uploaded": 0, "skipped_files": 0,
+            "new_files": 0, "unloaded_files": 0, "error_files": 0,
+        })
+        manager.get_chat_stats = AsyncMock(return_value={})
+        manager.get_stage_stats = AsyncMock(return_value={})
+        manager.get_error_counts = AsyncMock(return_value=(0, 0))
+        manager.count_pending = AsyncMock(return_value=0)
+        manager.get_queue_counts = AsyncMock(return_value={})
+        manager.get_active_items = AsyncMock(return_value=[])
+        manager.get_app_state = AsyncMock(side_effect=lambda key, default=None: {
+            "selected_snapshot": 0,
+            "session_stats": {},
+            "start_time": 123,
+        }.get(key, default))
+        manager.get_chat_ids = AsyncMock(return_value=[101, 202])
+        manager.get_windows = AsyncMock(return_value=[{"start": "10:00", "end": "18:00"}])
+        manager.is_auto_enabled = AsyncMock(return_value=True)
+        manager.get_chat_name = AsyncMock(return_value="Chat")
+        manager.get_chat_topics_status = AsyncMock(return_value=[])
+
+        with patch("database._is_main_process_alive", return_value=False):
+            status = await manager.generate_bot_status()
+
+        self.assertEqual(status["chat_ids"], [101, 202])
+        self.assertEqual(status["windows"], [{"start": "10:00", "end": "18:00"}])
+        self.assertTrue(status["auto_enabled"])
+
+    async def test_concurrent_settings_mutations_do_not_overwrite_each_other(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = str(Path(directory) / "settings.db")
+            initial = await aiosqlite.connect(db_path)
+            await initial.execute(
+                "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, updated_at REAL)"
+            )
+            await initial.executemany(
+                "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, 0)",
+                [
+                    ("chat_ids", json.dumps([1, 2])),
+                    ("windows", json.dumps([
+                        {"start": "09:00", "end": "10:00"},
+                        {"start": "11:00", "end": "12:00"},
+                    ])),
+                ],
+            )
+            await initial.commit()
+            await initial.close()
+
+            async def make_manager():
+                connection = await aiosqlite.connect(db_path, timeout=5)
+                connection.row_factory = aiosqlite.Row
+                await connection.execute("PRAGMA busy_timeout=5000")
+                manager = object.__new__(DatabaseManager)
+                manager._write_lock = asyncio.Lock()
+                manager._cache = {}
+                manager.ensure_loaded = AsyncMock()
+                manager.get_connection = AsyncMock(return_value=connection)
+                return manager, connection
+
+            first, first_connection = await make_manager()
+            second, second_connection = await make_manager()
+            try:
+                await asyncio.gather(
+                    first.remove_chat_id(1),
+                    second.add_chat_id(3),
+                    first.remove_window(0),
+                    second.add_window("13:00", "14:00"),
+                )
+
+                verify = await aiosqlite.connect(db_path)
+                try:
+                    cursor = await verify.execute(
+                        "SELECT key, value FROM settings WHERE key IN ('chat_ids', 'windows')"
+                    )
+                    values = {row[0]: json.loads(row[1]) for row in await cursor.fetchall()}
+                finally:
+                    await verify.close()
+
+                self.assertEqual(values["chat_ids"], [2, 3])
+                self.assertEqual(values["windows"], [
+                    {"start": "11:00", "end": "12:00"},
+                    {"start": "13:00", "end": "14:00"},
+                ])
+            finally:
+                await first_connection.close()
+                await second_connection.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
