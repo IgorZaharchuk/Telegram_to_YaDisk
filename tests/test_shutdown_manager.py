@@ -25,6 +25,34 @@ class LogPathTests(unittest.TestCase):
                 self.assertEqual(resolve_log_file(), Path(configured))
 
 
+class StartupPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_database_failure_after_connect_closes_services_and_pid(self):
+        database = SimpleNamespace(
+            get_download_dir=AsyncMock(side_effect=RuntimeError("database unavailable")),
+            close=AsyncMock(),
+        )
+        telegram = SimpleNamespace(disconnect=AsyncMock())
+        yandex = SimpleNamespace(disconnect=AsyncMock())
+        compressor = SimpleNamespace()
+
+        with (
+            patch.object(main_module, "write_pid"),
+            patch.object(main_module, "remove_pid") as remove_pid,
+            patch.object(
+                main_module, "_init_components",
+                new=AsyncMock(return_value=(database, telegram, yandex, compressor)),
+            ),
+            patch.object(main_module, "_connect_services", new=AsyncMock(return_value=True)),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "database unavailable"):
+                await main_module.main_async()
+
+        telegram.disconnect.assert_awaited_once()
+        yandex.disconnect.assert_awaited_once()
+        database.close.assert_awaited_once()
+        remove_pid.assert_called_once_with()
+
+
 class StartupCancellationTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancel_during_yandex_retry_disconnects_telegram(self):
         telegram = SimpleNamespace(
