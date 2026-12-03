@@ -61,10 +61,10 @@ class FileErrorResetQueueConsistencyTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
             CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, errors INTEGER);
             INSERT INTO files VALUES
-                (10, 1, 101, 5, 3, 'topic error'),
-                (10, 1, 102, 5, 4, 'topic error 2'),
-                (10, 2, 201, 5, 5, 'chat error'),
-                (20, 1, 301, 5, 2, 'other chat error');
+                (10, 1, 101, 4, 3, 'topic error'),
+                (10, 1, 102, 4, 4, 'topic error 2'),
+                (10, 2, 201, 4, 5, 'chat error'),
+                (20, 1, 301, 4, 2, 'other chat error');
             INSERT INTO queue_items VALUES
                 ('10:101', 10, 1, 'failed'),
                 ('10:102', 10, 1, 'failed'),
