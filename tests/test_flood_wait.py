@@ -387,6 +387,41 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(flood.handled), 1)
         self.assertEqual(flood.waits, 5)  # cooldown checked before/after limiter and on retry
 
+    async def test_concurrent_retry_after_persistence_keeps_latest_deadline(self):
+        class FakeDB:
+            def __init__(self):
+                self.values = []
+                self.first_write_started = asyncio.Event()
+                self.release_first_write = asyncio.Event()
+
+            async def set_app_state(self, key, value):
+                if not self.values:
+                    self.first_write_started.set()
+                    await self.release_first_write.wait()
+                self.values.append(value)
+
+        db = FakeDB()
+        control = FloodControl()
+        control._loaded = True
+
+        with patch("telegram_bot.get_db", new=AsyncMock(return_value=db)):
+            first = asyncio.create_task(
+                control.handle_retry_after(SimpleNamespace(retry_after=10))
+            )
+            await asyncio.wait_for(db.first_write_started.wait(), timeout=1)
+            second = asyncio.create_task(
+                control.handle_retry_after(SimpleNamespace(retry_after=60))
+            )
+            await asyncio.sleep(0)
+            self.assertFalse(second.done())
+
+            db.release_first_write.set()
+            await asyncio.gather(first, second)
+
+        self.assertEqual(len(db.values), 2)
+        self.assertEqual(db.values[-1], control._wait_until)
+        self.assertGreater(db.values[-1], db.values[0])
+
 
 if __name__ == "__main__":
     unittest.main()

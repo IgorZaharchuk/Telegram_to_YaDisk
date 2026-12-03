@@ -366,12 +366,15 @@ class FloodControl:
             self._wait_until = max(self._wait_until, deadline)
             self._loaded = True
             deadline = self._wait_until
-        try:
-            db = await get_db()
-            await db.set_app_state(self.STATE_KEY, deadline)
-        except Exception as error:
-            # In-memory protection remains active if SQLite is temporarily unavailable.
-            logger.error("Не удалось сохранить Bot API RetryAfter: %s", error)
+            # Keep persistence inside the same critical section. Otherwise two
+            # concurrent RetryAfter handlers can finish their SQLite writes out
+            # of order and persist an older deadline over the newer cooldown.
+            try:
+                db = await get_db()
+                await db.set_app_state(self.STATE_KEY, deadline)
+            except Exception as error:
+                # In-memory protection remains active if SQLite is temporarily unavailable.
+                logger.error("Не удалось сохранить Bot API RetryAfter: %s", error)
         logger.warning(f"🌊 RetryAfter: ждём {wait_seconds:.1f}с")
 
 
