@@ -1722,7 +1722,7 @@ async def handle_force_kill_confirm(uid: int, bot: Any, edit_id: Optional[int] =
         await show_main(uid, bot, edit_id)
         return
     _manual_stop_suppressed = True
-    _launched_this_window = False
+    # Preserve the one-run-per-window latch after stopping.
     _launched_identity = None
     await send_temp_message(bot, uid, "🛑 Отправлен SIGTERM, ожидаю завершения")
     await asyncio.sleep(3)
