@@ -1656,12 +1656,13 @@ async def show_files(uid: int, bot: Any, chat_id: int, topic_id: str, page: int 
 
 async def handle_backup_start(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Запускает процесс бэкапа."""
-    global _launched_this_window, _launched_identity
+    global _launched_this_window, _launched_identity, _manual_stop_suppressed
     if is_backup_running():
         await send_temp_message(bot, uid, "⚠️ Бэкап уже запущен")
         return
     _launched_this_window = False  # ручной запуск — не даём автостопу убить процесс
     _launched_identity = None
+    _manual_stop_suppressed = False
     _schedule_exit_time.clear()
     subprocess.Popen([sys.executable, "main.py"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     await asyncio.sleep(2)
@@ -1672,10 +1673,14 @@ async def handle_backup_start(uid: int, bot: Any, edit_id: Optional[int] = None,
 
 async def handle_backup_stop(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Останавливает процесс бэкапа."""
+    global _launched_this_window, _launched_identity, _manual_stop_suppressed
     try:
         if not signal_owned_main(PID_FILE, Path(__file__).with_name("main.py"), signal.SIGTERM):
             await send_temp_message(bot, uid, "⚠️ Не найден принадлежащий этому проекту процесс main.py")
             return
+        _manual_stop_suppressed = True
+        _launched_this_window = False
+        _launched_identity = None
         await send_temp_message(bot, uid, "🛑 Отправлен сигнал остановки")
         _bot_state.create_background_task(_wait_for_shutdown(uid, bot, edit_id), name=f"backup-shutdown-{uid}")
     except Exception as e:
@@ -1707,6 +1712,7 @@ async def handle_force_kill(uid: int, bot: Any, edit_id: Optional[int] = None, c
 
 async def handle_force_kill_confirm(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Подтверждает принудительное завершение только проверенного main.py."""
+    global _launched_this_window, _launched_identity, _manual_stop_suppressed
     script = Path(__file__).with_name("main.py")
     identity = get_owned_main_identity(PID_FILE, script)
     if identity is None or not signal_owned_main(
@@ -1715,6 +1721,9 @@ async def handle_force_kill_confirm(uid: int, bot: Any, edit_id: Optional[int] =
         await send_temp_message(bot, uid, "⚠️ Процесс main.py уже завершён или не принадлежит проекту")
         await show_main(uid, bot, edit_id)
         return
+    _manual_stop_suppressed = True
+    _launched_this_window = False
+    _launched_identity = None
     await send_temp_message(bot, uid, "🛑 Отправлен SIGTERM, ожидаю завершения")
     await asyncio.sleep(3)
     if signal_owned_main(
@@ -2351,18 +2360,20 @@ class CallbackRouter:
 _schedule_exit_time: Dict[int, float] = {}
 _launched_this_window: bool = False
 _launched_identity: Optional[Tuple[int, float]] = None
+_manual_stop_suppressed: bool = False
 _shutdown: asyncio.Event = asyncio.Event()
 
 
 async def schedule_manager(app: Application) -> None:
     """Менеджер расписания — ТОЛЬКО запуск/остановка main.py, без API запросов."""
-    global _launched_this_window, _launched_identity
+    global _launched_this_window, _launched_identity, _manual_stop_suppressed
     check_interval: int = 60
     while not _shutdown.is_set():
         try:
             db: DatabaseManager = await get_db()
             auto: bool = await db.is_auto_enabled()
             if not auto:
+                _manual_stop_suppressed = False
                 await asyncio.sleep(check_interval)
                 continue
             # should_run_now() defines an empty window list as always-on.
@@ -2370,7 +2381,11 @@ async def schedule_manager(app: Application) -> None:
             should_run: bool = await db.should_run_now()
             
             if should_run:
-                if not is_backup_running() and not _launched_this_window:
+                if (
+                    not _manual_stop_suppressed
+                    and not is_backup_running()
+                    and not _launched_this_window
+                ):
                     logger.info("🕐 Автозапуск бэкапа по расписанию")
                     process = subprocess.Popen(
                         [sys.executable, "main.py"], stdout=subprocess.DEVNULL,
@@ -2386,6 +2401,7 @@ async def schedule_manager(app: Application) -> None:
                     _launched_this_window = True
                     _schedule_exit_time.clear()
             else:
+                _manual_stop_suppressed = False
                 was_launched = _launched_this_window
                 _launched_this_window = False
                 if was_launched:
