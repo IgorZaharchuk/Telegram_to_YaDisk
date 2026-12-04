@@ -273,3 +273,27 @@ pre { max-height: 70vh; }
 @media (min-width: 900px) {
     .container { max-width: 1000px; }
 }
+
+/* The standalone controls page follows the same fluid type scale. */
+.controls-page {
+    font-size: clamp(13px, 1.15vw, 16px);
+    padding: clamp(6px, 1vw, 12px);
+}
+.controls-page .controls-toolbar {
+    flex-wrap: wrap;
+}
+.controls-page .btn {
+    padding: clamp(6px, .7vw, 9px) clamp(9px, 1vw, 14px);
+    font-size: clamp(12px, 1vw, 15px);
+}
+.controls-page .active-filename {
+    font-size: clamp(13px, 1.2vw, 16px);
+    overflow-wrap: anywhere;
+}
+.controls-page .controls-heartbeat,
+.controls-page .active-progress-label {
+    font-size: clamp(11px, .9vw, 13px);
+}
+.controls-page .scan-progress-item {
+    font-size: clamp(11px, .85vw, 12px);
+}
