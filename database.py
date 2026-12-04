@@ -604,25 +604,39 @@ class DatabaseManager:
                             (chat_id, message_id, values[0], values[1], values[2], values[3], info.get("state", STATE_UNLOADED),
                              values[4], values[5], values[6], values[7])
                         )
-                    except sqlite3.IntegrityError:
-                        conflict_cursor = await db_conn.execute(
-                            "SELECT message_id, typeof(message_id) AS message_id_type, topic_id "
-                            "FROM files WHERE chat_id = ? AND message_id = ?",
-                            (chat_id, message_id)
-                        )
-                        conflict_row = await conflict_cursor.fetchone()
+                    except sqlite3.IntegrityError as error:
+                        conflict_row = None
+                        database_list = None
+                        diagnostic_error = None
+                        try:
+                            conflict_cursor = await db_conn.execute(
+                                "SELECT message_id, typeof(message_id) AS message_id_type, topic_id "
+                                "FROM files WHERE chat_id = ? AND message_id = ?",
+                                (chat_id, message_id)
+                            )
+                            conflict_row = await conflict_cursor.fetchone()
+                            database_cursor = await db_conn.execute("PRAGMA database_list")
+                            database_list = [dict(row) for row in await database_cursor.fetchall()]
+                        except Exception as diagnostic_exception:
+                            diagnostic_error = repr(diagnostic_exception)
                         same_text_keys = [
                             {"value": repr(key), "type": type(key).__name__}
                             for key in existing
                             if str(key) == str(message_id)
                         ]
-                        logger.exception(
+                        logger.error(
                             "FILES_INSERT_CONFLICT_DIAGNOSTIC chat_id=%r topic_id=%r "
                             "message_id=%r message_id_type=%s batch_occurrences=%d "
-                            "existing_dict_match=%s same_text_existing_keys=%r db_row=%r",
+                            "existing_dict_match=%s same_text_existing_keys=%r db_row=%r "
+                            "sqlite_errorcode=%r sqlite_errorname=%r database_list=%r "
+                            "connection_id=%r in_transaction=%r diagnostic_error=%r",
                             chat_id, topic_id, message_id, type(message_id).__name__,
                             batch_id_counts[message_id], message_id in existing,
-                            same_text_keys, dict(conflict_row) if conflict_row else None
+                            same_text_keys, dict(conflict_row) if conflict_row else None,
+                            getattr(error, "sqlite_errorcode", None),
+                            getattr(error, "sqlite_errorname", None),
+                            database_list, id(db_conn), db_conn.in_transaction,
+                            diagnostic_error, exc_info=True
                         )
                         raise
                     existing[message_id] = {
