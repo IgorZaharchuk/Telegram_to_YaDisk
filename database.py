@@ -13,6 +13,7 @@ import logging
 import time
 import re
 import signal
+from collections import Counter
 from pathlib import Path
 from typing import Optional, Dict, List, Any, Tuple, Set, Callable, Awaitable
 
@@ -586,6 +587,7 @@ class DatabaseManager:
             topic_row = await cursor.fetchone()
             topic_selected = bool(topic_row and topic_row["is_selected"])
             stale_paths = []
+            batch_id_counts = Counter(int(info["message_id"]) for info in files_info)
             now = time.time()
             for info in files_info:
                 message_id = int(info["message_id"])
@@ -594,13 +596,35 @@ class DatabaseManager:
                           info.get("file_id"), info.get("dc_id"), info.get("timestamp", now),
                           info.get("md5", old.get("md5") if old else None))
                 if old is None:
-                    await db_conn.execute(
-                        """INSERT INTO files (chat_id, topic_id, message_id, filename, file_type, size, state,
-                           attempts, last_error, file_id, dc_id, timestamp, md5)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?)""",
-                        (chat_id, message_id, values[0], values[1], values[2], values[3], info.get("state", STATE_UNLOADED),
-                         values[4], values[5], values[6], values[7])
-                    )
+                    try:
+                        await db_conn.execute(
+                            """INSERT INTO files (chat_id, topic_id, message_id, filename, file_type, size, state,
+                               attempts, last_error, file_id, dc_id, timestamp, md5)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?)""",
+                            (chat_id, message_id, values[0], values[1], values[2], values[3], info.get("state", STATE_UNLOADED),
+                             values[4], values[5], values[6], values[7])
+                        )
+                    except sqlite3.IntegrityError:
+                        conflict_cursor = await db_conn.execute(
+                            "SELECT message_id, typeof(message_id) AS message_id_type, topic_id "
+                            "FROM files WHERE chat_id = ? AND message_id = ?",
+                            (chat_id, message_id)
+                        )
+                        conflict_row = await conflict_cursor.fetchone()
+                        same_text_keys = [
+                            {"value": repr(key), "type": type(key).__name__}
+                            for key in existing
+                            if str(key) == str(message_id)
+                        ]
+                        logger.exception(
+                            "FILES_INSERT_CONFLICT_DIAGNOSTIC chat_id=%r topic_id=%r "
+                            "message_id=%r message_id_type=%s batch_occurrences=%d "
+                            "existing_dict_match=%s same_text_existing_keys=%r db_row=%r",
+                            chat_id, topic_id, message_id, type(message_id).__name__,
+                            batch_id_counts[message_id], message_id in existing,
+                            same_text_keys, dict(conflict_row) if conflict_row else None
+                        )
+                        raise
                     existing[message_id] = {
                         "topic_id": values[0], "filename": values[1],
                         "file_type": values[2], "size": values[3],
