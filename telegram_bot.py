@@ -1679,7 +1679,7 @@ async def handle_backup_stop(uid: int, bot: Any, edit_id: Optional[int] = None, 
             await send_temp_message(bot, uid, "⚠️ Не найден принадлежащий этому проекту процесс main.py")
             return
         _manual_stop_suppressed = True
-        _launched_this_window = False
+        # Preserve the one-run-per-window latch after stopping.
         _launched_identity = None
         await send_temp_message(bot, uid, "🛑 Отправлен сигнал остановки")
         _bot_state.create_background_task(_wait_for_shutdown(uid, bot, edit_id), name=f"backup-shutdown-{uid}")
