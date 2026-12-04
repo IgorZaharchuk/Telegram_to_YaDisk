@@ -601,7 +601,7 @@ class DatabaseManager:
                             """INSERT INTO files (chat_id, topic_id, message_id, filename, file_type, size, state,
                                attempts, last_error, file_id, dc_id, timestamp, md5)
                                VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?)""",
-                            (chat_id, message_id, values[0], values[1], values[2], values[3], info.get("state", STATE_UNLOADED),
+                            (chat_id, values[0], message_id, values[1], values[2], values[3], info.get("state", STATE_UNLOADED),
                              values[4], values[5], values[6], values[7])
                         )
                     except sqlite3.IntegrityError as error:
