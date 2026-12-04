@@ -1660,11 +1660,11 @@ async def handle_backup_start(uid: int, bot: Any, edit_id: Optional[int] = None,
     if is_backup_running():
         await send_temp_message(bot, uid, "⚠️ Бэкап уже запущен")
         return
-    _launched_this_window = False  # ручной запуск — не даём автостопу убить процесс
-    _launched_identity = None
+    _launched_identity = None  # ручной процесс не должен останавливаться планировщиком
     _manual_stop_suppressed = False
     _schedule_exit_time.clear()
     subprocess.Popen([sys.executable, "main.py"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    _launched_this_window = True  # не перезапускать вручную запущенный бэкап в этом окне
     await asyncio.sleep(2)
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, "🚀 Запущен процесс бэкапа")
