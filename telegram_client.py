@@ -120,6 +120,14 @@ class RateLimiter:
         return self.stats.copy()
 
 
+# Pyrogram 2.x calls asyncio.get_event_loop() during import. Python 3.14
+# no longer creates a current loop implicitly, so initialize one before importing it.
+if sys.version_info >= (3, 14):
+    try:
+        asyncio.get_event_loop()
+    except RuntimeError:
+        asyncio.set_event_loop(asyncio.new_event_loop())
+
 from pyrogram import Client
 from pyrogram.raw.functions.channels import GetForumTopics
 from pyrogram.errors import FloodWait, MessageIdInvalid, MessageEmpty
