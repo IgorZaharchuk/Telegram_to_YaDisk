@@ -43,6 +43,21 @@ class HardeningContractTests(unittest.TestCase):
         self.assertIn("should_run: bool = await db.should_run_now()", scheduler)
         self.assertNotIn("if not windows:", scheduler)
 
+    def test_scheduler_window_latch_covers_manual_and_scheduled_runs(self):
+        source = (ROOT / "telegram_bot.py").read_text(encoding="utf-8")
+        manual_start = source[source.index("async def handle_backup_start("):
+                              source.index("async def handle_backup_stop(")]
+        manual_stop = source[source.index("async def handle_backup_stop("):
+                             source.index("async def _wait_for_shutdown(")]
+        force_stop = source[source.index("async def handle_force_kill_confirm("):
+                             source.index("async def handle_clear_queue(")]
+        scheduler = source[source.index("async def schedule_manager("):
+                           source.index("\n\nasync def start(")]
+        self.assertIn("_launched_this_window = True", manual_start)
+        self.assertIn("_launched_this_window = True", scheduler)
+        self.assertNotIn("_launched_this_window = False", manual_stop)
+        self.assertNotIn("_launched_this_window = False", force_stop)
+
     def test_validation_workflow_avoids_duplicate_push_and_pr_runs(self):
         workflow = (ROOT / ".github/workflows/python-validation.yml").read_text(encoding="utf-8")
         lines = workflow.splitlines()
