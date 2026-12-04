@@ -528,7 +528,6 @@ class Compressor:
                 
                 final_path: str = os.path.splitext(file_path)[0] + '_compressed.jpg'
                 if os.path.exists(final_path):
-                    import uuid
                     final_path = f"{os.path.splitext(file_path)[0]}_{uuid.uuid4().hex[:8]}_compressed.jpg"
                 shutil.move(temp_path, final_path)
                 
@@ -711,7 +710,6 @@ class Compressor:
                 
                 final_path: str = os.path.splitext(file_path)[0] + '.jpg'
                 if os.path.exists(final_path):
-                    import uuid
                     final_path = f"{os.path.splitext(file_path)[0]}_{uuid.uuid4().hex[:8]}.jpg"
                 shutil.move(temp_path, final_path)
                 
@@ -875,7 +873,6 @@ class Compressor:
                     
                     final_path: str = os.path.splitext(file_path)[0] + '_compressed.mp4'
                     if os.path.exists(final_path):
-                        import uuid
                         final_path = f"{os.path.splitext(file_path)[0]}_{uuid.uuid4().hex[:8]}_compressed.mp4"
                     shutil.move(temp_path, final_path)
                     
