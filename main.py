@@ -9,7 +9,6 @@ __version__ = "0.19.0"
 import os
 import sys
 import asyncio
-
 import signal
 import argparse
 import logging
