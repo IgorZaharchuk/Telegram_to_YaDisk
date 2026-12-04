@@ -19,6 +19,10 @@ from typing import Optional, Dict, List, Tuple, Set, Callable, Any, Union
 from pathlib import Path
 from collections import defaultdict
 
+from pyrogram_compat import ensure_pyrogram_event_loop
+
+ensure_pyrogram_event_loop()
+
 from database import (
     DatabaseManager, get_db,
     STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
@@ -120,14 +124,6 @@ class RateLimiter:
         """Возвращает статистику ограничителя."""
         return self.stats.copy()
 
-
-# Pyrogram 2.x calls asyncio.get_event_loop() during import. Python 3.14
-# no longer creates a current loop implicitly, so initialize one before importing it.
-if sys.version_info >= (3, 14):
-    try:
-        asyncio.get_event_loop()
-    except RuntimeError:
-        asyncio.set_event_loop(asyncio.new_event_loop())
 
 from pyrogram import Client
 from pyrogram.raw.functions.channels import GetForumTopics
