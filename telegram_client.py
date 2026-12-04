@@ -958,8 +958,8 @@ class TelegramDownloader:
         new_messages: List[Message] = [m for m in messages if m.id not in existing_ids]
         total_new = len(new_messages)
 
-        if messages:
-            await self._save_files_to_db(chat_id, messages, STATE_NEW)
+        if new_messages:
+            await self._save_files_to_db(chat_id, new_messages, STATE_NEW)
         new_watermark = getattr(self, "_scan_max_ids", {}).get(chat_id, watermark)
         if new_watermark > watermark:
             await db.set_app_state(watermark_key, new_watermark)
