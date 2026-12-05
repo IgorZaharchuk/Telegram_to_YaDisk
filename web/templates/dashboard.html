@@ -29,7 +29,7 @@
         </form>
         </div>
     </div>
-<div class="cards" id="stats-cards">
+<div class="cards dashboard-cards" id="stats-cards">
         <div class="card"><div class="label">Всего</div><div class="num" id="stat-total">{{ stats.total }}</div></div>
         <div class="card"><div class="label">Загружено</div><div class="num green" id="stat-uploaded">{{ stats.uploaded }}</div></div>
         <a class="card card-link" href="{{ url_for('backup.queue') }}" aria-label="Открыть очередь"><div class="label">⏳ В очереди</div><div class="num blue" id="stat-pending">{{ stats.pending }}</div></a>
@@ -40,14 +40,19 @@
         <div class="card"><div class="label">⬜ Не скачано</div><div class="num" id="stat-unloaded">{{ stats.unloaded }}</div></div>
         <div class="card"><div class="label">Сжато</div><div class="num orange" id="compressed-count">{{ compressed_count }}</div></div>
         <div class="card"><div class="label">💾 Экономия</div><div class="num green" id="saved-bytes">{{ fmt_size(saved_bytes) }}</div></div>
-    </div>
 
-    <div class="cards">
         <div class="card"><div class="label">📥 Скачано</div><div class="num green" id="sess-downloaded">{{ session.downloaded }}</div></div>
         <div class="card"><div class="label">Сжато</div><div class="num orange" id="sess-compressed">{{ session.compressed }}</div></div>
         <div class="card"><div class="label">📤 Загружено</div><div class="num blue" id="sess-uploaded">{{ session.uploaded }}</div></div>
         <div class="card"><div class="label">🔍 Проверено</div><div class="num" id="sess-checked">{{ session.checked }}</div></div>
         <div class="card"><div class="label">⏭️ Пропущено</div><div class="num" id="sess-skipped">{{ session.skipped }}</div></div>
+
+        <div class="card"><div class="label">💾 Свободно</div><div class="num green" id="sys-disk">—</div></div>
+        <div class="card"><div class="label">🧠 RAM</div><div class="num blue" id="sys-ram">—</div></div>
+        <div class="card"><div class="label">⚡ Load</div><div class="num" id="sys-load">—</div></div>
+        <div class="card"><div class="label">📥 Сеть RX</div><div class="num green" id="sys-rx">—</div></div>
+        <div class="card"><div class="label">📤 Сеть TX</div><div class="num blue" id="sys-tx">—</div></div>
+
     </div>
 
     <div class="section" id="active-section" {% if not active %}hidden{% endif %}>
@@ -76,13 +81,6 @@
         </div>
     </div>
 
-    <div class="cards" id="sys-cards">
-        <div class="card"><div class="label">💾 Свободно</div><div class="num green" id="sys-disk">—</div></div>
-        <div class="card"><div class="label">🧠 RAM</div><div class="num blue" id="sys-ram">—</div></div>
-        <div class="card"><div class="label">⚡ Load</div><div class="num" id="sys-load">—</div></div>
-        <div class="card"><div class="label">📥 Сеть RX</div><div class="num green" id="sys-rx">—</div></div>
-        <div class="card"><div class="label">📤 Сеть TX</div><div class="num blue" id="sys-tx">—</div></div>
-    </div>
     <div class="section" id="chat-stats-section" {% if not chat_stats %}hidden{% endif %}>
         <h2>Чаты</h2>
         <table>
