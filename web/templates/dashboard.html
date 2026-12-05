@@ -96,6 +96,9 @@
 
 <script>
 let refreshing = false;
+let lastActiveSnapshot = null;
+let lastScanSnapshot = null;
+let lastChatStatsSnapshot = null;
 function fmtSize(bytes) {
     const value = Number(bytes) || 0;
     if (value < 1024) return value + 'B';
@@ -205,9 +208,16 @@ async function refresh() {
     if (refreshing) return;
     refreshing = true;
     try {
+        const controller = new AbortController();
+        const requestTimeout = window.setTimeout(function () {
+            controller.abort();
+        }, 10000);
         const response = await fetch('/backup/api/status', {
-            headers: {'Accept': 'application/json'}, cache: 'no-store'
+            headers: {'Accept': 'application/json'},
+            cache: 'no-store',
+            signal: controller.signal
         });
+        window.clearTimeout(requestTimeout);
         if (!response.ok) throw new Error('Status request failed: ' + response.status);
         const data = await response.json();
         const stats = data.stats || {};
@@ -234,9 +244,21 @@ async function refresh() {
         if (system.net_rx !== undefined) setText('sys-rx', fmtSize(system.net_rx));
         if (system.net_tx !== undefined) setText('sys-tx', fmtSize(system.net_tx));
 
-        renderActive(data.active);
-        renderScan(data.scan_progress);
-        renderChatStats(data.chat_stats);
+        const activeSnapshot = JSON.stringify(data.active || []);
+        if (activeSnapshot !== lastActiveSnapshot) {
+            renderActive(data.active);
+            lastActiveSnapshot = activeSnapshot;
+        }
+        const scanSnapshot = JSON.stringify(data.scan_progress || {});
+        if (scanSnapshot !== lastScanSnapshot) {
+            renderScan(data.scan_progress);
+            lastScanSnapshot = scanSnapshot;
+        }
+        const chatStatsSnapshot = JSON.stringify(data.chat_stats || []);
+        if (chatStatsSnapshot !== lastChatStatsSnapshot) {
+            renderChatStats(data.chat_stats);
+            lastChatStatsSnapshot = chatStatsSnapshot;
+        }
 
         const statusDot = document.querySelector('.status-dot');
         if (statusDot) statusDot.className = 'status-dot ' + (data.running ? 'running' : 'stopped');
@@ -274,7 +296,12 @@ async function refresh() {
     }
 }
 refresh();
-setInterval(refresh, 1000);
+window.setInterval(function () {
+    if (!document.hidden) refresh();
+}, 1000);
+document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) refresh();
+});
 // Dashboard data is refreshed by polling; do not reload the whole page.
 
 </script>
