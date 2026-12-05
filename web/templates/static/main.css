@@ -378,7 +378,7 @@ nav a:hover, nav a.active {
         flex: 1 1 0;
         min-width: 0;
         padding: 3px 1px;
-        font-size: clamp(9px, 2.5vw, 11px);
+        font-size: clamp(11px, 3.2vw, 13px);
         letter-spacing: -.2px;
     }
 }
