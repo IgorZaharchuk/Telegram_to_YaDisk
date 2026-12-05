@@ -361,7 +361,7 @@ nav a {
     border-radius: 6px;
     background: var(--panel);
     line-height: 1.35;
-    font-size: clamp(10px, .95vw, 13px);
+    font-size: clamp(11px, calc(.95vw + 1px), 14px);
 }
 nav a:hover, nav a.active {
     border-color: var(--blue);
