@@ -318,7 +318,7 @@ pre { max-height: 70vh; }
         flex: 0 1 auto;
         min-width: 0;
         padding: 7px 2px;
-        font-size: clamp(11px, 3.2vw, 13px);
+        font-size: 12px;
         letter-spacing: -.2px;
     }
 }
@@ -370,15 +370,15 @@ nav a:hover, nav a.active {
 }
 @media (max-width: 600px) {
     nav {
-        justify-content: space-between;
+        justify-content: stretch;
         gap: 3px;
         overflow-x: hidden;
     }
     nav a {
-        flex: 0 1 auto;
+        flex: 1 1 0;
         min-width: 0;
-        padding: 3px 4px;
-        font-size: clamp(10px, 2.8vw, 12px);
+        padding: 3px 1px;
+        font-size: clamp(11px, 3.2vw, 13px);
         letter-spacing: -.2px;
     }
 }
