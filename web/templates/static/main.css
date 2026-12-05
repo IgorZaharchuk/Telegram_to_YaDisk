@@ -330,3 +330,16 @@ pre { max-height: 70vh; }
         gap: 3px;
     }
 }
+
+
+/* Dashboard: all 20 statistics share one balanced grid. */
+.dashboard-cards {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: clamp(4px, .7vw, 8px);
+}
+@media (max-width: 600px) {
+    .dashboard-cards {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 3px;
+    }
+}
