@@ -19,7 +19,7 @@
         <span class="status-dot {% if running %}running{% else %}stopped{% endif %}"></span>
         <span style="font-weight:800;color:#ccd6f6;white-space:nowrap">Telegram Backup</span>
         <span id="blinker">🟢</span>
-        <small id="heartbeat-age" {% if not running %}hidden{% endif %}>❤️ {{ "%.1f"|format(heartbeat_age) }}s</small>
+        <small id="heartbeat-age" {% if not running or not active %}hidden{% endif %}>❤️ {{ "%.1f"|format(heartbeat_age) }}s</small>
         <span style="flex:1"></span>
         <form method="POST" action="{{ url_for('backup.start_backup') }}" style="display:inline">
             <button class="btn btn-green" {% if running%}disabled{% endif %}>{% if running %}✅ Запущен{% else %}▶️ Запустить{% endif %}</button>
@@ -283,7 +283,7 @@ async function refresh() {
         }
         const heartbeat = document.getElementById('heartbeat-age');
         if (heartbeat) {
-            heartbeat.hidden = !data.running;
+            heartbeat.hidden = !data.running || !Array.isArray(data.active) || data.active.length === 0;
             heartbeat.textContent = '❤️ ' + (Number(data.heartbeat_age) || 0).toFixed(1) + 's';
         }
         const startButton = document.querySelector('form[action$="/start"] button');
