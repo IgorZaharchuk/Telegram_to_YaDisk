@@ -422,7 +422,7 @@ class YandexUploader:
                 filename=safe_filename, size=file_size, md5=None, existed=False,
                 error="Недостаточно места на Яндекс.Диске", duration_sec=time.time() - start)
         
-        local_md5: str = calculate_file_hash(local_path)
+        local_md5: str = await asyncio.to_thread(calculate_file_hash, local_path)
         if not local_md5:
             self.stats['failed_uploads'] += 1
             return UploadResult(

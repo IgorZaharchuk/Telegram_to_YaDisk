@@ -45,6 +45,9 @@ from dotenv import load_dotenv
 from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
 from file_cleanup import cleanup_temp_files
 
+PROJECT_DIR = Path(__file__).resolve().parent
+MAIN_SCRIPT = PROJECT_DIR / "main.py"
+
 # Load the project environment before database.py resolves the shared DB path.
 load_dotenv(Path(__file__).resolve().with_name(".env"))
 
@@ -1663,7 +1666,7 @@ async def handle_backup_start(uid: int, bot: Any, edit_id: Optional[int] = None,
     _launched_identity = None  # ручной процесс не должен останавливаться планировщиком
     _manual_stop_suppressed = False
     _schedule_exit_time.clear()
-    subprocess.Popen([sys.executable, "main.py"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    subprocess.Popen([sys.executable, str(MAIN_SCRIPT)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR)
     _launched_this_window = True  # не перезапускать вручную запущенный бэкап в этом окне
     await asyncio.sleep(2)
     invalidate_bot_status_cache()
@@ -1807,7 +1810,7 @@ async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Option
     status: dict = await get_cached_bot_status(db)
     name: str = status.get('chat_names', {}).get(str(chat_id), f"Chat {chat_id}")
     await db.clear_scan_progress()
-    subprocess.Popen([sys.executable, "main.py", "--scan-only", "--full-scan", f"--chat-id={chat_id}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    subprocess.Popen([sys.executable, str(MAIN_SCRIPT), "--scan-only", "--full-scan", f"--chat-id={chat_id}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR)
     await asyncio.sleep(1)
     await show_chat_manage(uid, bot, chat_id, edit_id)
     async def watch_scan():
@@ -1839,7 +1842,7 @@ async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = 
         return
     db: DatabaseManager = await get_db()
     await db.clear_scan_progress()
-    subprocess.Popen([sys.executable, "main.py", "--scan-only", "--full-scan"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    subprocess.Popen([sys.executable, str(MAIN_SCRIPT), "--scan-only", "--full-scan"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR)
     await asyncio.sleep(1)
     await show_chats(uid, bot, edit_id)
     async def watch_scan_all():
@@ -2388,8 +2391,8 @@ async def schedule_manager(app: Application) -> None:
                 ):
                     logger.info("🕐 Автозапуск бэкапа по расписанию")
                     process = subprocess.Popen(
-                        [sys.executable, "main.py"], stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL, start_new_session=True
+                        [sys.executable, str(MAIN_SCRIPT)], stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR
                     )
                     try:
                         _launched_identity = (
