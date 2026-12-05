@@ -29,13 +29,13 @@
         </form>
         </div>
     </div>
-<div class="cards">
+<div class="cards" id="stats-cards">
         <div class="card"><div class="label">Всего</div><div class="num" id="stat-total">{{ stats.total }}</div></div>
         <div class="card"><div class="label">Загружено</div><div class="num green" id="stat-uploaded">{{ stats.uploaded }}</div></div>
-        <div class="card"><div class="label">⏳ В очереди</div><div class="num blue" id="stat-pending">{{ stats.pending }}</div></div>
+        <a class="card card-link" href="{{ url_for('backup.queue') }}" aria-label="Открыть очередь"><div class="label">⏳ В очереди</div><div class="num blue" id="stat-pending">{{ stats.pending }}</div></a>
         <div class="card"><div class="label">☑️ Выбрано</div><div class="num orange" id="stat-selected">{{ stats.selected }}</div></div>
         <div class="card"><div class="label">🆕 Новых</div><div class="num purple" id="stat-new">{{ stats.new_files }}</div></div>
-        <div class="card"><div class="label">❌ Ошибок</div><div class="num red" id="stat-errors">{{ stats.errors }}</div></div>
+        <a class="card card-link" href="{{ url_for('backup.errors_view') }}" aria-label="Открыть ошибки"><div class="label">❌ Ошибок</div><div class="num red" id="stat-errors">{{ stats.errors }}</div></a>
         <div class="card"><div class="label">⏭️ Пропущено</div><div class="num" id="stat-skipped">{{ stats.skipped }}</div></div>
         <div class="card"><div class="label">⬜ Не скачано</div><div class="num" id="stat-unloaded">{{ stats.unloaded }}</div></div>
         <div class="card"><div class="label">Сжато</div><div class="num orange" id="compressed-count">{{ compressed_count }}</div></div>
