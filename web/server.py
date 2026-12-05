@@ -15,7 +15,13 @@ from process_control import acquire_instance_lock, get_owned_main_pid, is_instan
 from file_cleanup import cleanup_temp_files
 from yandex_uploader import PathSanitizer
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
-from database import DB_FILE
+from database import (
+    DB_FILE,
+    STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
+    STATUS_PENDING_CHECK, STATUS_PENDING_DOWNLOAD, STATUS_PENDING_COMPRESS,
+    STATUS_PENDING_UPLOAD, STATUS_COMPLETED, STATUS_FAILED,
+    fmt_size,
+)
 __version__ = "0.19.0"
 """
 Веб-интерфейс Telegram Backup — ПОЛНЫЙ ФУНКЦИОНАЛ
@@ -154,19 +160,6 @@ def _download_dir_path():
         path = Path(PROJECT_DIR) / path
     return str(path)
 
-STATE_NEW = 0
-STATE_SELECTED = 1
-STATE_UPLOADED = 2
-STATE_SKIPPED = 3
-STATE_ERROR = 4
-STATE_UNLOADED = 5
-
-STATUS_PENDING_CHECK = "pending_check"
-STATUS_PENDING_DOWNLOAD = "pending_download"
-STATUS_PENDING_COMPRESS = "pending_compress"
-STATUS_PENDING_UPLOAD = "pending_upload"
-STATUS_COMPLETED = "completed"
-STATUS_FAILED = "failed"
 
 FILE_EMOJI = {'photo': '📸', 'video': '🎬', 'audio': '🎵', 'document': '📄', 'archive': '🗜️', 'other': '📎'}
 TYPE_NAMES = {'all': 'Все', 'photo': 'Фото', 'video': 'Видео', 'audio': 'Аудио', 'document': 'Документы', 'archive': 'Архивы'}
@@ -205,14 +198,6 @@ def get_db():
                 conn.close()
                 raise
     return conn
-
-def fmt_size(b):
-    if not b: return "0B"
-    b = int(b)
-    if b < 1024: return f"{b}B"
-    if b < 1024**2: return f"{b/1024:.1f}KB"
-    if b < 1024**3: return f"{b/(1024**2):.1f}MB"
-    return f"{b/(1024**3):.1f}GB"
 
 def fmt_bar(p, width=13):
     """Прогресс-бар: ▰▰▰▱▱▱ 45%"""
