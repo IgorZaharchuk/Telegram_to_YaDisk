@@ -190,6 +190,10 @@ a .btn,a.btn{text-decoration:none}
 .controls-page .scan-progress-item{font-size:11px;margin:4px 0}
 
 
+.card-link { display: block; color: inherit; text-decoration: none; cursor: pointer; }
+.card-link:hover { border-color: var(--blue); background: var(--panel-soft); text-decoration: none; }
+.card-link:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
 /* Responsive layout: fluid sizing with restrained desktop limits. */
 html {
     -webkit-text-size-adjust: 100%;
@@ -263,9 +267,6 @@ pre { max-height: 70vh; }
     .card { min-width: 0; padding: 5px 3px; }
     .card .label { font-size: clamp(9px, 2.5vw, 10px); }
     .card .num { font-size: clamp(13px, 3.8vw, 16px); }
-    .card-link { display: block; color: inherit; text-decoration: none; cursor: pointer; }
-    .card-link:hover { border-color: var(--blue); background: var(--panel-soft); text-decoration: none; }
-    .card-link:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
     .cards {
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
     }
