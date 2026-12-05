@@ -43,6 +43,36 @@ MONITOR_INTERVAL = 10      # Интервал мониторинга ресур�
 CHECKPOINT_INTERVAL = 300  # Интервал checkpoint БД
 
 
+class ProgressThrottle:
+    """Ограничивает записи прогресса: 5% или 1 секунда, финал — один раз."""
+
+    def __init__(self) -> None:
+        self.last_percent = 0.0
+        self.last_update = 0.0
+        self.started = False
+        self.finished = False
+
+    def should_update(self, percent: float) -> bool:
+        if self.finished:
+            return False
+
+        now = time.monotonic()
+        final = percent >= 99.0
+        if (
+            not self.started
+            or final
+            or percent - self.last_percent >= 5.0
+            or now - self.last_update >= 1.0
+        ):
+            self.started = True
+            self.last_percent = percent
+            self.last_update = now
+            if final:
+                self.finished = True
+            return True
+        return False
+
+
 # =============================================================================
 # ВСПОМОГАТЕЛЬНЫЕ СТРУКТУРЫ
 # =============================================================================
@@ -759,12 +789,10 @@ class FileProcessor:
 
             chat_name, topic_name = await self._get_names(item)
 
-            last_update = [0.0]
-            
+            progress_throttle = ProgressThrottle()
+
             async def dl_progress(percent, current, total):
-                now = time.time()
-                if percent - last_update[0] >= 5 or percent >= 99 or now - last_update[0] > 1.0:
-                    last_update[0] = percent if percent < 99 else now
+                if progress_throttle.should_update(percent):
                     await self._update_progress(item.key, {
                         'stage': 'download', 'progress': percent,
                         'downloaded': current, 'total_size': total
@@ -1048,14 +1076,12 @@ class FileProcessor:
                 item.key, compressed_path=path, file_size=item.file_size
             )
 
-            last_update = [0.0]  # mutable для замыкания
-            
+            progress_throttle = ProgressThrottle()
+
             async def up_progress(current, total):
-                now = time.time()
                 if total > 0:
                     percent = min(99.0, (current / total * 100)) if current < total else 99.0
-                    if percent - last_update[0] >= 5 or percent >= 99 or now - last_update[0] > 1.0:
-                        last_update[0] = percent if percent < 99 else now
+                    if progress_throttle.should_update(percent):
                         await self._update_progress(item.key, {
                             'stage': 'upload', 'progress': percent,
                             'uploaded': current, 'total_size': total
