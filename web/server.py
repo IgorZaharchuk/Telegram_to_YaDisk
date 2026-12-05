@@ -388,8 +388,13 @@ def api_status():
                         net_tx += int(parts[8])
         except (OSError, ValueError):
             pass
+        previous_data = _sys_cache['data'] or {}
+        elapsed = now - _sys_cache['time']
+        net_rx_speed = max(0, net_rx - previous_data.get('net_rx', net_rx)) / elapsed if elapsed > 0 else 0
+        net_tx_speed = max(0, net_tx - previous_data.get('net_tx', net_tx)) / elapsed if elapsed > 0 else 0
         sys_data = {'disk_free': disk.free, 'mem_avail': mem_avail, 'mem_total': mem_total,
-                    'load': load, 'net_rx': net_rx, 'net_tx': net_tx}
+                    'load': load, 'net_rx': net_rx, 'net_tx': net_tx,
+                    'net_rx_speed': net_rx_speed, 'net_tx_speed': net_tx_speed}
         _sys_cache = {'data': sys_data, 'time': now}
     return jsonify({
         'running': running,

@@ -106,6 +106,12 @@ function fmtSize(bytes) {
     if (value < 1073741824) return (value / 1048576).toFixed(1) + 'MB';
     return (value / 1073741824).toFixed(1) + 'GB';
 }
+function fmtSpeed(bytesPerSecond) {
+    const value = Math.max(0, Number(bytesPerSecond) || 0);
+    if (value < 1024) return value.toFixed(0) + ' B/s';
+    if (value < 1048576) return (value / 1024).toFixed(1) + ' KB/s';
+    return (value / 1048576).toFixed(1) + ' MB/s';
+}
 function setText(id, value) {
     const element = document.getElementById(id);
     if (element && value !== undefined && value !== null) element.textContent = value;
@@ -253,8 +259,8 @@ async function refresh() {
         if (system.disk_free !== undefined) setText('sys-disk', fmtSize(system.disk_free));
         if (system.mem_avail !== undefined) setText('sys-ram', fmtSize(system.mem_avail));
         if (system.load) setText('sys-load', (Number(system.load[0]) * 50).toFixed(0) + '%');
-        if (system.net_rx !== undefined) setText('sys-rx', fmtSize(system.net_rx));
-        if (system.net_tx !== undefined) setText('sys-tx', fmtSize(system.net_tx));
+        if (system.net_rx_speed !== undefined) setText('sys-rx', fmtSpeed(system.net_rx_speed));
+        if (system.net_tx_speed !== undefined) setText('sys-tx', fmtSpeed(system.net_tx_speed));
 
         const activeSnapshot = JSON.stringify(data.active || []);
         if (activeSnapshot !== lastActiveSnapshot) {
