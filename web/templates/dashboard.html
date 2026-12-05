@@ -49,7 +49,7 @@
 
         <div class="card"><div class="label">💾 Свободно</div><div class="num green" id="sys-disk">—</div></div>
         <div class="card"><div class="label">🧠 RAM</div><div class="num blue" id="sys-ram">—</div></div>
-        <div class="card"><div class="label">⚡ Load</div><div class="num" id="sys-load">—</div></div>
+        <div class="card"><div class="label">⚡ CPU</div><div class="num" id="sys-load">—</div></div>
         <div class="card"><div class="label">📥 Сеть RX</div><div class="num green" id="sys-rx">—</div></div>
         <div class="card"><div class="label">📤 Сеть TX</div><div class="num blue" id="sys-tx">—</div></div>
 
@@ -258,7 +258,7 @@ async function refresh() {
         setText('saved-bytes', fmtSize(data.saved_bytes || 0));
         if (system.disk_free !== undefined) setText('sys-disk', fmtSize(system.disk_free));
         if (system.mem_avail !== undefined) setText('sys-ram', fmtSize(system.mem_avail));
-        if (system.load) setText('sys-load', (Number(system.load[0]) * 50).toFixed(0) + '%');
+        if (system.cpu_percent !== null && system.cpu_percent !== undefined) setText('sys-load', Number(system.cpu_percent).toFixed(0) + '%');
         if (system.net_rx_speed !== undefined) setText('sys-rx', fmtSpeed(system.net_rx_speed));
         if (system.net_tx_speed !== undefined) setText('sys-tx', fmtSpeed(system.net_tx_speed));
 

@@ -368,11 +368,27 @@ def api_status():
                         mem_avail = int(line.split()[1]) * 1024
         except OSError:
             pass
+        cpu_percent = None
         try:
-            with open('/proc/loadavg') as stream:
-                load = [float(value) for value in stream.read().split()[:3]]
+            with open('/proc/stat') as stream:
+                cpu_fields = stream.readline().split()[1:]
+            if len(cpu_fields) >= 8:
+                cpu_values = [int(value) for value in cpu_fields[:8]]
+                cpu_total = sum(cpu_values)
+                cpu_idle = cpu_values[3] + cpu_values[4]
+                cpu_steal = cpu_values[7]
+                previous_data = _sys_cache['data'] or {}
+                previous_total = previous_data.get('cpu_total')
+                previous_idle = previous_data.get('cpu_idle')
+                previous_steal = previous_data.get('cpu_steal', 0)
+                if previous_total is not None and cpu_total > previous_total:
+                    total_delta = cpu_total - previous_total
+                    idle_delta = cpu_idle - previous_idle
+                    steal_delta = cpu_steal - previous_steal
+                    busy_delta = max(0, total_delta - idle_delta - steal_delta)
+                    cpu_percent = round(busy_delta * 100 / total_delta, 1)
         except (OSError, ValueError):
-            load = [0.0, 0.0, 0.0]
+            pass
         net_rx = net_tx = 0
         try:
             with open('/proc/net/dev') as stream:
@@ -393,7 +409,10 @@ def api_status():
         net_rx_speed = max(0, net_rx - previous_data.get('net_rx', net_rx)) / elapsed if elapsed > 0 else 0
         net_tx_speed = max(0, net_tx - previous_data.get('net_tx', net_tx)) / elapsed if elapsed > 0 else 0
         sys_data = {'disk_free': disk.free, 'mem_avail': mem_avail, 'mem_total': mem_total,
-                    'load': load, 'net_rx': net_rx, 'net_tx': net_tx,
+                    'cpu_percent': cpu_percent, 'cpu_total': cpu_total if 'cpu_total' in locals() else None,
+                    'cpu_idle': cpu_idle if 'cpu_idle' in locals() else None,
+                    'cpu_steal': cpu_steal if 'cpu_steal' in locals() else None,
+                    'net_rx': net_rx, 'net_tx': net_tx,
                     'net_rx_speed': net_rx_speed, 'net_tx_speed': net_tx_speed}
         _sys_cache = {'data': sys_data, 'time': now}
     return jsonify({
