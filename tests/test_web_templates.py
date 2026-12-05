@@ -70,6 +70,13 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("JSON.stringify(diskPaths)", source)
         self.assertNotIn('var fp=[{% for f in files %}', source)
 
+    def test_dashboard_chat_names_link_to_chat_detail(self):
+        source = (TEMPLATE_DIR / "dashboard.html").read_text(encoding="utf-8")
+        self.assertIn("url_for('backup.chat_detail', chat_id=c.chat_id)", source)
+        self.assertIn("url_for('backup.chat_detail', chat_id=cid)", source)
+        self.assertIn("titleLink.href = '/backup/chat/' + encodeURIComponent(chatId)", source)
+        self.assertIn("link.href = '/backup/chat/' + encodeURIComponent(chat.chat_id)", source)
+
     def test_dashboard_updates_dynamic_sections_with_resilient_polling(self):
         source = (TEMPLATE_DIR / "dashboard.html").read_text(encoding="utf-8")
         self.assertIn("renderActive(data.active)", source)
