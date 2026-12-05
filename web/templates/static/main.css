@@ -188,3 +188,112 @@ a .btn,a.btn{text-decoration:none}
 .controls-page .controls-heartbeat,.controls-page .active-progress-label{font-size:14px;color:#8892b0}
 .controls-page .active-filename{font-size:16px;font-weight:bold}
 .controls-page .scan-progress-item{font-size:11px;margin:4px 0}
+
+
+/* Responsive layout: fluid sizing with restrained desktop limits. */
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+body {
+    font-size: clamp(13px, 1.05vw, 14px);
+}
+.container {
+    width: min(100% - 16px, 900px);
+    margin-inline: auto;
+    padding: clamp(6px, 1.2vw, 12px) 0;
+}
+
+/* Keep navigation on one line. Narrow screens can scroll it horizontally. */
+nav {
+    flex-wrap: nowrap;
+    gap: clamp(2px, .45vw, 6px);
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+}
+nav::-webkit-scrollbar { display: none; }
+nav a {
+    flex: 1 0 max-content;
+    min-width: max-content;
+    padding: clamp(7px, .8vw, 10px) clamp(5px, .8vw, 12px);
+    text-align: center;
+    font-size: clamp(10px, .95vw, 13px);
+}
+
+/* Fluid typography: grows slightly on tablets, then stops on desktop. */
+h1 { font-size: clamp(17px, 1.8vw, 22px); }
+h2 { font-size: clamp(15px, 1.5vw, 18px); }
+h3 { font-size: clamp(14px, 1.3vw, 16px); }
+p { font-size: clamp(13px, 1.05vw, 14px); }
+.btn {
+    padding: clamp(6px, .65vw, 9px) clamp(8px, 1vw, 14px);
+    font-size: clamp(11px, .95vw, 13px);
+}
+.tag { font-size: clamp(10px, .85vw, 11px); }
+
+/* Cards adapt to available width instead of keeping five tiny mobile columns. */
+.cards {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+    gap: clamp(4px, .7vw, 8px);
+}
+.card {
+    padding: clamp(7px, .8vw, 10px);
+}
+.card .label { font-size: clamp(10px, .85vw, 11px); }
+.card .num { font-size: clamp(15px, 1.35vw, 18px); }
+
+/* Flexible content areas and controls. */
+.section { padding: clamp(9px, 1vw, 12px); }
+.page-header, .log-header { flex-wrap: wrap; }
+.form-row { min-width: 0; }
+.form-row input, .form-row select { min-width: min(100%, 150px); }
+.filters { min-width: 0; }
+.file-card { min-width: 0; }
+.file-info { overflow-wrap: anywhere; }
+.file-actions { flex-wrap: nowrap; }
+.table-wrap { overscroll-behavior-x: contain; }
+pre { max-height: 70vh; }
+
+@media (max-width: 480px) {
+    .container { width: calc(100% - 12px); }
+    .cards {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+    }
+    .page-header { align-items: flex-start; }
+    .page-header h1 { min-width: 100%; }
+    .form-row input, .form-row select, .form-row button { max-width: 100%; }
+    .event { padding: 8px; }
+    .file-actions { gap: 4px; }
+    .file-actions .btn, .file-actions .act-btn { padding-inline: 6px; }
+    .actions-toolbar { overflow-x: auto; }
+}
+@media (min-width: 900px) {
+    .container { max-width: 1000px; }
+}
+
+/* The standalone controls page follows the same fluid type scale. */
+.controls-page {
+    font-size: clamp(13px, 1.15vw, 16px);
+    padding: clamp(6px, 1vw, 12px);
+}
+.controls-page .controls-toolbar {
+    flex-wrap: wrap;
+}
+.controls-page .btn {
+    padding: clamp(6px, .7vw, 9px) clamp(9px, 1vw, 14px);
+    font-size: clamp(12px, 1vw, 15px);
+}
+.controls-page .active-filename {
+    font-size: clamp(13px, 1.2vw, 16px);
+    overflow-wrap: anywhere;
+}
+.controls-page .controls-heartbeat,
+.controls-page .active-progress-label {
+    font-size: clamp(11px, .9vw, 13px);
+}
+.controls-page .scan-progress-item {
+    font-size: clamp(11px, .85vw, 12px);
+}
