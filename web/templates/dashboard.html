@@ -275,7 +275,7 @@ async function refresh() {
 }
 refresh();
 setInterval(refresh, 1000);
-window.setInterval(function () { window.location.reload(); }, 4000);
+// Dashboard data is refreshed by polling; do not reload the whole page.
 
 </script>
 </body>
