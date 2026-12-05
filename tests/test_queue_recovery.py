@@ -5,8 +5,23 @@ import unittest
 from unittest.mock import AsyncMock
 
 from database import STATE_SELECTED
-from queue_system import FileProcessor, FileStatus, QueueItem, QueueSystem
+from queue_system import FileProcessor, FileStatus, ProgressThrottle, QueueItem, QueueSystem
 
+
+
+class ProgressThrottleTests(unittest.TestCase):
+    def test_first_update_and_five_percent_threshold(self):
+        throttle = ProgressThrottle()
+        self.assertTrue(throttle.should_update(0))
+        self.assertFalse(throttle.should_update(4.9))
+        self.assertTrue(throttle.should_update(5.0))
+
+    def test_final_progress_is_reported_once(self):
+        throttle = ProgressThrottle()
+        self.assertTrue(throttle.should_update(95))
+        self.assertTrue(throttle.should_update(99))
+        self.assertFalse(throttle.should_update(99))
+        self.assertFalse(throttle.should_update(100))
 
 class AsyncCursor:
     def __init__(self, cursor=None, rows=None):
