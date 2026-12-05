@@ -70,14 +70,23 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("JSON.stringify(diskPaths)", source)
         self.assertNotIn('var fp=[{% for f in files %}', source)
 
-    def test_dashboard_updates_dynamic_sections_and_restores_refresh_cadence(self):
+    def test_dashboard_updates_dynamic_sections_with_resilient_polling(self):
         source = (TEMPLATE_DIR / "dashboard.html").read_text(encoding="utf-8")
         self.assertIn("renderActive(data.active)", source)
         self.assertIn("renderScan(data.scan_progress)", source)
         self.assertIn("renderChatStats(data.chat_stats)", source)
-        self.assertIn("setInterval(refresh, 1000)", source)
-        self.assertIn("window.location.reload()", source)
-        self.assertIn("}, 4000)", source)
+        self.assertIn("window.setInterval(function ()", source)
+        self.assertIn("}, 1000)", source)
+        self.assertIn("if (!document.hidden) refresh();", source)
+        self.assertIn("new AbortController()", source)
+        self.assertIn("signal: controller.signal", source)
+        self.assertIn("}, 10000)", source)
+        self.assertIn("window.clearTimeout(requestTimeout)", source)
+        self.assertIn("activeSnapshot !== lastActiveSnapshot", source)
+        self.assertIn("scanSnapshot !== lastScanSnapshot", source)
+        self.assertIn("chatStatsSnapshot !== lastChatStatsSnapshot", source)
+        self.assertNotIn("window.location.reload()", source)
+        self.assertNotIn("}, 4000)", source)
         self.assertIn("blinker.textContent = '🟢'", source)
         self.assertIn("blinker.style.opacity = blinker.style.opacity === '0.35' ? '1' : '0.35'", source)
         self.assertIn("blinker.textContent = '🔴'", source)
@@ -94,11 +103,12 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("data.scan_progress", source)
         self.assertNotIn("http-equiv=" + '"refresh"', source)
 
-    def test_dashboard_keeps_periodic_full_refresh_fallback(self):
+    def test_dashboard_does_not_force_periodic_full_page_reload(self):
         source = (TEMPLATE_DIR / "dashboard.html").read_text(encoding="utf-8")
-        self.assertIn("setInterval(refresh, 1000)", source)
-        self.assertIn("window.location.reload()", source)
-        self.assertIn("}, 4000)", source)
+        self.assertIn("window.setInterval(function ()", source)
+        self.assertIn("}, 1000)", source)
+        self.assertNotIn("window.location.reload()", source)
+        self.assertNotIn("}, 4000)", source)
 
     def test_chat_detail_has_live_scan_polling_and_unified_controls(self):
         source = (TEMPLATE_DIR / "chat_detail.html").read_text(encoding="utf-8")
