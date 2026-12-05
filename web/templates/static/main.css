@@ -190,6 +190,10 @@ a .btn,a.btn{text-decoration:none}
 .controls-page .scan-progress-item{font-size:11px;margin:4px 0}
 
 
+.card-link { display: block; color: inherit; text-decoration: none; cursor: pointer; }
+.card-link:hover { border-color: var(--blue); background: var(--panel-soft); text-decoration: none; }
+.card-link:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
 /* Responsive layout: fluid sizing with restrained desktop limits. */
 html {
     -webkit-text-size-adjust: 100%;
@@ -259,6 +263,10 @@ pre { max-height: 70vh; }
 
 @media (max-width: 480px) {
     .container { width: calc(100% - 12px); }
+    .cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .card { min-width: 0; padding: 5px 3px; }
+    .card .label { font-size: clamp(9px, 2.5vw, 10px); }
+    .card .num { font-size: clamp(13px, 3.8vw, 16px); }
     .cards {
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
     }
@@ -296,4 +304,29 @@ pre { max-height: 70vh; }
 }
 .controls-page .scan-progress-item {
     font-size: clamp(11px, .85vw, 12px);
+}
+
+
+/* Compact phone navigation: keep all five remaining items visible with readable text. */
+@media (max-width: 600px) {
+    nav {
+        justify-content: space-between;
+        gap: 0;
+        overflow-x: hidden;
+    }
+    nav a {
+        flex: 0 1 auto;
+        min-width: 0;
+        padding: 7px 2px;
+        font-size: clamp(11px, 3.2vw, 13px);
+        letter-spacing: -.2px;
+    }
+}
+
+/* Keep four dashboard tiles in one row on the closed phone display. */
+@media (max-width: 480px) {
+    .cards {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 3px;
+    }
 }
