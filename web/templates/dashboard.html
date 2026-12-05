@@ -73,7 +73,7 @@
         <div id="scan-items">
             {% for cid, s in scan_progress.items() %}
             <div class="scan-item">
-                <strong>{{ s.chat_name or 'Чат '~cid }}</strong>{% if s.current_topic %} — {{ s.current_topic[:40] }}{% endif %}
+                <strong><a class="chat-name-link" href="{{ url_for('backup.chat_detail', chat_id=cid) }}">{{ s.chat_name or 'Чат '~cid }}</a></strong>{% if s.current_topic %} — {{ s.current_topic[:40] }}{% endif %}
                 <div class="progress-bar"><div class="progress-fill download" style="width:{{ s.percent or 0 }}%"></div></div>
                 {{ "%.0f"|format(s.percent) }}% | Найдено: {{ s.files_found }}
             </div>
@@ -87,7 +87,7 @@
             <thead><tr><th>Чат</th><th>Всего</th><th>Загружено</th><th>Ошибки</th><th>Сжато</th><th>Объём</th></tr></thead>
             <tbody id="chat-stats-body">
                 {% for c in chat_stats %}
-                <tr><td>{{ c.name or 'Чат '~c.chat_id }}</td><td>{{ c.total }}</td><td>{{ c.uploaded }}</td><td>{{ c.errors }}</td><td>{{ c.compressed }}</td><td>{{ fmt_size(c.uploaded_bytes) }} / {{ fmt_size(c.total_bytes) }}</td></tr>
+                <tr><td><a class="chat-name-link" href="{{ url_for('backup.chat_detail', chat_id=c.chat_id) }}">{{ c.name or 'Чат '~c.chat_id }}</a></td><td>{{ c.total }}</td><td>{{ c.uploaded }}</td><td>{{ c.errors }}</td><td>{{ c.compressed }}</td><td>{{ fmt_size(c.uploaded_bytes) }} / {{ fmt_size(c.total_bytes) }}</td></tr>
                 {% endfor %}
             </tbody>
         </table>
@@ -165,7 +165,11 @@ function renderScan(progress) {
         const item = document.createElement('div');
         item.className = 'scan-item';
         const title = document.createElement('strong');
-        title.textContent = String(scan.chat_name || ('Чат ' + chatId));
+        const titleLink = document.createElement('a');
+        titleLink.className = 'chat-name-link';
+        titleLink.href = '/backup/chat/' + encodeURIComponent(chatId);
+        titleLink.textContent = String(scan.chat_name || ('Чат ' + chatId));
+        title.appendChild(titleLink);
         item.appendChild(title);
         if (scan.current_topic) {
             const topic = document.createTextNode(' — ' + String(scan.current_topic).slice(0, 40));
@@ -196,9 +200,17 @@ function renderChatStats(rows) {
             Number(chat.compressed) || 0,
             fmtSize(chat.uploaded_bytes || 0) + ' / ' + fmtSize(chat.total_bytes || 0)
         ];
-        values.forEach(function (value) {
+        values.forEach(function (value, index) {
             const cell = document.createElement('td');
-            cell.textContent = String(value);
+            if (index === 0) {
+                const link = document.createElement('a');
+                link.className = 'chat-name-link';
+                link.href = '/backup/chat/' + encodeURIComponent(chat.chat_id);
+                link.textContent = String(value);
+                cell.appendChild(link);
+            } else {
+                cell.textContent = String(value);
+            }
             row.appendChild(cell);
         });
         body.appendChild(row);
