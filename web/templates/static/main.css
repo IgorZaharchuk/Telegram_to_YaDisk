@@ -343,3 +343,42 @@ pre { max-height: 70vh; }
         gap: 3px;
     }
 }
+
+/* Compact navigation tiles: short buttons, no wrapping. */
+nav {
+    padding: 3px 4px;
+    gap: clamp(3px, .5vw, 6px);
+    background: transparent;
+}
+nav a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 3px 7px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+    line-height: 1.35;
+    font-size: clamp(10px, .95vw, 13px);
+}
+nav a:hover, nav a.active {
+    border-color: var(--blue);
+    background: var(--panel-soft);
+    color: var(--heading);
+}
+@media (max-width: 600px) {
+    nav {
+        justify-content: space-between;
+        gap: 3px;
+        overflow-x: hidden;
+    }
+    nav a {
+        flex: 0 1 auto;
+        min-width: 0;
+        padding: 3px 4px;
+        font-size: clamp(10px, 2.8vw, 12px);
+        letter-spacing: -.2px;
+    }
+}
