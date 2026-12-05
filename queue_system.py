@@ -52,11 +52,12 @@ class ProgressThrottle:
         self.started = False
         self.finished = False
 
-    def should_update(self, percent: float) -> bool:
+    def should_update(self, percent: float, now: Optional[float] = None) -> bool:
         if self.finished:
             return False
 
-        now = time.monotonic()
+        if now is None:
+            now = time.monotonic()
         final = percent >= 99.0
         if (
             not self.started
