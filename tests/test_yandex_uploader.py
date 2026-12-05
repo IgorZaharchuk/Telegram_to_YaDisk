@@ -292,6 +292,36 @@ class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
                 uploader._do_upload.assert_awaited_once()
                 self.assertTrue(uploader._do_upload.await_args.kwargs["overwrite"])
 
+    async def test_upload_calculates_md5_off_event_loop(self):
+        uploader = YandexUploader.__new__(YandexUploader)
+        uploader.stats = {
+            "total_uploads": 0, "successful_uploads": 0,
+            "failed_uploads": 0, "skipped_exists": 0, "total_bytes": 0,
+        }
+        uploader.check_space = AsyncMock(return_value=(True, 10_000_000, 10_000_000))
+        uploader._do_upload = AsyncMock()
+        expected_md5 = "a" * 32
+
+        with tempfile.NamedTemporaryFile() as local_file:
+            local_file.write(b"content")
+            local_file.flush()
+            uploader.file_exists = AsyncMock(
+                return_value=(True, 7, expected_md5)
+            )
+            with patch(
+                "yandex_uploader.asyncio.to_thread",
+                new=AsyncMock(return_value=expected_md5),
+            ) as to_thread:
+                result = await uploader.upload(
+                    local_file.name, "/backup/chat", filename="archive.zip"
+                )
+
+        self.assertTrue(result.success)
+        self.assertEqual(result.status, "skipped")
+        to_thread.assert_awaited_once()
+        self.assertEqual(to_thread.await_args.args[0].__name__, "calculate_file_hash")
+        self.assertEqual(to_thread.await_args.args[1], local_file.name)
+
     async def test_upload_skips_only_when_remote_md5_matches(self):
         uploader = YandexUploader.__new__(YandexUploader)
         uploader.stats = {
