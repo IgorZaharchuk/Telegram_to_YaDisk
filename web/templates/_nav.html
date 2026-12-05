@@ -1,7 +1,7 @@
 <nav>
-    <a href="{{ url_for('backup.dashboard') }}">📊 Дашборд</a>
-    <a href="{{ url_for('backup.history') }}">📜 История</a>
-    <a href="{{ url_for('backup.chats') }}">💬 Чаты</a>
-    <a href="{{ url_for('backup.logs') }}">📝 Логи</a>
-    <a href="{{ url_for('backup.settings') }}">⚙️ Настройки</a>
+    {% if request.endpoint != 'backup.dashboard' %}<a href="{{ url_for('backup.dashboard') }}">📊 Дашборд</a>{% endif %}
+    {% if request.endpoint != 'backup.history' %}<a href="{{ url_for('backup.history') }}">📜 История</a>{% endif %}
+    {% if request.endpoint != 'backup.chats' %}<a href="{{ url_for('backup.chats') }}">💬 Чаты</a>{% endif %}
+    {% if request.endpoint != 'backup.logs' %}<a href="{{ url_for('backup.logs') }}">📝 Логи</a>{% endif %}
+    {% if request.endpoint != 'backup.settings' %}<a href="{{ url_for('backup.settings') }}">⚙️ Настройки</a>{% endif %}
 </nav>
