@@ -517,6 +517,59 @@ class WebSecurityTests(unittest.TestCase):
                     self.assertTrue(web_server.is_running())
         locked.assert_called_once_with("/tmp/custom-backup.lock")
 
+
+    def _mock_yadisk_file_response(self, filename, upstream_content_type):
+        link_response = Mock(status_code=200)
+        link_response.json.return_value = {"href": "https://download.example/file"}
+        file_response = Mock(status_code=200)
+        file_response.headers = {
+            "Content-Type": upstream_content_type,
+            "Content-Length": "7",
+        }
+        file_response.iter_content.return_value = [b"payload"]
+        file_response.close = Mock()
+        return link_response, file_response
+
+    def test_yadisk_preview_forces_safe_type_and_attachment_for_unknown_files(self):
+        link_response, file_response = self._mock_yadisk_file_response(
+            "payload.html", "text/html"
+        )
+        with (
+            patch.object(web_server, "YA_TOKEN", "test-token"),
+            patch.object(web_server, "_disk_link_cache", {}),
+            patch.object(web_server.requests, "get", side_effect=[link_response, file_response]),
+        ):
+            response = self.client.get(
+                "/backup/yadisk/file",
+                query_string={"path": "/tg_backup/chat/topic/payload.html"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content_type, "application/octet-stream")
+        self.assertTrue(response.headers["Content-Disposition"].startswith("attachment;"))
+        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(response.get_data(), b"payload")
+
+    def test_yadisk_preview_keeps_inline_media_with_forced_mime_type(self):
+        link_response, file_response = self._mock_yadisk_file_response(
+            "photo.jpg", "text/html"
+        )
+        with (
+            patch.object(web_server, "YA_TOKEN", "test-token"),
+            patch.object(web_server, "_disk_link_cache", {}),
+            patch.object(web_server.requests, "get", side_effect=[link_response, file_response]),
+        ):
+            response = self.client.get(
+                "/backup/yadisk/file",
+                query_string={"path": "/tg_backup/chat/topic/photo.jpg"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content_type, "image/jpeg")
+        self.assertTrue(response.headers["Content-Disposition"].startswith("inline;"))
+        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(response.get_data(), b"payload")
+
     def test_project_paths_are_relative_to_source_tree(self):
         self.assertTrue(PROJECT_DIR.endswith("Telegram_to_YaDisk"))
 
