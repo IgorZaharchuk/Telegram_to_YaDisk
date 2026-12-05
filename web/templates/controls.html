@@ -4,8 +4,7 @@
 <body class="controls-page">
 <div class="controls-toolbar">
     <span class="status-dot {% if running %}running{% else %}stopped{% endif %}"></span>
-    <form method="POST" action="{{ url_for('backup.start_backup') }}" class="inline-form"><button class="btn btn-green" {% if running %}disabled{% endif %}>{% if running %}✅ Запущен{% else %}▶️ Запустить{% endif %}</button></form>
-    <form method="POST" action="{{ url_for('backup.stop_backup') }}" style="display:inline"><button class="btn btn-red" {% if not running %}disabled{% endif %}>⏹️ Остановить</button></form>
+    <form method="POST" action="{% if running %}{{ url_for('backup.stop_backup') }}{% else %}{{ url_for('backup.start_backup') }}{% endif %}" class="inline-form"><button class="btn {% if running %}btn-red{% else %}btn-green{% endif %}">{% if running %}⏹️ Остановить{% else %}▶️ Запустить{% endif %}</button></form>
     {% if running and heartbeat_age > 0 %}<span class="controls-heartbeat">❤️ {{ "%.1f"|format(heartbeat_age) }}s</span>{% endif %}
 </div>
 {% for a in active %}
