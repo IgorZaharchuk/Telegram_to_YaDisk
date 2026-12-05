@@ -21,11 +21,8 @@
         <span id="blinker">🟢</span>
         <small id="heartbeat-age" {% if not running or not active %}hidden{% endif %}>❤️ {{ "%.1f"|format(heartbeat_age) }}s</small>
         <span style="flex:1"></span>
-        <form method="POST" action="{{ url_for('backup.start_backup') }}" style="display:inline">
-            <button class="btn btn-green" {% if running%}disabled{% endif %}>{% if running %}✅ Запущен{% else %}▶️ Запустить{% endif %}</button>
-        </form>
-        <form method="POST" action="{{ url_for('backup.stop_backup') }}" style="display:inline">
-            <button class="btn btn-red" {% if not running %}disabled{% endif %}>⏹️ Остановить</button>
+        <form id="backup-toggle-form" method="POST" action="{% if running %}{{ url_for('backup.stop_backup') }}{% else %}{{ url_for('backup.start_backup') }}{% endif %}" data-start-url="{{ url_for('backup.start_backup') }}" data-stop-url="{{ url_for('backup.stop_backup') }}" style="display:inline">
+            <button id="backup-toggle-button" class="btn {% if running %}btn-red{% else %}btn-green{% endif %}">{% if running %}⏹️ Остановить{% else %}▶️ Запустить{% endif %}</button>
         </form>
         </div>
     </div>
@@ -292,14 +289,13 @@ async function refresh() {
             heartbeat.hidden = !data.running || !Array.isArray(data.active) || data.active.length === 0;
             heartbeat.textContent = '❤️ ' + (Number(data.heartbeat_age) || 0).toFixed(1) + 's';
         }
-        const startButton = document.querySelector('form[action$="/start"] button');
-        const stopButton = document.querySelector('form[action$="/stop"] button');
-        if (startButton) {
-            startButton.disabled = !!data.running;
-            startButton.textContent = data.running ? '✅ Запущен' : '▶️ Запустить';
-        }
-        if (stopButton) {
-            stopButton.disabled = !data.running;
+        const toggleForm = document.getElementById('backup-toggle-form');
+        const toggleButton = document.getElementById('backup-toggle-button');
+        if (toggleForm && toggleButton) {
+            const running = !!data.running;
+            toggleForm.action = running ? toggleForm.dataset.stopUrl : toggleForm.dataset.startUrl;
+            toggleButton.className = 'btn ' + (running ? 'btn-red' : 'btn-green');
+            toggleButton.textContent = running ? '⏹️ Остановить' : '▶️ Запустить';
         }
     } catch (error) {
         const blinker = document.getElementById('blinker');
