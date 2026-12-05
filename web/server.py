@@ -1710,19 +1710,15 @@ def yadisk_file():
         from urllib.parse import quote
 
         filename = os.path.basename(path)
-        content_type = file_response.headers.get(
-            'Content-Type', 'application/octet-stream'
-        )
         ext = os.path.splitext(filename)[1].lower()
-        mime_map = {
+        inline_mime_map = {
             '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
             '.gif': 'image/gif', '.webp': 'image/webp',
             '.mp4': 'video/mp4', '.avi': 'video/x-msvideo',
             '.mkv': 'video/x-matroska', '.mov': 'video/quicktime',
-            '.mp3': 'audio/mpeg', '.pdf': 'application/pdf'
+            '.mp3': 'audio/mpeg',
         }
-        if ext in mime_map:
-            content_type = mime_map[ext]
+        content_type = inline_mime_map.get(ext, 'application/octet-stream')
 
         response = Response(
             file_response.iter_content(chunk_size=131072),
@@ -1730,9 +1726,11 @@ def yadisk_file():
             content_type=content_type,
             direct_passthrough=True
         )
+        disposition = 'inline' if ext in inline_mime_map else 'attachment'
         response.headers['Content-Disposition'] = (
-            f"inline; filename*=UTF-8''{quote(filename)}"
+            f"{disposition}; filename*=UTF-8''{quote(filename)}"
         )
+        response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Accept-Ranges'] = 'bytes'
         for header in ('Content-Length', 'Content-Range'):
             value = file_response.headers.get(header)
