@@ -40,20 +40,40 @@ def sanitize_name(name: str | None) -> str:
     return re.sub(r'_+', '_', name)[:100]
 
 
-def topic_id_from_message(message: Any, topic_roots: dict[int, str]) -> int:
-    """Mirror TelegramDownloader.get_topic_id_from_message() exactly."""
-    top_message_id = attr(message, 'reply_to_top_message_id')
-    if top_message_id:
-        return int(top_message_id)
-    reply_message_id = attr(message, 'reply_to_message_id')
+def topic_fields(message: Any) -> dict[str, Any]:
+    """Expose high-level and nested MTProto forum identifiers for diagnosis."""
+    reply_to = attr(message, 'reply_to')
+    topic = attr(message, 'topic')
+    return {
+        'message_thread_id': attr(message, 'message_thread_id'),
+        'topic_id_field': attr(message, 'topic_id'),
+        'topic_object_id': attr(topic, 'id'),
+        'is_topic_message': attr(message, 'is_topic_message'),
+        'reply_to_top_message_id': attr(message, 'reply_to_top_message_id'),
+        'reply_to_message_id': attr(message, 'reply_to_message_id'),
+        'raw_reply_to_top_id': attr(reply_to, 'reply_to_top_id'),
+        'raw_reply_to_msg_id': attr(reply_to, 'reply_to_msg_id'),
+        'reply_to_constructor': type(reply_to).__name__ if reply_to is not None else None,
+    }
+
+
+def topic_id_from_message(message: Any, topic_roots: dict[int, str]) -> tuple[int, str]:
+    """Prefer explicit Pyrofork thread fields, then fall back to production rule."""
+    fields = topic_fields(message)
+    for key in ('message_thread_id', 'topic_id_field', 'topic_object_id',
+                'reply_to_top_message_id', 'raw_reply_to_top_id'):
+        value = fields.get(key)
+        if value:
+            return int(value), key
+    reply_message_id = fields.get('reply_to_message_id') or fields.get('raw_reply_to_msg_id')
     if reply_message_id and int(reply_message_id) in topic_roots:
-        return int(reply_message_id)
+        return int(reply_message_id), 'reply_to_message_id_is_topic_root'
     message_id = attr(message, 'id')
     if message_id is not None and int(message_id) in topic_roots:
-        return int(message_id)
+        return int(message_id), 'message_is_topic_root'
     if reply_message_id:
-        return int(reply_message_id)
-    return 0
+        return int(reply_message_id), 'reply_to_message_id_fallback'
+    return 0, 'general_fallback'
 
 
 def file_info(message: Any) -> tuple[list[str], str | None]:
@@ -144,6 +164,7 @@ async def run(args: argparse.Namespace) -> int:
         print('Читаю историю пачками по 100 сообщений; медиа не скачиваются.')
 
         assigned: list[dict[str, Any]] = []
+        topic_field_counts: Counter[str] = Counter()
         offset_id = 0
         read_count = 0
         while True:
@@ -158,7 +179,9 @@ async def run(args: argparse.Namespace) -> int:
                 read_count += 1
                 categories, filename = file_info(message)
                 if categories:
-                    topic_id = topic_id_from_message(message, topic_roots)
+                    topic_id, topic_id_source = topic_id_from_message(message, topic_roots)
+                    fields = topic_fields(message)
+                    topic_field_counts.update(key for key, value in fields.items() if value not in (None, False, 0, ''))
                     topic_name = topic_roots.get(
                         topic_id, 'общая тема' if topic_id == 0 else f'Тема {topic_id}'
                     )
@@ -170,8 +193,8 @@ async def run(args: argparse.Namespace) -> int:
                         'relative_folder_path': f"{chat_folder}/{sanitize_name(topic_name) if topic_id else 'general'}",
                         'file_categories': categories,
                         'filename': filename,
-                        'reply_to_message_id': attr(message, 'reply_to_message_id'),
-                        'reply_to_top_message_id': attr(message, 'reply_to_top_message_id'),
+                        **fields,
+                        'topic_id_source': topic_id_source,
                         'is_topic_root': int(message.id) == topic_id and topic_id in topic_roots,
                     })
                 if args.max_messages and read_count >= args.max_messages:
@@ -222,6 +245,8 @@ async def run(args: argparse.Namespace) -> int:
             'topics_count': len(topic_roots),
             'messages_read': read_count,
             'file_messages_found': len(assigned),
+            'topic_field_presence_counts': dict(topic_field_counts),
+            'topic_id_source_counts': dict(Counter(item['topic_id_source'] for item in assigned)),
             'file_count_by_category': dict(Counter(
                 category for item in assigned for category in item['file_categories']
             )),
@@ -243,7 +268,7 @@ async def run(args: argparse.Namespace) -> int:
                     for row in topic_rows if row['first_file']
                 ],
             },
-            'assignment_rule': 'Exact mirror of TelegramDownloader.get_topic_id_from_message() in telegram_client.py',
+            'assignment_rule': 'Pyrofork explicit thread/topic fields first; MTProto reply_to fields and production fallback afterwards',
         }
         output = out_dir / f"tg2ya_pyrofork_topic_folders_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
         temp = output.with_suffix(output.suffix + '.tmp')
