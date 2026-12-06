@@ -1,4 +1,3 @@
 # Isolated test environment; does not replace requirements.txt
 pyrofork==2.3.69
-TgCrypto>=1.2.5,<2
 python-dotenv>=1.0.0,<2
