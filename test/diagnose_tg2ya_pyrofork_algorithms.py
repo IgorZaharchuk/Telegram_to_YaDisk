@@ -232,7 +232,103 @@ async def scan_raw(client: Any, chat_id: int, max_messages: int, report_dir: Pat
     return {"algorithm": "raw_GetHistory", "records": records, "error": error}
 
 
+def classify_saved_raw_record(record: dict[str, Any], high_level: dict[str, Any] | None = None) -> tuple[list[str], list[str]]:
+    """Classify a saved raw record without Telegram access.
+
+    Older checkpoints did not persist round_message/voice flags. For those two
+    subtypes only, use the matching high-level checkpoint as an explicit
+    cross-reference and report that inference.
+    """
+    media = record.get("media")
+    attrs = set(record.get("document_attribute_types", []))
+    if media == "MessageMediaPhoto":
+        return ["photo"], []
+    if media != "MessageMediaDocument":
+        return [], []
+
+    high = set((high_level or {}).get("file_attributes", []))
+    inferred: list[str] = []
+    if "DocumentAttributeAnimated" in attrs:
+        return ["animation"], inferred
+    if "DocumentAttributeSticker" in attrs:
+        return ["sticker"], inferred
+    if "DocumentAttributeVideo" in attrs:
+        if "video_note" in high:
+            inferred.append("video_note_from_high_level_checkpoint")
+            return ["video_note"], inferred
+        return ["video"], inferred
+    if "DocumentAttributeAudio" in attrs:
+        if "voice" in high:
+            inferred.append("voice_from_high_level_checkpoint")
+            return ["voice"], inferred
+        return ["audio"], inferred
+    return ["document"], inferred
+
+
+def run_offline_classification(args: argparse.Namespace) -> int:
+    report_dir = Path(args.output_dir).expanduser()
+    a_path = report_dir / "tg2ya_pyrofork_A_checkpoint.json"
+    b_path = report_dir / "tg2ya_pyrofork_B_checkpoint.json"
+    if not a_path.is_file() or not b_path.is_file():
+        raise RuntimeError(
+            "Для --offline-classify нужны оба checkpoint-файла A и B в "
+            f"{report_dir}"
+        )
+    a_data = json.loads(a_path.read_text(encoding="utf-8"))
+    b_data = json.loads(b_path.read_text(encoding="utf-8"))
+    a_records = a_data.get("messages", [])
+    b_records = b_data.get("messages", [])
+    a_by_id = {item["id"]: item for item in a_records if item.get("id") is not None}
+    b_by_id = {item["id"]: item for item in b_records if item.get("id") is not None}
+
+    inferred_counts: Counter[str] = Counter()
+    for item in b_records:
+        normalized, inferred = classify_saved_raw_record(item, a_by_id.get(item.get("id")))
+        item["normalized_categories"] = normalized
+        inferred_counts.update(inferred)
+
+    differences = []
+    for message_id in sorted(a_by_id.keys() & b_by_id.keys()):
+        expected = sorted(a_by_id[message_id].get("file_attributes", []))
+        actual = sorted(b_by_id[message_id].get("normalized_categories", []))
+        if expected != actual:
+            differences.append({
+                "id": message_id,
+                "high_level": expected,
+                "raw_normalized": actual,
+                "mime_type": b_by_id[message_id].get("mime_type"),
+                "document_attribute_types": b_by_id[message_id].get("document_attribute_types", []),
+            })
+
+    report = {
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "offline_only": True,
+        "telegram_requests": 0,
+        "chat_id": args.chat_id,
+        "source_checkpoints": [str(a_path), str(b_path)],
+        "algorithms": {
+            "A": summary(a_records, "file_attributes"),
+            "B_raw_overlapping": summary(b_records, "raw_categories"),
+            "C_normalized": summary(b_records, "normalized_categories"),
+        },
+        "classification_comparison_A_vs_C": {
+            "compared_message_ids": len(a_by_id.keys() & b_by_id.keys()),
+            "different_count": len(differences),
+            "first_30_differences": differences[:30],
+            "subtypes_inferred_from_A_checkpoint": dict(inferred_counts),
+        },
+    }
+    output = report_dir / f"tg2ya_pyrofork_offline_classification_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+    save_json(output, report)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    print(f"Офлайн-отчёт: {output}")
+    return 0
+
+
 async def run(args: argparse.Namespace) -> int:
+    if args.offline_classify:
+        return run_offline_classification(args)
+
     load_dotenv()
     api_id = os.getenv("API_ID", "").strip()
     api_hash = os.getenv("API_HASH", "").strip()
@@ -337,6 +433,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-messages", type=int, default=0, help="0 = full history")
     parser.add_argument("--workdir", default="test")
     parser.add_argument("--output-dir", default="test/reports")
+    parser.add_argument(
+        "--offline-classify",
+        action="store_true",
+        help="Classify existing A/B checkpoints only; makes no Telegram connection or requests",
+    )
     args = parser.parse_args()
     if args.max_messages < 0:
         parser.error("--max-messages must be >= 0")
