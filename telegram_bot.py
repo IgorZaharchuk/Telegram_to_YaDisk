@@ -1148,6 +1148,8 @@ async def watch_scan_menu(
                 if state == last_state:
                     continue
                 last_state = state
+                if await _bot_state.get_menu(uid) != menu_name:
+                    return
                 msg_id = await _bot_state.get_msg(uid)
                 if msg_id:
                     await _bot_state.set_editing(uid, True)
@@ -1168,7 +1170,7 @@ async def watch_scan_menu(
         if await _bot_state.get_menu(uid) == menu_name:
             text, kb = await render_func()
             state = (text, repr(kb.inline_keyboard if kb else None))
-            if state != last_state:
+            if state != last_state and await _bot_state.get_menu(uid) == menu_name:
                 msg_id = await _bot_state.get_msg(uid)
                 if msg_id:
                     await safe_edit(bot, uid, msg_id, text, kb, is_user_action=False)
