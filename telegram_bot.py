@@ -1173,9 +1173,15 @@ async def watch_scan_menu(
             if state != last_state and await _bot_state.get_menu(uid) == menu_name:
                 msg_id = await _bot_state.get_msg(uid)
                 if msg_id:
-                    await safe_edit(bot, uid, msg_id, text, kb, is_user_action=False)
+                    await _bot_state.set_editing(uid, True)
+                    try:
+                        await safe_edit(bot, uid, msg_id, text, kb, is_user_action=False)
+                    finally:
+                        await _bot_state.set_editing(uid, False)
     except asyncio.CancelledError:
         pass
+    except Exception:
+        logger.exception("Ошибка финального обновления меню сканирования для %s", uid)
 
 
 class MenuRenderer:
