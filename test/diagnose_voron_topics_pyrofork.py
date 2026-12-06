@@ -184,6 +184,12 @@ async def run(args: argparse.Namespace) -> int:
             )
             if progress["complete"]:
                 continue
+            if topic_id == 1:
+                progress["complete"] = True
+                progress["skipped"] = "General topic: messages are covered by global chat history, not a normal reply thread"
+                state["general_topic_note"] = "General topic (id=1) skipped in GetReplies; use the full-history diagnostic report for its messages."
+                save_checkpoint(checkpoint, state)
+                continue
 
             print(f"[{index}/{len(state['topics'])}] Тема {topic_id}: {topic['title']!r}")
             seen_page_cursors: set[int] = set()
@@ -275,6 +281,7 @@ async def run(args: argparse.Namespace) -> int:
             "messages": len(rows),
             "file_candidates": sum(bool(item["media"]["file_candidate"]) for item in rows),
             "complete": bool(state["topic_progress"].get(str(topic_id), {}).get("complete")),
+            "skipped": state["topic_progress"].get(str(topic_id), {}).get("skipped"),
         })
 
     report = {
@@ -292,6 +299,7 @@ async def run(args: argparse.Namespace) -> int:
         "messages_with_file_media": len(file_candidates),
         "raw_media_constructor_counts": dict(media_counts),
         "topics": topic_summaries,
+        "general_topic_note": state.get("general_topic_note"),
         "errors": state["errors"],
         "complete": state["complete"],
         "checkpoint": str(checkpoint),
