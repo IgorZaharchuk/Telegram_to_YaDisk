@@ -1,14 +1,13 @@
 # Pyrofork: read-only test on the Voron chat
 
-The test lives entirely under `test/`. It does not change the production bot
-or its installed Pyrogram package.
+All experimental files live under `test/`. The production bot, its installed
+Pyrogram package, and backup database are not modified.
 
-**Maintenance caveat:** Pyrofork 2.3.69 is the published PyPI version selected
-for this experiment. Its upstream repository is archived, so this is a
-compatibility investigation, not a recommendation to replace production
-Pyrogram.
+**Maintenance caveat:** Pyrofork 2.3.69 is the published version selected for
+this experiment. Its upstream repository is archived; this is a compatibility
+investigation, not a recommendation to replace production Pyrogram.
 
-## 1. Create a separate environment
+## 1. Separate environment
 
 Run from the repository root:
 
@@ -19,35 +18,56 @@ test/.venv-pyrofork/bin/python -m pip install -r test/requirements-pyrofork.txt
 test/.venv-pyrofork/bin/python -c 'import pyrogram; print(pyrogram.__version__, pyrogram.__file__)'
 ```
 
-Pyrofork is installed only in `test/.venv-pyrofork`; never install it into the
-production `venv`, because both distributions provide the `pyrogram`
-import namespace.
+Pyrofork must stay in `test/.venv-pyrofork`: both distributions provide the
+`pyrogram` import namespace.
 
-## 2. Run the diagnostic
+## 2. Existing broad-history diagnostic
 
-The script reads `API_ID`, `API_HASH`, and the existing `STRING_SESSION`
-from the project `.env`. It reuses that session string in memory, so no
-Telegram login or new authorization is needed and no session file is created.
+This was already run and produced the initial Pyrofork result:
 
 ```bash
-test/.venv-pyrofork/bin/python test/diagnose_voron_pyrofork.py
+test/.venv-pyrofork/bin/python test/diagnose_voron_pyrofork.py --max-messages 0
 ```
 
-The default target is the already configured Voron chat ID
-`-1001859045426`. To stop after a smaller sample, use
-`--max-messages 500`; use `--max-messages 0` for the full history.
+It reads the global chat history and records high-level media attributes.
+It is not the per-topic diagnostic described below.
 
-The test client uses `no_updates=True` and shares the existing account
-authorization. Run only one copy of this diagnostic at a time.
+## 3. Resumable per-topic diagnostic
 
-## 3. Safety and output
+The new script uses Pyrofork's `get_forum_topics()` to enumerate topics and
+raw MTProto `messages.GetReplies` to read each topic's replies. Each reply
+page is capped at 100 messages. It inspects raw media constructors
+(`MessageMediaPhoto`, `MessageMediaDocument`, etc.) and document attributes,
+without downloading any file or saving message text/captions.
 
-The diagnostic only calls chat lookup, forum-topic listing, and history-reading
-methods. It does not send messages, download media, join/leave the group,
-change settings, or write to the backup database. It records message IDs,
-dates, media attribute presence, file metadata, reply/topic fields, and counts;
-it does not record message text or captions.
+Start a fresh run:
 
-Reports are written under `test/reports/` with mode 0600. Review the report
-locally before sharing. If Telegram returns FloodWait, the script records the
-requested wait and stops instead of retrying automatically.
+```bash
+test/.venv-pyrofork/bin/python test/diagnose_voron_topics_pyrofork.py
+```
+
+If Telegram returns `FloodWait`, the script stops and saves its checkpoint.
+Wait for the requested interval, then resume using the same checkpoint:
+
+```bash
+test/.venv-pyrofork/bin/python test/diagnose_voron_topics_pyrofork.py --resume
+```
+
+Do not delete or rename `test/reports/voron_topics_checkpoint.json` between
+runs. To start a completely new scan, move that checkpoint aside or choose a
+new path with `--checkpoint`. Each completed run writes a separate timestamped
+JSON report under `test/reports/`.
+
+The checkpoint stores topic IDs, per-topic offsets, message IDs and limited
+media metadata; it is written atomically with file mode 0600. It contains no
+message text or captions. The diagnostic shares the existing
+`STRING_SESSION` in memory, uses `no_updates=True`, creates no new Telegram
+authorization, and must not run concurrently with another process using the
+same session.
+
+## 4. Safety
+
+Both diagnostics are read-only: no messages are sent, no media is downloaded,
+the group is not joined/left, settings are not changed, and the backup database
+is not accessed. Review reports locally before sharing; they contain chat and
+topic names, message IDs, dates, and media metadata.
