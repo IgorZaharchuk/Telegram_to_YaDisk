@@ -109,7 +109,8 @@ async def run(args: argparse.Namespace) -> int:
     import pyrogram
     from pyrogram import Client
     from pyrogram.errors import FloodWait
-    from pyrogram.raw.functions.messages import GetReplies
+    from pyrogram import types
+    from pyrogram.raw.functions.messages import GetForumTopics, GetReplies
 
     checkpoint = Path(args.checkpoint).expanduser()
     if args.resume:
@@ -159,17 +160,40 @@ async def run(args: argparse.Namespace) -> int:
         }
 
         if not state["topics"]:
-            print("Получаю список тем штатным get_forum_topics().")
+            print("Получаю список тем через raw messages.GetForumTopics().")
+            peer = await client.resolve_peer(args.chat_id)
             topics = []
-            async for topic in client.get_forum_topics(args.chat_id):
-                topics.append({
-                    "id": int(topic.id),
-                    "title": str(attr(topic, "title", "") or ""),
-                    "closed": bool(attr(topic, "is_closed", attr(topic, "closed", False))),
-                    "hidden": bool(attr(topic, "is_hidden", attr(topic, "hidden", False))),
-                })
+            offset_date = 0
+            offset_id = 0
+            offset_topic = 0
+            while True:
+                result = await client.invoke(GetForumTopics(
+                    peer=peer,
+                    offset_date=offset_date,
+                    offset_id=offset_id,
+                    offset_topic=offset_topic,
+                    limit=100,
+                ), sleep_threshold=-1)
+                raw_topics = list(attr(result, "topics", []) or [])
+                if not raw_topics:
+                    break
+                for raw_topic in raw_topics:
+                    topic = types.ForumTopic._parse(raw_topic)
+                    topics.append({
+                        "id": int(topic.id),
+                        "title": str(attr(topic, "title", "") or ""),
+                        "closed": bool(attr(topic, "is_closed", attr(topic, "closed", False))),
+                        "hidden": bool(attr(topic, "is_hidden", attr(topic, "hidden", False))),
+                    })
+                last_topic = raw_topics[-1]
+                offset_date = int(attr(last_topic, "date", 0) or 0)
+                offset_id = int(attr(last_topic, "top_message", 0) or 0)
+                offset_topic = int(attr(last_topic, "id", 0) or 0)
+                if len(raw_topics) < 100:
+                    break
                 if len(topics) % 100 == 0:
                     print(f"Найдено тем: {len(topics)}")
+                await asyncio.sleep(args.delay)
             state["topics"] = topics
             save_checkpoint(checkpoint, state)
             print(f"Всего тем получено: {len(topics)}")
