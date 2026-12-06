@@ -116,6 +116,7 @@ async def run(args: argparse.Namespace) -> int:
         if not checkpoint.is_file():
             raise RuntimeError(f"Файл checkpoint не найден: {checkpoint}")
         state = json.loads(checkpoint.read_text(encoding="utf-8"))
+        state["errors"] = [item for item in state.get("errors", []) if item.get("error") != "FloodWait"]
         if int(state.get("chat_id", 0)) != args.chat_id:
             raise RuntimeError("Checkpoint относится к другому chat_id")
     else:
