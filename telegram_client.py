@@ -19,10 +19,6 @@ from typing import Optional, Dict, List, Tuple, Set, Callable, Any, Union
 from pathlib import Path
 from collections import defaultdict
 
-from pyrogram_compat import ensure_pyrogram_event_loop
-
-ensure_pyrogram_event_loop()
-
 from database import (
     DatabaseManager, get_db,
     STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
