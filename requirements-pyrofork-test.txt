@@ -1,3 +1,0 @@
-# Isolated test environment; does not replace requirements.txt
-pyrofork==2.3.69
-python-dotenv>=1.0.0,<2
