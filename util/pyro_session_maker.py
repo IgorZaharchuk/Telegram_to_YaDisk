@@ -9,9 +9,6 @@ import asyncio
 import getpass
 import sys
 
-from pyrogram_compat import ensure_pyrogram_event_loop
-
-ensure_pyrogram_event_loop()
 from pyrogram import Client
 from pyrogram.errors import (
     PhoneNumberInvalid, PhoneCodeInvalid, PhoneCodeExpired,
