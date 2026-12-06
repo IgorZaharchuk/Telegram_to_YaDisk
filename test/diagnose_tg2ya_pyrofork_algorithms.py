@@ -61,23 +61,43 @@ def raw_record(message: Any) -> dict[str, Any]:
     mime = attr(attr(media, "document"), "mime_type")
     size = attr(attr(media, "document"), "size")
     categories: list[str] = []
+    normalized_categories: list[str] = []
     if media_type == "MessageMediaPhoto":
         categories.append("photo")
+        normalized_categories.append("photo")
     elif media_type == "MessageMediaDocument":
         categories.append("document")
-        if "DocumentAttributeVideo" in attribute_types or (mime or "").startswith("video/"):
+        video_attr = next((item for item in attrs if type(item).__name__ == "DocumentAttributeVideo"), None)
+        audio_attr = next((item for item in attrs if type(item).__name__ == "DocumentAttributeAudio"), None)
+        if video_attr is not None or (mime or "").startswith("video/"):
             categories.append("video")
-        if "DocumentAttributeAudio" in attribute_types or (mime or "").startswith("audio/"):
+        if audio_attr is not None or (mime or "").startswith("audio/"):
             categories.append("audio")
         if "DocumentAttributeAnimated" in attribute_types:
             categories.append("animation")
         if "DocumentAttributeSticker" in attribute_types:
             categories.append("sticker")
+
+        # Match Pyrofork's high-level mutually exclusive media properties.
+        # MIME alone does not make a document a video: the video attribute does.
+        if "DocumentAttributeAnimated" in attribute_types:
+            normalized_categories.append("animation")
+        elif "DocumentAttributeSticker" in attribute_types:
+            normalized_categories.append("sticker")
+        elif video_attr is not None:
+            normalized_categories.append(
+                "video_note" if bool(attr(video_attr, "round_message", False)) else "video"
+            )
+        elif audio_attr is not None:
+            normalized_categories.append("voice" if bool(attr(audio_attr, "voice", False)) else "audio")
+        else:
+            normalized_categories.append("document")
     return {
         "id": attr(message, "id"),
         "raw_type": type(message).__name__,
         "media": media_type,
         "raw_categories": categories,
+        "normalized_categories": normalized_categories,
         "mime_type": mime,
         "file_name": filename,
         "file_size": size,
@@ -274,9 +294,29 @@ async def run(args: argparse.Namespace) -> int:
         # it separates photo/document/video/audio using raw media constructors and attributes.
         report["algorithms"]["C"] = {
             "algorithm": "offline_raw_media_attribute_classifier",
-            "summary": summary(second["records"], "raw_categories"),
+            "summary": summary(second["records"], "normalized_categories"),
+            "raw_overlapping_category_counts": summary(second["records"], "raw_categories")["classification_counts"],
             "unsupported_media_count": sum(item.get("media") == "MessageMediaUnsupported" for item in second["records"]),
             "no_media_count": sum(item.get("media") is None for item in second["records"]),
+        }
+        a_by_id = {item["id"]: item for item in first["records"] if item.get("id") is not None}
+        b_by_id = {item["id"]: item for item in second["records"] if item.get("id") is not None}
+        classification_differences = []
+        for message_id in sorted(a_by_id.keys() & b_by_id.keys()):
+            expected = sorted(a_by_id[message_id].get("file_attributes", []))
+            actual = sorted(b_by_id[message_id].get("normalized_categories", []))
+            if expected != actual:
+                classification_differences.append({
+                    "id": message_id,
+                    "high_level": expected,
+                    "raw_normalized": actual,
+                    "mime_type": b_by_id[message_id].get("mime_type"),
+                    "document_attribute_types": b_by_id[message_id].get("document_attribute_types", []),
+                })
+        report["classification_comparison_A_vs_C"] = {
+            "compared_message_ids": len(a_by_id.keys() & b_by_id.keys()),
+            "different_count": len(classification_differences),
+            "first_30_differences": classification_differences[:30],
         }
     finally:
         if client.is_connected:
