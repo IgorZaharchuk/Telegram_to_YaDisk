@@ -37,11 +37,13 @@ It is not the per-topic diagnostic described below.
 The new script uses raw MTProto `messages.GetForumTopics` to enumerate topics
 and `messages.GetReplies` to read each topic's replies (the high-level
 `get_forum_topics()` in this Pyrofork release has an argument-name bug).
-Each reply page is capped at 100 messages. After each full page it pauses for
-one second by default (`--delay` can override this). On Telegram `FloodWait`,
-it waits for the requested interval plus a one-second safety margin and
-automatically retries the same request; the scan continues without manual
-intervention. It inspects raw media constructors
+Each reply page is capped at 100 messages. It pauses after every
+`GetReplies` request, including short and empty final pages and transitions
+between topics. The default pause is two seconds (`--delay` can override it).
+On Telegram `FloodWait` up to 60 seconds, it waits for the requested interval
+plus a one-second safety margin and retries the same request. If Telegram asks
+for more than 60 seconds, the script saves its checkpoint and stops instead of
+waiting for minutes or hours; continue later with `--resume`. It inspects raw media constructors
 (`MessageMediaPhoto`, `MessageMediaDocument`, etc.) and document attributes,
 without downloading any file or saving message text/captions. Telegram’s
 General topic (id=1) is intentionally excluded from `GetReplies`: its messages
