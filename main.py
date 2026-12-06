@@ -21,10 +21,6 @@ from pathlib import Path
 from typing import Optional, Dict, List, Any, Set, Tuple
 from dotenv import load_dotenv
 
-# Initialize the loop before any module can import Pyrogram's sync wrappers.
-from pyrogram_compat import ensure_pyrogram_event_loop
-ensure_pyrogram_event_loop()
-
 # Load project configuration before resolving PID/lock paths below.
 load_dotenv(Path(__file__).resolve().with_name('.env'))
 
