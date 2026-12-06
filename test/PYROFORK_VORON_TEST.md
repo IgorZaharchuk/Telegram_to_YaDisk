@@ -34,9 +34,14 @@ It is not the per-topic diagnostic described below.
 
 ## 3. Resumable per-topic diagnostic
 
-The new script uses Pyrofork's `get_forum_topics()` to enumerate topics and
-raw MTProto `messages.GetReplies` to read each topic's replies. Each reply
-page is capped at 100 messages. It inspects raw media constructors
+The new script uses raw MTProto `messages.GetForumTopics` to enumerate topics
+and `messages.GetReplies` to read each topic's replies (the high-level
+`get_forum_topics()` in this Pyrofork release has an argument-name bug).
+Each reply page is capped at 100 messages. After each full page it pauses for
+one second by default (`--delay` can override this). On Telegram `FloodWait`,
+it waits for the requested interval plus a one-second safety margin and
+automatically retries the same request; the scan continues without manual
+intervention. It inspects raw media constructors
 (`MessageMediaPhoto`, `MessageMediaDocument`, etc.) and document attributes,
 without downloading any file or saving message text/captions. Telegram’s
 General topic (id=1) is intentionally excluded from `GetReplies`: its messages
@@ -50,8 +55,8 @@ Start a fresh run:
 test/.venv-pyrofork/bin/python test/diagnose_voron_topics_pyrofork.py
 ```
 
-If Telegram returns `FloodWait`, the script stops and saves its checkpoint.
-Wait for the requested interval, then resume using the same checkpoint:
+If the process is interrupted for another reason, resume using the same
+checkpoint:
 
 ```bash
 test/.venv-pyrofork/bin/python test/diagnose_voron_topics_pyrofork.py --resume
