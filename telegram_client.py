@@ -19,10 +19,6 @@ from typing import Optional, Dict, List, Tuple, Set, Callable, Any, Union
 from pathlib import Path
 from collections import defaultdict
 
-from pyrogram_compat import ensure_pyrogram_event_loop
-
-ensure_pyrogram_event_loop()
-
 from database import (
     DatabaseManager, get_db,
     STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
@@ -126,7 +122,7 @@ class RateLimiter:
 
 
 from pyrogram import Client
-from pyrogram.raw.functions.channels import GetForumTopics
+from pyrogram.raw.functions.messages import GetForumTopics
 from pyrogram.errors import FloodWait, MessageIdInvalid, MessageEmpty
 from pyrogram.types import Message
 
@@ -562,7 +558,7 @@ class TelegramDownloader:
                 await self.rate_limiter.acquire()
                 try:
                     result: Any = await self.client.invoke(
-                        GetForumTopics(channel=channel, offset_date=0, offset_id=0,
+                        GetForumTopics(peer=channel, offset_date=0, offset_id=0,
                                        offset_topic=offset_topic, limit=100)
                     )
                 except FloodWait as e:
@@ -646,6 +642,14 @@ class TelegramDownloader:
         """Определяет тему, включая корневое сообщение с собственным файлом."""
         if not message:
             return None
+        # Pyrofork exposes the forum thread directly on Message. Prefer
+        # these fields; retain the Pyrogram-compatible fallbacks for older
+        # serialized messages and reply metadata.
+        for field in ("message_thread_id", "topic_object_id"):
+            topic_id = getattr(message, field, None)
+            if topic_id:
+                return topic_id
+
         top_message_id = getattr(message, 'reply_to_top_message_id', None)
         if top_message_id:
             return top_message_id
