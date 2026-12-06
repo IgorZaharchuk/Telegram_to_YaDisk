@@ -1,0 +1,3 @@
+# Isolated test environment only; do not install into the production venv
+pyrofork==2.3.69
+python-dotenv>=1.0.0,<2
