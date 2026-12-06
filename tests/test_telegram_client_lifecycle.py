@@ -108,8 +108,28 @@ class TelegramTopicIdTests(unittest.TestCase):
     def setUp(self):
         self.downloader = TelegramDownloader({"api_id": 1, "api_hash": "test"})
 
-    def test_forum_root_id_takes_precedence_over_direct_reply_id(self):
+    def test_pyrofork_message_thread_id_has_highest_priority(self):
         message = SimpleNamespace(
+            message_thread_id=3249,
+            topic_object_id=3250,
+            reply_to_top_message_id=120,
+            reply_to_message_id=145,
+        )
+        self.assertEqual(self.downloader.get_topic_id_from_message(message), 3249)
+
+    def test_pyrofork_topic_object_id_is_used_when_thread_id_is_missing(self):
+        message = SimpleNamespace(
+            message_thread_id=None,
+            topic_object_id=3250,
+            reply_to_top_message_id=120,
+            reply_to_message_id=145,
+        )
+        self.assertEqual(self.downloader.get_topic_id_from_message(message), 3250)
+
+    def test_forum_root_id_remains_fallback_without_pyrofork_fields(self):
+        message = SimpleNamespace(
+            message_thread_id=None,
+            topic_object_id=None,
             reply_to_top_message_id=120,
             reply_to_message_id=145,
         )
