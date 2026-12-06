@@ -646,6 +646,14 @@ class TelegramDownloader:
         """Определяет тему, включая корневое сообщение с собственным файлом."""
         if not message:
             return None
+        # Pyrofork exposes the forum thread directly on Message. Prefer
+        # these fields; retain the Pyrogram-compatible fallbacks for older
+        # serialized messages and reply metadata.
+        for field in ("message_thread_id", "topic_object_id"):
+            topic_id = getattr(message, field, None)
+            if topic_id:
+                return topic_id
+
         top_message_id = getattr(message, 'reply_to_top_message_id', None)
         if top_message_id:
             return top_message_id
