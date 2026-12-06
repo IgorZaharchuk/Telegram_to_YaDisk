@@ -1126,6 +1126,56 @@ async def watch_menu(uid: int, bot: Any, menu_name: str, format_func: Callable, 
         pass
 
 
+async def watch_scan_menu(
+    uid: int, bot: Any, menu_name: str, render_func: Callable[[], Any]
+) -> None:
+    """Обновляет открытое меню чатов, пока выполняется сканирование."""
+    last_state: Optional[Tuple[str, str]] = None
+    errors = 0
+    try:
+        logger.info("🔄 Автообновление меню сканирования запущено для %s", uid)
+        while True:
+            await asyncio.sleep(C.UPDATE_INTERVAL)
+            if await _bot_state.get_menu(uid) != menu_name:
+                return
+            if not is_backup_running():
+                break
+            if await _bot_state.is_editing(uid):
+                continue
+            try:
+                text, kb = await render_func()
+                state = (text, repr(kb.inline_keyboard if kb else None))
+                if state == last_state:
+                    continue
+                last_state = state
+                msg_id = await _bot_state.get_msg(uid)
+                if msg_id:
+                    await _bot_state.set_editing(uid, True)
+                    try:
+                        await safe_edit(bot, uid, msg_id, text, kb, is_user_action=False)
+                        errors = 0
+                    finally:
+                        await _bot_state.set_editing(uid, False)
+            except Exception:
+                errors += 1
+                logger.exception("Ошибка автообновления меню сканирования для %s", uid)
+                if errors >= 5:
+                    break
+                await asyncio.sleep(min(errors * 5, 30))
+
+        # Refresh once after the scan exits so the progress indicator and
+        # scan-only buttons are replaced with the final menu state.
+        if await _bot_state.get_menu(uid) == menu_name:
+            text, kb = await render_func()
+            state = (text, repr(kb.inline_keyboard if kb else None))
+            if state != last_state:
+                msg_id = await _bot_state.get_msg(uid)
+                if msg_id:
+                    await safe_edit(bot, uid, msg_id, text, kb, is_user_action=False)
+    except asyncio.CancelledError:
+        pass
+
+
 class MenuRenderer:
     """Универсальный рендерер меню."""
     
@@ -1183,7 +1233,15 @@ class MenuRenderer:
                 name=f"menu-watcher-{self.uid}",
             )
             await _bot_state.set_watcher_task(f"menu_{self.uid}", self._watcher_task)
-        
+        elif msg_id and menu_type in ('chats', 'chat_manage') and is_backup_running():
+            self._watcher_task = asyncio.create_task(
+                watch_scan_menu(
+                    self.uid, self.bot, menu_type, lambda: handler(**kwargs)
+                ),
+                name=f"scan-menu-watcher-{self.uid}",
+            )
+            await _bot_state.set_watcher_task(f"menu_{self.uid}", self._watcher_task)
+
         return msg_id
     
     async def _render_main(self, **kwargs) -> Tuple[str, InlineKeyboardMarkup]:
@@ -1807,32 +1865,10 @@ async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Option
         await send_temp_message(bot, uid, "⚠️ Сначала остановите backup или текущее сканирование")
         return
     db: DatabaseManager = await get_db()
-    status: dict = await get_cached_bot_status(db)
-    name: str = status.get('chat_names', {}).get(str(chat_id), f"Chat {chat_id}")
     await db.clear_scan_progress()
     subprocess.Popen([sys.executable, str(MAIN_SCRIPT), "--scan-only", "--full-scan", f"--chat-id={chat_id}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR)
     await asyncio.sleep(1)
     await show_chat_manage(uid, bot, chat_id, edit_id)
-    async def watch_scan():
-        db = await get_db()
-        last_text = ""
-        for _ in range(120):
-            await asyncio.sleep(5)
-            sp = await db.get_scan_progress()
-            if _scan_progress_complete(sp, chat_id) or not is_backup_running():
-                break
-            renderer = MenuRenderer(bot, uid)
-            text, kb = await renderer._render_chat_manage(chat_id=chat_id)
-            if text != last_text:
-                last_text = text
-                msg_id = await _bot_state.get_msg(uid)
-                if msg_id:
-                    await safe_edit(bot, uid, msg_id, text, kb, is_user_action=False)
-        text, kb = await MenuRenderer(bot, uid)._render_chat_manage(chat_id=chat_id)
-        msg_id = await _bot_state.get_msg(uid)
-        if msg_id:
-            await safe_edit(bot, uid, msg_id, text, kb, is_user_action=False)
-    _bot_state.create_background_task(watch_scan(), name=f"scan-watcher-{chat_id}")
 
 
 async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
@@ -1845,30 +1881,6 @@ async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = 
     subprocess.Popen([sys.executable, str(MAIN_SCRIPT), "--scan-only", "--full-scan"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR)
     await asyncio.sleep(1)
     await show_chats(uid, bot, edit_id)
-    async def watch_scan_all():
-        db = await get_db()
-        last_text = ""
-        for _ in range(120):
-            await asyncio.sleep(5)
-            sp = await db.get_scan_progress()
-            # Progress is per-chat: a completed first chat does not mean
-            # the full multi-chat scan has finished. Wait for the process.
-            if not is_backup_running():
-                break
-            renderer = MenuRenderer(bot, uid)
-            text, kb = await renderer._render_chats()
-            if text != last_text:
-                last_text = text
-                msg_id = await _bot_state.get_msg(uid)
-                if msg_id:
-                    await safe_edit(bot, uid, msg_id, text, kb, is_user_action=False)
-        renderer = MenuRenderer(bot, uid)
-        text, kb = await renderer._render_chats()
-        msg_id = await _bot_state.get_msg(uid)
-        if msg_id:
-            await safe_edit(bot, uid, msg_id, text, kb, is_user_action=False)
-    _bot_state.create_background_task(watch_scan_all(), name="scan-watcher-all")
-
 
 async def handle_remove_chat(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Удаляет чат."""
