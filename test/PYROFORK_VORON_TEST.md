@@ -38,7 +38,11 @@ The new script uses Pyrofork's `get_forum_topics()` to enumerate topics and
 raw MTProto `messages.GetReplies` to read each topic's replies. Each reply
 page is capped at 100 messages. It inspects raw media constructors
 (`MessageMediaPhoto`, `MessageMediaDocument`, etc.) and document attributes,
-without downloading any file or saving message text/captions.
+without downloading any file or saving message text/captions. Telegram’s
+General topic (id=1) is intentionally excluded from `GetReplies`: its messages
+are not a normal reply thread, so use the already generated full-history report
+(`voron_pyrofork_20261206_153432.json`) for General. The per-topic report marks
+this exclusion explicitly.
 
 Start a fresh run:
 
