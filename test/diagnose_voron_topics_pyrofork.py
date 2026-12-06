@@ -98,6 +98,16 @@ def save_checkpoint(path: Path, state: dict[str, Any]) -> None:
     os.chmod(path, 0o600)
 
 
+async def with_floodwait_retry(operation: Any, flood_wait_type: Any, label: str) -> Any:
+    while True:
+        try:
+            return await operation()
+        except flood_wait_type as exc:
+            seconds = int(attr(exc, "value", 0) or 1)
+            print(f"FloodWait в {label}: пауза {seconds} сек., затем продолжаю.")
+            await asyncio.sleep(seconds + 1)
+
+
 async def run(args: argparse.Namespace) -> int:
     load_dotenv()
     api_id_text = os.getenv("API_ID", "").strip()
@@ -150,8 +160,10 @@ async def run(args: argparse.Namespace) -> int:
     stopped_for_flood = False
     try:
         print("Подключаю Pyrofork с существующей STRING_SESSION.")
-        await client.start()
-        chat = await client.get_chat(args.chat_id)
+        await with_floodwait_retry(client.start, FloodWait, "подключении")
+        chat = await with_floodwait_retry(
+            lambda: client.get_chat(args.chat_id), FloodWait, "получении чата"
+        )
         state["chat"] = {
             "id": attr(chat, "id"),
             "title": attr(chat, "title"),
@@ -161,19 +173,25 @@ async def run(args: argparse.Namespace) -> int:
 
         if not state["topics"]:
             print("Получаю список тем через raw messages.GetForumTopics().")
-            peer = await client.resolve_peer(args.chat_id)
+            peer = await with_floodwait_retry(
+                lambda: client.resolve_peer(args.chat_id), FloodWait, "получении peer"
+            )
             topics = []
             offset_date = 0
             offset_id = 0
             offset_topic = 0
             while True:
-                result = await client.invoke(GetForumTopics(
-                    peer=peer,
-                    offset_date=offset_date,
-                    offset_id=offset_id,
-                    offset_topic=offset_topic,
-                    limit=100,
-                ), sleep_threshold=-1)
+                result = await with_floodwait_retry(
+                    lambda: client.invoke(GetForumTopics(
+                        peer=peer,
+                        offset_date=offset_date,
+                        offset_id=offset_id,
+                        offset_topic=offset_topic,
+                        limit=100,
+                    ), sleep_threshold=-1),
+                    FloodWait,
+                    "получении списка тем",
+                )
                 raw_topics = list(attr(result, "topics", []) or [])
                 if not raw_topics:
                     break
@@ -198,7 +216,9 @@ async def run(args: argparse.Namespace) -> int:
             save_checkpoint(checkpoint, state)
             print(f"Всего тем получено: {len(topics)}")
 
-        peer = await client.resolve_peer(args.chat_id)
+        peer = await with_floodwait_retry(
+            lambda: client.resolve_peer(args.chat_id), FloodWait, "получении peer"
+        )
         total_pages = 0
         for index, topic in enumerate(state["topics"], 1):
             topic_id = int(topic["id"])
@@ -218,17 +238,21 @@ async def run(args: argparse.Namespace) -> int:
             print(f"[{index}/{len(state['topics'])}] Тема {topic_id}: {topic['title']!r}")
             seen_page_cursors: set[int] = set()
             while True:
-                page = await client.invoke(GetReplies(
-                    peer=peer,
-                    msg_id=topic_id,
-                    offset_id=int(progress["offset_id"]),
-                    offset_date=0,
-                    add_offset=0,
-                    limit=PAGE_SIZE,
-                    max_id=0,
-                    min_id=0,
-                    hash=0,
-                ))
+                page = await with_floodwait_retry(
+                    lambda: client.invoke(GetReplies(
+                        peer=peer,
+                        msg_id=topic_id,
+                        offset_id=int(progress["offset_id"]),
+                        offset_date=0,
+                        add_offset=0,
+                        limit=PAGE_SIZE,
+                        max_id=0,
+                        min_id=0,
+                        hash=0,
+                    )),
+                    FloodWait,
+                    f"чтении темы {topic_id}",
+                )
                 raw_messages = list(attr(page, "messages", []) or [])
                 if not raw_messages:
                     progress["complete"] = True
@@ -280,10 +304,9 @@ async def run(args: argparse.Namespace) -> int:
         state["errors"].append({
             "error": "FloodWait",
             "wait_seconds": int(attr(exc, "value", 0) or 0),
-            "note": "Сканирование остановлено; продолжить с checkpoint через --resume",
+            "note": "Необработанный FloodWait вне обёрнутых запросов",
         })
-        print(f"FloodWait: Telegram запросил паузу {attr(exc, 'value', '?')} сек. "
-              "Прогресс сохранён, повторного запроса не будет.")
+        print(f"Необработанный FloodWait: {attr(exc, 'value', '?')} сек.")
     except Exception as exc:
         state["errors"].append({"error": f"{type(exc).__name__}: {exc}"})
         print(f"Ошибка: {type(exc).__name__}: {exc}")
@@ -352,8 +375,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--resume", action="store_true",
                         help="Continue from an existing checkpoint")
     parser.add_argument("--output", default=None)
-    parser.add_argument("--delay", type=float, default=0.5,
-                        help="Pause between pages, in seconds")
+    parser.add_argument("--delay", type=float, default=1.0,
+                        help="Pause after each full 100-message page, in seconds")
     args = parser.parse_args()
     if args.delay < 0:
         parser.error("--delay must be >= 0")
