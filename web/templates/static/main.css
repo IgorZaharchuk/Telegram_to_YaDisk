@@ -382,3 +382,16 @@ nav a:hover, nav a.active {
         letter-spacing: -.2px;
     }
 }
+
+/* Dashboard header: clearer backup indicator and project name. */
+.dashboard-status-dot {
+    width: 12px;
+    height: 12px;
+    flex: 0 0 12px;
+}
+.dashboard-title {
+    color: #ccd6f6;
+    font-size: 16px;
+    font-weight: 800;
+    white-space: nowrap;
+}
