@@ -23,7 +23,7 @@ test/.venv-pyrofork/bin/python test/diagnose_tg2ya_pyrofork_algorithms.py --max-
 
 - **A — high-level:** `get_chat_history()`, разбор Pyrofork Message и его полей photo/video/document/audio и др.; прогресс и контрольные точки группируются по 100 сообщений.
 - **B — raw MTProto:** `messages.GetHistory(limit=100)`, разбор сырых media-конструкторов и атрибутов документа.
-- **C — offline classifier:** повторная классификация уже полученных raw-страниц по типам media и DocumentAttribute; дополнительных запросов к Telegram не делает.
+- **C — offline classifier:** повторная классификация уже полученных raw-страниц по типам media и DocumentAttribute; дополнительных запросов к Telegram не делает. Нормализует категории в стиле high-level Pyrofork: `photo`, `video`, `video_note`, `audio`, `voice`, `animation`, `sticker`, `document`. Для видео учитывается `DocumentAttributeVideo`; один MIME `video/mp4` без этого атрибута оставляет файл в `document`. Также формируется сравнение A и C по каждому общему ID.
 
 Между пачками выдерживается пауза 2 секунды. FloodWait до 60 секунд в raw-проходе обрабатывается ожиданием; более длительный FloodWait останавливает проход с сохранением контрольной точки. Скрипт не пытается обходить ограничения Telegram.
 
@@ -31,6 +31,6 @@ test/.venv-pyrofork/bin/python test/diagnose_tg2ya_pyrofork_algorithms.py --max-
 
 В `test/reports/` создаются:
 - отдельные checkpoint-файлы A и B с метаданными и ID сообщений;
-- итоговый JSON с количественными сводками и сравнением ID двух проходов.
+- итоговый JSON с количественными сводками, сравнением ID проходов и расхождениями классификации A против C.
 
 Тексты сообщений и подписи к медиа не сохраняются. Файлы медиа не загружаются. Файлы отчётов создаются с правами доступа `0600`.
