@@ -126,7 +126,7 @@ class RateLimiter:
 
 
 from pyrogram import Client
-from pyrogram.raw.functions.channels import GetForumTopics
+from pyrogram.raw.functions.messages import GetForumTopics
 from pyrogram.errors import FloodWait, MessageIdInvalid, MessageEmpty
 from pyrogram.types import Message
 
@@ -562,7 +562,7 @@ class TelegramDownloader:
                 await self.rate_limiter.acquire()
                 try:
                     result: Any = await self.client.invoke(
-                        GetForumTopics(channel=channel, offset_date=0, offset_id=0,
+                        GetForumTopics(peer=channel, offset_date=0, offset_id=0,
                                        offset_topic=offset_topic, limit=100)
                     )
                 except FloodWait as e:
