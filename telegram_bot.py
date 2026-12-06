@@ -712,7 +712,7 @@ class Keyboard:
         kb.append([Keyboard._btn("✅ Выбрать всё", f"fsa:{chat_id}:{topic_id}"),
                    Keyboard._btn("⬜ Снять всё", f"fsn:{chat_id}:{topic_id}")])
         kb.append([Keyboard._btn("🆕 Выбрать новые", f"fsw:{chat_id}:{topic_id}"),
-                   Keyboard._btn("⬜ Выбрать нескачанные", f"fsu:{chat_id}:{topic_id}")])
+                   Keyboard._btn("⬜ Нескачанные", f"fsu:{chat_id}:{topic_id}")])
         
         if any(f.get('state') == STATE_ERROR for f in files):
             kb.append([Keyboard._btn("🔄 Сбросить ошибки", f"fre:{chat_id}:{topic_id}")])
