@@ -16,8 +16,8 @@
     {% endif %}
     <div class="header">
         <div style="display:flex;align-items:center;gap:4px;margin-bottom:8px">
-        <span class="status-dot {% if running %}running{% else %}stopped{% endif %}"></span>
-        <span style="font-weight:800;color:#ccd6f6;white-space:nowrap">Telegram Backup</span>
+        <span class="status-dot {% if running %}running{% else %}stopped{% endif %}" title="{% if running %}Бэкап работает{% else %}Бэкап остановлен{% endif %}" aria-label="{% if running %}Бэкап работает{% else %}Бэкап остановлен{% endif %}"></span>
+        <span class="app-title">Telegram Backup</span>
         <span id="blinker">🟢</span>
         <small id="heartbeat-age" {% if not running or not active %}hidden{% endif %}>❤️ {{ "%.1f"|format(heartbeat_age) }}s</small>
         <span style="flex:1"></span>
