@@ -13,7 +13,15 @@ test/.venv-pyrofork/bin/python -m py_compile test/diagnose_tg2ya_pyrofork_algori
 test/.venv-pyrofork/bin/python test/diagnose_tg2ya_pyrofork_algorithms.py
 ```
 
-По умолчанию читается вся доступная история. Для короткого контрольного прогона:
+По умолчанию читается вся доступная история. Если контрольные точки A и B уже созданы, классификацию можно повторить без подключения к Telegram:
+
+```bash
+test/.venv-pyrofork/bin/python test/diagnose_tg2ya_pyrofork_algorithms.py --offline-classify
+```
+
+В старых checkpoint-файлах не сохранены флаги `round_message` и `voice`. Поэтому офлайн-режим явно помечает `video_note`/`voice`, если их тип подтверждается соответствующей записью алгоритма A; число таких выводов отражается в отчёте. Это не новый запрос к Telegram.
+
+Для короткого контрольного прогона:
 
 ```bash
 test/.venv-pyrofork/bin/python test/diagnose_tg2ya_pyrofork_algorithms.py --max-messages 300
@@ -23,7 +31,7 @@ test/.venv-pyrofork/bin/python test/diagnose_tg2ya_pyrofork_algorithms.py --max-
 
 - **A — high-level:** `get_chat_history()`, разбор Pyrofork Message и его полей photo/video/document/audio и др.; прогресс и контрольные точки группируются по 100 сообщений.
 - **B — raw MTProto:** `messages.GetHistory(limit=100)`, разбор сырых media-конструкторов и атрибутов документа.
-- **C — offline classifier:** повторная классификация уже полученных raw-страниц по типам media и DocumentAttribute; дополнительных запросов к Telegram не делает. Нормализует категории в стиле high-level Pyrofork: `photo`, `video`, `video_note`, `audio`, `voice`, `animation`, `sticker`, `document`. Для видео учитывается `DocumentAttributeVideo`; один MIME `video/mp4` без этого атрибута оставляет файл в `document`. Также формируется сравнение A и C по каждому общему ID.
+- **C — offline classifier:** повторная классификация уже полученных raw-страниц по типам media и DocumentAttribute; дополнительных запросов к Telegram не делает. Нормализует категории в стиле high-level Pyrofork: `photo`, `video`, `video_note`, `audio`, `voice`, `animation`, `sticker`, `document`. Для видео учитывается `DocumentAttributeVideo`; один MIME `video/mp4` без этого атрибута оставляет файл в `document`. Также формируется сравнение A и C по каждому общему ID. Флаг `--offline-classify` использует только существующие checkpoint A/B и гарантирует ноль запросов к Telegram.
 
 Между пачками выдерживается пауза 2 секунды. FloodWait до 60 секунд в raw-проходе обрабатывается ожиданием; более длительный FloodWait останавливает проход с сохранением контрольной точки. Скрипт не пытается обходить ограничения Telegram.
 
