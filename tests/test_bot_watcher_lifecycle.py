@@ -9,7 +9,7 @@ from types import SimpleNamespace
 os.environ.setdefault("BOT_TOKEN", "123456:test-token")
 os.environ.setdefault("ALLOWED_USERS", "1")
 
-from telegram_bot import MenuRenderer, _bot_state, _shutdown, schedule_manager, start
+from telegram_bot import MenuRenderer, _bot_state, _shutdown, schedule_manager, start, watch_scan_menu
 
 
 class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
@@ -111,6 +111,42 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 {"123": {"completed": True}, "456": {"completed": True}}, None
             )
         )
+
+    async def test_scan_menu_watcher_refreshes_chats_and_chat_manage(self):
+        keyboard = SimpleNamespace(inline_keyboard=[])
+        for menu_name in ("chats", "chat_manage"):
+            uid = 1
+            await _bot_state.set_menu(uid, menu_name)
+            await _bot_state.set_msg(uid, 123)
+            render = AsyncMock(side_effect=[
+                ("🔄 Идёт сканирование", keyboard),
+                ("✅ Сканирование завершено", keyboard),
+            ])
+            with (
+                patch("telegram_bot.is_backup_running", side_effect=[True, False]),
+                patch("telegram_bot.asyncio.sleep", new=AsyncMock()),
+                patch("telegram_bot.safe_edit", new=AsyncMock()) as safe_edit,
+            ):
+                await watch_scan_menu(uid, object(), menu_name, render)
+
+            self.assertEqual(render.await_count, 2)
+            self.assertEqual(safe_edit.await_count, 2)
+            await _bot_state.set_menu(uid, "")
+            await _bot_state.pop_msg(uid)
+
+    async def test_scan_menu_watcher_stops_after_navigation(self):
+        uid = 1
+        await _bot_state.set_menu(uid, "settings")
+        render = AsyncMock()
+        with (
+            patch("telegram_bot.asyncio.sleep", new=AsyncMock()),
+            patch("telegram_bot.safe_edit", new=AsyncMock()) as safe_edit,
+        ):
+            await watch_scan_menu(uid, object(), "chats", render)
+
+        render.assert_not_awaited()
+        safe_edit.assert_not_awaited()
+        await _bot_state.set_menu(uid, "")
 
     async def test_scheduler_waits_for_graceful_shutdown_before_escalating(self):
         class FakeDB:
