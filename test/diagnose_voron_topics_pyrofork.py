@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 
 DEFAULT_CHAT_ID = -1001859045426
 PAGE_SIZE = 100
+MAX_FLOOD_WAIT_SECONDS = 60
 
 
 def attr(obj: Any, name: str, default: Any = None) -> Any:
@@ -98,12 +99,21 @@ def save_checkpoint(path: Path, state: dict[str, Any]) -> None:
     os.chmod(path, 0o600)
 
 
+class FloodWaitLimitExceeded(Exception):
+    def __init__(self, seconds: int, label: str) -> None:
+        self.seconds = seconds
+        self.label = label
+        super().__init__(f"FloodWait {seconds} сек. в {label}; лимит ожидания {MAX_FLOOD_WAIT_SECONDS} сек.")
+
+
 async def with_floodwait_retry(operation: Any, flood_wait_type: Any, label: str) -> Any:
     while True:
         try:
             return await operation()
         except flood_wait_type as exc:
             seconds = int(attr(exc, "value", 0) or 1)
+            if seconds > MAX_FLOOD_WAIT_SECONDS:
+                raise FloodWaitLimitExceeded(seconds, label) from exc
             print(f"FloodWait в {label}: пауза {seconds} сек., затем продолжаю.")
             await asyncio.sleep(seconds + 1)
 
@@ -253,6 +263,9 @@ async def run(args: argparse.Namespace) -> int:
                     FloodWait,
                     f"чтении темы {topic_id}",
                 )
+                # Pace every GetReplies request, including short/empty final pages
+                # and the transition between topics, not only full 100-message pages.
+                await asyncio.sleep(args.delay)
                 raw_messages = list(attr(page, "messages", []) or [])
                 if not raw_messages:
                     progress["complete"] = True
@@ -293,12 +306,20 @@ async def run(args: argparse.Namespace) -> int:
                     progress["complete"] = True
                     save_checkpoint(checkpoint, state)
                     break
-                await asyncio.sleep(args.delay)
 
         state["complete"] = all(
             bool(state["topic_progress"].get(str(topic["id"]), {}).get("complete"))
             for topic in state["topics"]
         )
+    except FloodWaitLimitExceeded as exc:
+        stopped_for_flood = True
+        state["errors"].append({
+            "error": "FloodWaitLimitExceeded",
+            "wait_seconds": exc.seconds,
+            "label": exc.label,
+            "note": "Checkpoint сохранён; повторите запуск с --resume позже.",
+        })
+        print(f"FloodWait {exc.seconds} сек. в {exc.label}; лимит {MAX_FLOOD_WAIT_SECONDS} сек. Прерываю сканирование, checkpoint сохранён.")
     except FloodWait as exc:
         stopped_for_flood = True
         state["errors"].append({
@@ -375,8 +396,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--resume", action="store_true",
                         help="Continue from an existing checkpoint")
     parser.add_argument("--output", default=None)
-    parser.add_argument("--delay", type=float, default=1.0,
-                        help="Pause after each full 100-message page, in seconds")
+    parser.add_argument("--delay", type=float, default=2.0,
+                        help="Pause after every GetReplies page (up to 100 messages), in seconds")
     args = parser.parse_args()
     if args.delay < 0:
         parser.error("--delay must be >= 0")
