@@ -139,6 +139,7 @@ async def run(args: argparse.Namespace) -> int:
         chat_name = str(attr(chat, 'title') or str(args.chat_id))
         print(f"Чат: {chat_name!r}; загружаю список тем.")
         topic_roots = await load_topics(client, args.chat_id)
+        chat_folder = f"{args.chat_id}_{sanitize_name(chat_name)}"
         print(f"Тем получено: {len(topic_roots)}")
         print('Читаю историю пачками по 100 сообщений; медиа не скачиваются.')
 
@@ -166,6 +167,7 @@ async def run(args: argparse.Namespace) -> int:
                         'topic_id': topic_id,
                         'topic_name': topic_name,
                         'folder_name': sanitize_name(topic_name) if topic_id else 'general',
+                        'relative_folder_path': f"{chat_folder}/{sanitize_name(topic_name) if topic_id else 'general'}",
                         'file_categories': categories,
                         'filename': filename,
                         'reply_to_message_id': attr(message, 'reply_to_message_id'),
@@ -193,6 +195,7 @@ async def run(args: argparse.Namespace) -> int:
                 'topic_id': topic_id,
                 'topic_name': title,
                 'folder_name': sanitize_name(title),
+                'relative_folder_path': f"{chat_folder}/{sanitize_name(title)}",
                 'file_count': len(items),
                 'first_file': first,
                 'first_message_is_topic_root': bool(first and first['is_topic_root']),
@@ -222,7 +225,7 @@ async def run(args: argparse.Namespace) -> int:
             'file_count_by_category': dict(Counter(
                 category for item in assigned for category in item['file_categories']
             )),
-            'folder_distribution': dict(Counter(item['folder_name'] for item in assigned)),
+            'folder_distribution': dict(Counter(item['relative_folder_path'] for item in assigned)),
             'topics': topic_rows,
             'unassigned_general_files': unassigned,
             'unknown_topic_ids': unknown_topics,
