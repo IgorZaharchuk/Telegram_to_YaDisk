@@ -3,6 +3,11 @@
 This is an isolated experiment. It does not change the production bot or its
 Pyrogram installation.
 
+**Maintenance caveat:** Pyrofork 2.3.69 is the latest published stable PyPI
+release found for this test, but its upstream GitHub repository was archived
+on 14 September 2026. Treat it as a compatibility experiment, not yet as a
+recommended production dependency.
+
 ## 1. Create a separate environment
 
 Run from the repository root:
