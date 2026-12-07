@@ -23,7 +23,7 @@
 
     <div class="filters spread-toolbar">
         <strong></strong>
-        {% for ft, label in [('all','Все'),('photo','📸Фото'),('video','🎬Видео'),('audio','🎵Аудио'),('document','📄Докум.'),('archive','🗜️Архивы')] %}
+        {% for ft, label in [('all','Все'),('photo','📸Фото'),('video','🎬Видео'),('audio','🎵Аудио'),('document','📄Докум.'),('archive','🗜️Арх.')] %}
         <a href="?type={{ ft }}&status={{ status_filter }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if type_filter==ft %}active{% endif %}">{{ label }}</a>
         {% endfor %}
     </div>
