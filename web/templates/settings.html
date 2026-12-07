@@ -102,7 +102,7 @@
                             <label class="setting-field" style="display:flex;flex-direction:column;gap:4px">
                                 <span>{{ field.label }}</span>
                                 {% if field.kind == 'checkbox' %}
-                                <input type="checkbox" name="setting__{{ field.group }}__{{ field.key }}" value="1" {% if field.value %}checked{% endif %} {% if running %}disabled{% endif %}>
+                                <input type="checkbox" name="setting__{{ field.group }}__{{ field.key }}" value="1" style="align-self:flex-start" {% if field.value %}checked{% endif %} {% if running %}disabled{% endif %}>
                                 {% else %}
                                 <input type="{{ field.kind }}" name="setting__{{ field.group }}__{{ field.key }}" value="{{ field.value }}" {% if field.min is not none %}min="{{ field.min }}" max="{{ field.max }}"{% endif %} required {% if running %}disabled{% endif %}>
                                 {% endif %}
