@@ -94,6 +94,7 @@
                     {% else %}
                         {% set group_fields = editable_fields|selectattr('group', 'equalto', group_key)|list %}
                     {% endif %}
+                    {% set group_fields = (group_fields|selectattr('kind', 'equalto', 'checkbox')|list) + (group_fields|rejectattr('kind', 'equalto', 'checkbox')|list) %}
                     {% if group_fields %}
                     <details class="settings-group">
                         <summary>{{ group_titles.get(group_key, group_key) }}</summary>
