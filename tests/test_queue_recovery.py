@@ -675,3 +675,33 @@ class QueueCleanupSafetyTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QueueScanNotificationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_incremental_scan_sends_summary_to_notifier(self):
+        from unittest.mock import AsyncMock
+        from queue_system import QueueSystem
+
+        queue = QueueSystem.__new__(QueueSystem)
+        queue._shutdown_manager = None
+        queue.processor = type("Processor", (), {
+            "_get_chat_name": AsyncMock(side_effect=["Chat A", "Chat B"])
+        })()
+        queue.db = type("FakeDB", (), {
+            "update_scan_progress": AsyncMock()
+        })()
+        queue.tg = type("Telegram", (), {
+            "incremental_scan_chat": AsyncMock(side_effect=[3, 2])
+        })()
+        queue.notifier = type("Notifier", (), {
+            "send": AsyncMock()
+        })()
+
+        total = await queue._scan_new_files([1, 2])
+
+        self.assertEqual(total, 5)
+        queue.notifier.send.assert_awaited_once_with(
+            "🔎 Автосканирование завершено\\n"
+            "Проверено чатов: 2\\n"
+            "Найдено новых файлов: 5"
+        )
