@@ -23,13 +23,13 @@
 
     <div class="filters spread-toolbar">
         <strong></strong>
-        {% for ft, label in [('all','Все'),('photo','📸Фото'),('video','🎬Видео'),('audio','🎵Аудио'),('document','📄Документы'),('archive','🗜️Архивы')] %}
+        {% for ft, label in [('all','Все'),('photo','📸Фото'),('video','🎬Видео'),('audio','🎵Аудио'),('document','📄Докум.'),('archive','🗜️Архивы')] %}
         <a href="?type={{ ft }}&status={{ status_filter }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if type_filter==ft %}active{% endif %}">{{ label }}</a>
         {% endfor %}
     </div>
     <div class="filters spread-toolbar">
         <strong></strong>
-        {% for fs, label in [('all','Все'),('unuploaded','⬜Не загруж.'),('uploaded','✅Загруж.'),('new','🆕Новые'),('selected','☑️Выбрано'),('error','❌Ошиб.')] %}
+        {% for fs, label in [('all','Все'),('unuploaded','⬜Незагр.'),('uploaded','✅Загруж.'),('new','🆕Новые'),('selected','☑️Выбрано'),('error','❌Ошиб.')] %}
         <a href="?type={{ type_filter }}&status={{ fs }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if status_filter==fs %}active{% endif %}">{{ label }}</a>
         {% endfor %}
     </div>
