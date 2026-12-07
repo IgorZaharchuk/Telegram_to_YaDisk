@@ -14,7 +14,7 @@ if PROJECT_DIR not in sys.path:
 from process_control import acquire_instance_lock, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
 from file_cleanup import cleanup_temp_files
 from yandex_uploader import PathSanitizer
-from db_backup import create_database_backup, latest_local_backup
+from db_backup import create_database_backup, latest_local_backup, local_backup_count
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
 from database import (
     DB_FILE,
@@ -887,15 +887,18 @@ def settings():
             db_backup_keep = max(1, min(50, int(db_backup_settings.get('keep_count', 10))))
         except (TypeError, ValueError, OverflowError):
             db_backup_keep = 10
-    last_backup_path = latest_local_backup(Path(DB_BACKUP_DIR))
+    backup_dir = Path(DB_BACKUP_DIR)
+    last_backup_path = latest_local_backup(backup_dir)
     last_db_backup = (
         datetime.fromtimestamp(last_backup_path.stat().st_mtime).strftime('%d.%m.%Y %H:%M')
         if last_backup_path else None
     )
+    db_backup_count = local_backup_count(backup_dir)
     return render_template('settings.html',
         windows=windows, auto=auto, settings=settings_dict,
         editable_fields=field_rows, running=is_running(),
-        db_backup_keep=db_backup_keep, last_db_backup=last_db_backup)
+        db_backup_keep=db_backup_keep, last_db_backup=last_db_backup,
+        db_backup_count=db_backup_count)
 
 
 @backup_bp.route('/settings/db-backup', methods=['POST'])
@@ -940,11 +943,21 @@ def create_db_backup():
         if not isinstance(upload_settings, dict):
             upload_settings = {}
 
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
-            ('db_backup', json.dumps({'keep_count': keep_count}), now)
-        )
-        conn.commit()
+        backup_settings_row = conn.execute(
+            "SELECT value FROM settings WHERE key='db_backup'"
+        ).fetchone()
+        try:
+            saved_backup_settings = (
+                json.loads(backup_settings_row['value']) if backup_settings_row else {}
+            )
+        except (TypeError, ValueError):
+            saved_backup_settings = {}
+        if not isinstance(saved_backup_settings, dict) or saved_backup_settings.get('keep_count') != keep_count:
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                ('db_backup', json.dumps({'keep_count': keep_count}), now)
+            )
+            conn.commit()
         conn.close()
         conn = None
 
