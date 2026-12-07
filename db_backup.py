@@ -173,9 +173,6 @@ def create_database_backup(
     """Create a consistent local snapshot, upload and verify it, then prune old copies."""
     if not 1 <= int(keep_count) <= 50:
         raise ValueError("Количество копий должно быть от 1 до 50")
-    if not token:
-        raise RuntimeError("Не задан YA_DISK_TOKEN")
-
     database = Path(db_path)
     destination_dir = Path(backup_dir)
     destination_dir.mkdir(parents=True, exist_ok=True)
@@ -208,9 +205,18 @@ def create_database_backup(
             os.replace(temporary, snapshot)
             created = True
 
-        # A failed upload leaves the local snapshot in place and never prunes
-        # either local or remote history.
-        asyncio.run(_upload_snapshot(snapshot, token, remote_dir))
+        # Keep the verified local snapshot even when Yandex credentials or
+        # connectivity are unavailable; never prune until remote verification.
+        if not token:
+            raise RuntimeError(
+                f"Локальная копия сохранена, но YA_DISK_TOKEN не задан: {snapshot}"
+            )
+        try:
+            asyncio.run(_upload_snapshot(snapshot, token, remote_dir))
+        except Exception as error:
+            raise RuntimeError(
+                f"Локальная копия сохранена, но загрузка на Яндекс.Диск не подтверждена: {snapshot}"
+            ) from error
 
         warnings: list[str] = []
         try:
