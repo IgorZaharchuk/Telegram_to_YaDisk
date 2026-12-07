@@ -37,7 +37,16 @@ class WebSecurityTests(unittest.TestCase):
         select_cursor = Mock()
         select_cursor.fetchone.return_value = {"value": '{"unexpected": "object"}'}
         connection.execute.side_effect = [Mock(), select_cursor, Mock()]
-        with patch.object(web_server, "get_db", return_value=connection):
+        with (
+            patch.object(web_server, "get_db", return_value=connection),
+            patch.object(
+                web_server.subprocess,
+                "run",
+                return_value=Mock(returncode=0, stdout='{"ok": true, "chat_id": 12345}\\n'),
+            ),
+            patch.object(web_server, "acquire_instance_lock", return_value=42),
+            patch.object(web_server, "release_instance_lock") as release_lock,
+        ):
             response = self.client.post(
                 "/backup/settings/add_chat",
                 data={"chat_id": "12345"},
@@ -48,6 +57,7 @@ class WebSecurityTests(unittest.TestCase):
         self.assertEqual(insert_call.args[1][0], "[12345]")
         connection.commit.assert_called_once_with()
         connection.close.assert_called_once_with()
+        release_lock.assert_called_once_with(42)
 
     def test_select_topic_reselects_uploaded_and_skipped_files_atomically(self):
         with tempfile.NamedTemporaryFile(suffix=".sqlite3") as database_file:
@@ -571,7 +581,8 @@ class WebSecurityTests(unittest.TestCase):
         self.assertEqual(response.get_data(), b"payload")
 
     def test_project_paths_are_relative_to_source_tree(self):
-        self.assertTrue(PROJECT_DIR.endswith("Telegram_to_YaDisk"))
+        self.assertTrue(os.path.isfile(os.path.join(PROJECT_DIR, "main.py")))
+        self.assertTrue(os.path.isfile(os.path.join(PROJECT_DIR, "web", "server.py")))
 
 
 if __name__ == "__main__":
