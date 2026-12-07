@@ -410,7 +410,7 @@ nav a:hover, nav a.active {
 }
 .dashboard-category .dashboard-cards {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
     gap: clamp(3px, .55vw, 7px);
     margin: 0;
 }
