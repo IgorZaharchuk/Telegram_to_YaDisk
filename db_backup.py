@@ -152,6 +152,16 @@ def _prune_local(backup_dir: Path, keep_count: int) -> None:
         path.unlink()
 
 
+def local_backup_count(backup_dir: Path) -> int:
+    """Return the number of retained, valid local database snapshots."""
+    if not backup_dir.is_dir():
+        return 0
+    return sum(
+        1 for path in backup_dir.iterdir()
+        if path.is_file() and BACKUP_PATTERN.fullmatch(path.name)
+    )
+
+
 def latest_local_backup(backup_dir: Path) -> Path | None:
     if not backup_dir.is_dir():
         return None
