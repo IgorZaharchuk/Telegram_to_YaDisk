@@ -507,3 +507,16 @@ nav a:hover, nav a.active {
     .pag a, .pag span { font-size: 13px; }
     .filters strong, .filters a { font-size: 12px; }
 }
+
+
+/* File-management page: spread filter and sorting choices across the row. */
+.topic-files-page .spread-toolbar > a {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: center;
+}
+.topic-files-page .sort-toolbar > .sort-option {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: center;
+}
