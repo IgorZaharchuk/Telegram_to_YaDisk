@@ -390,6 +390,8 @@ class Compressor:
         """Инициализирует компрессор."""
         self.config: dict = config or {}
         
+        self.photo_compression_enabled: bool = self.config.get('photo_compression_enabled', True)
+        self.video_compression_enabled: bool = self.config.get('video_compression_enabled', True)
         self.min_photo_size_kb: int = self.config.get('min_photo_size_kb', 500)
         self.image_quality: int = self.config.get('image_quality', 92)
         self.max_image_dimension: int = self.config.get('max_image_dimension', 3840)
@@ -961,7 +963,23 @@ class Compressor:
                 error="Shutdown", was_compressed=False, should_compress=True)
         
         ext: str = os.path.splitext(file_path)[1].lower()
-        
+        size: int = os.path.getsize(file_path)
+
+        if ext in self.photo_extensions and not self.photo_compression_enabled:
+            return CompressionResult(
+                success=True, original_path=file_path, compressed_path=file_path,
+                original_size=size, compressed_size=size, saved_bytes=0,
+                saved_percent=0, compression_type='none',
+                decision="Сжатие фото отключено в настройках", duration_sec=0,
+                was_compressed=False, should_compress=False)
+        if ext in self.video_extensions and not self.video_compression_enabled:
+            return CompressionResult(
+                success=True, original_path=file_path, compressed_path=file_path,
+                original_size=size, compressed_size=size, saved_bytes=0,
+                saved_percent=0, compression_type='none',
+                decision="Сжатие видео отключено в настройках", duration_sec=0,
+                was_compressed=False, should_compress=False)
+
         if ext == '.heic' and self.convert_heic_enabled:
             return await self.convert_heic(file_path)
         if ext in self.photo_extensions:

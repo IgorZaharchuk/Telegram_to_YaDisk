@@ -474,9 +474,15 @@ class FileProcessor:
         """Проверяет, нужно ли сжимать файл."""
         settings = await self.db.get_compression_settings()
         if await self.db.is_photo(filename):
-            return file_size >= settings.get('min_photo_size_kb', 500) * 1024
+            return (
+                settings.get('photo_compression_enabled', True)
+                and file_size >= settings.get('min_photo_size_kb', 500) * 1024
+            )
         if await self.db.is_video(filename):
-            return file_size >= settings.get('min_video_size_mb', 15) * 1024 * 1024
+            return (
+                settings.get('video_compression_enabled', True)
+                and file_size >= settings.get('min_video_size_mb', 15) * 1024 * 1024
+            )
         return False
 
     # -------------------------------------------------------------------------

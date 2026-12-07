@@ -23,6 +23,48 @@ class FFmpegCommandTests(unittest.TestCase):
         )
 
 
+class CompressionToggleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_disabled_photo_compression_keeps_original(self):
+        import tempfile
+
+        compressor = Compressor({
+            "photo_compression_enabled": False,
+            "file_types": {"photo": [".jpg", ".heic"], "video": [".mp4"]},
+        })
+        compressor.compress_photo = AsyncMock()
+        compressor.convert_heic = AsyncMock()
+
+        for suffix in (".jpg", ".heic"):
+            with tempfile.NamedTemporaryFile(suffix=suffix) as source:
+                result = await compressor.compress(source.name)
+
+            self.assertTrue(result.success)
+            self.assertFalse(result.was_compressed)
+            self.assertFalse(result.should_compress)
+            self.assertEqual(result.compressed_path, source.name)
+
+        compressor.compress_photo.assert_not_awaited()
+        compressor.convert_heic.assert_not_awaited()
+
+    async def test_disabled_video_compression_keeps_original(self):
+        import tempfile
+
+        compressor = Compressor({
+            "video_compression_enabled": False,
+            "file_types": {"photo": [".jpg"], "video": [".mp4"]},
+        })
+        compressor.compress_video = AsyncMock()
+
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as source:
+            result = await compressor.compress(source.name)
+            self.assertTrue(result.success)
+            self.assertFalse(result.was_compressed)
+            self.assertFalse(result.should_compress)
+            self.assertEqual(result.compressed_path, source.name)
+
+        compressor.compress_video.assert_not_awaited()
+
+
 class FFmpegRunnerLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_process_created_after_shutdown_is_killed_and_rejected(self):
         runner = FFmpegRunner()
