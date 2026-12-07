@@ -5,7 +5,7 @@
 
 <link rel="stylesheet" href="/backup/static/main.css">
 </head>
-<body>
+<body class="topic-files-page">
 {% include "_nav.html" %}
 <div class="container">
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
@@ -21,13 +21,13 @@
         <span class="tag tag-red counter-tag">Ошибок: {{ stats.error }}</span>
     </p>
 
-    <div class="filters">
+    <div class="filters spread-toolbar">
         <strong></strong>
         {% for ft, label in [('all','Все'),('photo','📸Фото'),('video','🎬Видео'),('audio','🎵Аудио'),('document','📄Документы'),('archive','🗜️Архивы')] %}
         <a href="?type={{ ft }}&status={{ status_filter }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if type_filter==ft %}active{% endif %}">{{ label }}</a>
         {% endfor %}
     </div>
-    <div class="filters">
+    <div class="filters spread-toolbar">
         <strong></strong>
         {% for fs, label in [('all','Все'),('unuploaded','⬜Не загруж.'),('uploaded','✅Загруж.'),('new','🆕Новые'),('selected','☑️Выбрано'),('error','❌Ошиб.')] %}
         <a href="?type={{ type_filter }}&status={{ fs }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if status_filter==fs %}active{% endif %}">{{ label }}</a>
@@ -72,10 +72,10 @@
         </form>
     </div>
 
-    <div class="filters">
+    <div class="filters sort-toolbar">
         <strong>Сорт:</strong>
         {% for sf, sl in [('date','📅Дата'),('name','🔤Имя'),('size','📦Размер')] %}
-        <a href="?sort={{ sf }}&order={% if sort_by==sf and sort_order=='asc' %}desc{% else %}asc{% endif %}&type={{ type_filter }}&status={{ status_filter }}" class="{% if sort_by==sf %}active{% endif %}">{{ sl }}{% if sort_by==sf %}{% if sort_order=='asc' %}▲{% else %}▼{% endif %}{% endif %}</a>
+        <a href="?sort={{ sf }}&order={% if sort_by==sf and sort_order=='asc' %}desc{% else %}asc{% endif %}&type={{ type_filter }}&status={{ status_filter }}" class="sort-option {% if sort_by==sf %}active{% endif %}">{{ sl }}{% if sort_by==sf %}{% if sort_order=='asc' %}▲{% else %}▼{% endif %}{% endif %}</a>
         {% endfor %}
         
         {% if total_pages > 1 %}
