@@ -1168,13 +1168,14 @@ class QueueSystem:
     }
 
     def __init__(self, tg: Any, ya: Any, comp: Any, db: DatabaseManager,
-                 download_dir: str = "downloads") -> None:
+                 download_dir: str = "downloads", notifier: Optional[Any] = None) -> None:
         """Инициализирует систему очередей."""
         self.tg = tg
         self.ya = ya
         self.comp = comp
         self.db = db
         self.download_dir = download_dir
+        self.notifier = notifier
         self.processor = FileProcessor(tg, ya, comp, db, download_dir, self)
         self.running = False
         self.pools: Dict[str, WorkerPool] = {}
@@ -1372,7 +1373,10 @@ class QueueSystem:
 
     async def _fail_item(self, item: QueueItem, error: str, worker_id: str = None) -> None:
         """Обрабатывает ошибку элемента с проверкой владения."""
+        notification: Optional[str] = None
+
         async def op(db_conn):
+            nonlocal notification
             # Проверяем владение
             if worker_id:
                 cursor = await db_conn.execute(
@@ -1420,6 +1424,12 @@ class QueueSystem:
                     (STATE_ERROR, item.chat_id, item.message_id)
                 )
                 self.session_errors += 1
+                notification = (
+                    f"❌ Ошибка обработки файла\n"
+                    f"Файл: {item.filename}\n"
+                    f"Чат ID: {item.chat_id}\n"
+                    f"Причина: {error[:700]}"
+                )
                 logger.error(f"❌ {item.filename}: фатальная ошибка — {error[:200]}")
                 return
 
@@ -1461,8 +1471,19 @@ class QueueSystem:
                     "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
                     (STATE_ERROR, item.chat_id, item.message_id)
                 )
+                self.session_errors += 1
+                notification = (
+                    f"❌ Ошибка обработки файла после {item.attempts} попыток\n"
+                    f"Файл: {item.filename}\n"
+                    f"Чат ID: {item.chat_id}\n"
+                    f"Причина: {error[:700]}"
+                )
 
         await self.db._with_transaction(op)
+        if notification:
+            notifier = getattr(self, "notifier", None)
+            if notifier is not None:
+                await notifier.send(notification)
 
         # Повторные попытки запускаются воркерами по queue_retry.retry_at.
         # Это сохраняет расписание в БД и переживает перезапуск процесса.
@@ -2197,11 +2218,14 @@ class QueueSystem:
         
         return added
 
-    async def _scan_new_files(self, chat_ids: List[int]) -> None:
-        """Инкрементальное сканирование новых файлов."""
+    async def _scan_new_files(self, chat_ids: List[int]) -> int:
+        """Инкрементальное сканирование новых файлов и отправка итогового отчёта."""
         logger.info("🔄 Проверка новых файлов в выбранных темах...")
+        total_found = 0
+        completed = True
         for cid in chat_ids:
             if self._shutdown_manager and self._shutdown_manager.is_requested():
+                completed = False
                 break
             
             chat_name = await self.processor._get_chat_name(cid)
@@ -2210,7 +2234,19 @@ class QueueSystem:
             async def progress_callback(chat_id, chat_name, current_id, max_id, files_found, current_topic, completed):
                 await self.db.update_scan_progress(chat_id, chat_name, current_id, max_id, files_found, current_topic, completed)
             
-            await self.tg.incremental_scan_chat(cid, self.db, progress_callback)
+            total_found += await self.tg.incremental_scan_chat(
+                cid, self.db, progress_callback
+            )
+
+        if completed:
+            notifier = getattr(self, "notifier", None)
+            if notifier is not None:
+                await notifier.send(
+                    "🔎 Автосканирование завершено\n"
+                    f"Проверено чатов: {len(chat_ids)}\n"
+                    f"Найдено новых файлов: {total_found}"
+                )
+        return total_found
 
     async def _mark_new_files_as_selected(self, chat_ids: List[int]) -> None:
         """Атомарно переводит новые файлы в выбранных темах в статус SELECTED."""
@@ -2258,6 +2294,7 @@ class QueueSystem:
             await self.start()
 
         total_processed = 0
+        completed_normally = False
 
         while True:
             if self._shutdown_manager and self._shutdown_manager.is_requested():
@@ -2283,6 +2320,7 @@ class QueueSystem:
                         has_more = await self.db.has_selected_files_remaining(chat_ids)
                         if not has_more:
                             logger.info("✅ Все выбранные файлы обработаны, новых нет")
+                            completed_normally = True
                             break
                         else:
                             logger.info("🆕 Найдены новые файлы, продолжаем обработку")
@@ -2310,6 +2348,17 @@ class QueueSystem:
         logger.info(f"   🗜️ Сжато: {self.session_compressed}")
         logger.info(f"   📤 Загружено: {self.session_uploaded}")
         logger.info(f"   ⏭️ Пропущено: {self.session_skipped}")
+        if completed_normally:
+            notifier = getattr(self, "notifier", None)
+            if notifier is not None:
+                await notifier.send(
+                    "✅ Очередь обработки завершена\n"
+                    f"📥 Скачано: {self.session_downloaded}\n"
+                    f"🗜️ Сжато: {self.session_compressed}\n"
+                    f"📤 Загружено: {self.session_uploaded}\n"
+                    f"⏭️ Пропущено: {self.session_skipped}\n"
+                    f"❌ Ошибок: {self.session_errors}"
+                )
         return self.session_uploaded
 
     async def cleanup_all_downloads(self, force: bool = False) -> None:

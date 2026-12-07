@@ -67,6 +67,7 @@ from queue_system import QueueSystem
 from telegram_client import TelegramDownloader
 from yandex_uploader import YandexUploader
 from compressor import Compressor
+from telegram_notifications import TelegramNotifier
 
 PID_FILE: str = os.getenv("TG2YA_PID_FILE", str(Path(__file__).resolve().with_name("backup.pid")))
 LOCK_FILE: str = os.getenv("TG2YA_LOCK_FILE", str(Path(__file__).resolve().with_name("backup.lock")))
@@ -217,6 +218,7 @@ class ShutdownManager:
             ('comp', 'shutdown'),
             ('tg', 'disconnect'),
             ('ya', 'disconnect'),
+            ('notifier', 'close'),
         )
         failures = []
         try:
@@ -369,7 +371,10 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
 
     try:
         download_dir = await db.get_download_dir()
-        queue_system: QueueSystem = QueueSystem(tg, ya, comp, db, download_dir)
+        notifier = TelegramNotifier()
+        queue_system: QueueSystem = QueueSystem(
+            tg, ya, comp, db, download_dir, notifier=notifier
+        )
         queue_system.set_shutdown_manager(shutdown)
     except BaseException:
         # Services are already connected, but ShutdownManager has not yet
@@ -387,7 +392,9 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
             remove_pid()
         raise
 
-    shutdown.set_components(queue_system=queue_system, tg=tg, ya=ya, comp=comp)
+    shutdown.set_components(
+        queue_system=queue_system, tg=tg, ya=ya, comp=comp, notifier=notifier
+    )
 
     if shutdown.is_requested():
         try:
@@ -431,6 +438,10 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
     except Exception as e:
         logger.error(f"❌ Критическая ошибка: {e}", exc_info=True)
         await db.record_system_error("critical", str(e))
+        await notifier.send(
+            "🚨 Критическая ошибка резервного копирования\n"
+            f"{str(e)[:1000]}"
+        )
     finally:
         try:
             # Always join an in-flight signal-triggered shutdown before closing
