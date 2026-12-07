@@ -649,7 +649,7 @@ def chats():
         })
     
     conn.close()
-    return render_template('chats.html', chats=chat_data, fmt_size=fmt_size)
+    return render_template('chats.html', chats=chat_data, fmt_size=fmt_size, running=is_running())
 
 @backup_bp.route('/chat/<path:chat_id>')
 def chat_detail(chat_id):
@@ -1521,7 +1521,7 @@ def add_chat():
     # Accept a numeric ID or one public t.me username URL. Invite links are
     # intentionally rejected: this workflow must never join a chat.
     identifier = raw_chat
-    if not re.fullmatch(r'-?\\d+', raw_chat):
+    if not re.fullmatch(r'-?\d+', raw_chat):
         parsed = urlsplit(raw_chat)
         if (
             parsed.scheme != 'https'
