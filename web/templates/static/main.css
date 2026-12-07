@@ -467,3 +467,12 @@ nav a:hover, nav a.active {
         row-gap: clamp(8px, 1vw, 12px);
     }
 }
+
+
+/* Compact dashboard cards on short phone screens in landscape orientation. */
+@media (orientation: landscape) and (max-height: 500px) {
+    .dashboard-category .card {
+        padding-top: 3px;
+        padding-bottom: 3px;
+    }
+}
