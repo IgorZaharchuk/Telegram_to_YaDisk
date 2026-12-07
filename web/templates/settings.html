@@ -14,6 +14,7 @@
         .settings-group[open] summary::after { content:"−"; }
         .settings-group-content { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 190px),1fr)); gap:10px; padding:0 12px 12px; }
         .settings-group-content .setting-field { min-width:0; }
+        .settings-panel-content { padding:0 12px 12px; }
         .settings-group-content input:not([type="checkbox"]) { width:100%; box-sizing:border-box; }
         @media (max-width:480px) {
             .settings-group summary { padding:11px 12px; }
@@ -27,9 +28,9 @@
     <h1>⚙️ Настройки</h1>
 
     <div class="section">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-            <h3 style="margin:0;flex:1">🕐 Окна работы</h3>
-        </div>
+        <details class="settings-group">
+            <summary>🕐 Окна работы</summary>
+            <div class="settings-panel-content">
         <form method="POST" action="{{ url_for('backup.add_window') }}" class="form-row">
             <label for="window-start">Начало</label>
             <input id="window-start" type="text" name="start" placeholder="9:00" pattern="([01]?[0-9]|2[0-3]):[0-5][0-9]" title="Введите время от 0:00 до 23:59" required>
@@ -63,6 +64,8 @@
                 {% if auto %}🔄 Автозапуск: ✅ ВКЛ{% else %}🔄 Автозапуск: ❌ ВЫКЛ{% endif %}
             </button>
         </form>
+            </div>
+        </details>
     </div>
 
     {% if request.args.get('msg') %}<div class="error">{{ request.args.get('msg') }}</div>{% endif %}
@@ -106,7 +109,9 @@
     </div>
 
     <div class="section danger-zone">
-        <h3>⚠️ Опасная зона</h3>
+        <details class="settings-group">
+            <summary>⚠️ Опасная зона</summary>
+            <div class="settings-panel-content">
         <p class="muted">Эти действия могут повлиять на работу бэкапа. Используйте с осторожностью.</p>
 
         <div class="flex">
@@ -129,6 +134,8 @@
                 <button class="btn btn-orange">💀 Force Kill</button>
             </form>
         </div>
+            </div>
+        </details>
     </div>
 </div>
 </body>
