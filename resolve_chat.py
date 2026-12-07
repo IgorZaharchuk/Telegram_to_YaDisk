@@ -61,7 +61,7 @@ async def _resolve(identifier: str) -> int:
             ChatMemberStatus.OWNER,
             ChatMemberStatus.ADMINISTRATOR,
             ChatMemberStatus.MEMBER,
-        }:
+        } and not (member.status == ChatMemberStatus.RESTRICTED and member.is_member):
             raise PermissionError("The Telegram account is not a member of this chat")
         return int(chat.id)
     finally:
