@@ -21,6 +21,7 @@ from database import (
     STATUS_PENDING_CHECK, STATUS_PENDING_DOWNLOAD, STATUS_PENDING_COMPRESS,
     STATUS_PENDING_UPLOAD, STATUS_COMPLETED, STATUS_FAILED,
     fmt_size,
+    DatabaseManager,
 )
 __version__ = "0.19.0"
 """
@@ -857,12 +858,15 @@ def settings():
         ('telegram_client', 'dialogs_cache_ttl', 'Кэш диалогов (сек)', 'number', 0, 86400),
         ('telegram_client', 'max_concurrent_downloads', 'Параллельные загрузки Telegram', 'number', 1, 16),
     ]
-    field_rows = [
-        {'group': group, 'key': key, 'label': label, 'kind': kind,
-         'min': minimum, 'max': maximum,
-         'value': settings_dict.get(group, {}).get(key, '') if isinstance(settings_dict.get(group, {}), dict) else ''}
-        for group, key, label, kind, minimum, maximum in editable_fields
-    ]
+    field_rows = []
+    for group, key, label, kind, minimum, maximum in editable_fields:
+        current_group = settings_dict.get(group, {})
+        defaults = getattr(DatabaseManager, f'DEFAULT_{group.upper()}', {})
+        value = current_group.get(key, defaults.get(key, '')) if isinstance(current_group, dict) else defaults.get(key, '')
+        field_rows.append({
+            'group': group, 'key': key, 'label': label, 'kind': kind,
+            'min': minimum, 'max': maximum, 'value': value,
+        })
     return render_template('settings.html',
         windows=windows, auto=auto, settings=settings_dict,
         editable_fields=field_rows, running=is_running())
