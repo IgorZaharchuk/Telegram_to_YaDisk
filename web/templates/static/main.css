@@ -509,13 +509,15 @@ nav a:hover, nav a.active {
 }
 
 
-/* Keep the select-all action compact; other action buttons share the row. */
-.topic-files-page .actions-toolbar > form:nth-of-type(3) {
-    flex: 0 0 auto;
-}
-.topic-files-page .actions-toolbar > form:nth-of-type(3) .act-btn {
-    display: inline-block;
-    width: auto;
+/* On narrow portrait screens only, keep the select-all action compact. */
+@media (max-width: 600px) and (orientation: portrait) {
+    .topic-files-page .actions-toolbar > form:nth-of-type(3) {
+        flex: 0 0 auto;
+    }
+    .topic-files-page .actions-toolbar > form:nth-of-type(3) .act-btn {
+        display: inline-block;
+        width: auto;
+    }
 }
 
 /* File-management page: spread filter and sorting choices across the row. */
