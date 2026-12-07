@@ -441,3 +441,29 @@ nav a:hover, nav a.active {
     .dashboard-category .card .label { font-size: clamp(12px, 1.15vw, 15px); }
     .dashboard-category .card .num { font-size: clamp(18px, 1.8vw, 23px); }
 }
+
+
+/* Dashboard grid: place each five-card category in its own column on phones. */
+.dashboard-stat-groups {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-rows: repeat(5, auto);
+    grid-auto-flow: column;
+    gap: clamp(3px, .7vw, 8px);
+}
+.dashboard-category,
+.dashboard-category .dashboard-cards {
+    display: contents;
+}
+.dashboard-category h2 {
+    display: none;
+}
+@media (min-width: 700px) {
+    .dashboard-stat-groups {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-template-rows: none;
+        grid-auto-flow: row;
+        column-gap: clamp(5px, .8vw, 10px);
+        row-gap: clamp(8px, 1vw, 12px);
+    }
+}
