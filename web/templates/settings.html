@@ -60,10 +60,10 @@
                 {% if field.group != ns.group %}
                     {% if ns.group %}</div>{% endif %}
                     <h4>{{ field.group }}</h4>
-                    <div class="settings-grid">
+                    <div class="settings-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px">
                     {% set ns.group = field.group %}
                 {% endif %}
-                <label class="setting-field">
+                <label class="setting-field" style="display:flex;flex-direction:column;gap:4px;min-width:0">
                     <span>{{ field.label }}</span>
                     {% if field.kind == 'checkbox' %}
                     <input type="checkbox" name="setting__{{ field.group }}__{{ field.key }}" value="1" {% if field.value %}checked{% endif %} {% if running %}disabled{% endif %}>
