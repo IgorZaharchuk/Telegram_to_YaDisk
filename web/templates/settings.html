@@ -77,14 +77,23 @@
             'upload': '☁️ Выгрузка на Яндекс.Диск',
             'download': '⬇️ Загрузка из Telegram',
             'queue': '⚙️ Очереди и обработчики',
-            'compression': '🖼️ Обработка фото и видео',
+            'photo_processing': '🖼️ Обработка фото',
+            'video_processing': '🎬 Обработка видео',
             'telegram_client': '📡 Telegram-клиент'
         } %}
         <form method="POST" action="{{ url_for('backup.save_settings') }}">
             <div class="settings-groups">
-                {% set group_order = ['paths', 'upload', 'download', 'queue', 'compression', 'telegram_client'] %}
+                {% set group_order = ['paths', 'upload', 'download', 'queue', 'photo_processing', 'video_processing', 'telegram_client'] %}
+                {% set photo_keys = ['photo_compression_enabled', 'min_photo_size_kb', 'image_quality', 'convert_heic'] %}
+                {% set video_keys = ['video_compression_enabled', 'min_video_size_mb', 'min_video_duration', 'video_crf', 'video_threads'] %}
                 {% for group_key in group_order %}
-                    {% set group_fields = editable_fields|selectattr('group', 'equalto', group_key)|list %}
+                    {% if group_key == 'photo_processing' %}
+                        {% set group_fields = editable_fields|selectattr('group', 'equalto', 'compression')|selectattr('key', 'in', photo_keys)|list %}
+                    {% elif group_key == 'video_processing' %}
+                        {% set group_fields = editable_fields|selectattr('group', 'equalto', 'compression')|selectattr('key', 'in', video_keys)|list %}
+                    {% else %}
+                        {% set group_fields = editable_fields|selectattr('group', 'equalto', group_key)|list %}
+                    {% endif %}
                     {% if group_fields %}
                     <details class="settings-group">
                         <summary>{{ group_titles.get(group_key, group_key) }}</summary>
