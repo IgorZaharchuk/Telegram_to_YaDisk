@@ -118,6 +118,17 @@
         </form>
     </div>
 
+    <div class="section">
+        <h3>🗄️ Резервные копии базы данных</h3>
+        <p class="muted">Копия создаётся на сервере и загружается на Яндекс.Диск. Если содержимое БД не изменилось, повторная копия не создаётся.</p>
+        <p class="muted">Последняя локальная копия: {% if last_db_backup %}{{ last_db_backup }}{% else %}ещё не создавалась{% endif %}</p>
+        <form method="POST" action="{{ url_for('backup.create_db_backup') }}" class="form-row">
+            <label for="db-backup-keep">Количество хранимых копий</label>
+            <input id="db-backup-keep" type="number" name="keep_count" min="1" max="50" value="{{ db_backup_keep }}" required>
+            <button type="submit" class="btn btn-blue" {% if running %}disabled{% endif %} onclick="return confirm('Создать проверенную копию базы данных?')">🗄️ Создать копию</button>
+        </form>
+    </div>
+
     <div class="section danger-zone">
         <details class="settings-group">
             <summary>⚠️ Опасная зона</summary>

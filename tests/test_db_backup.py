@@ -1,0 +1,107 @@
+import asyncio
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import db_backup
+
+
+class DatabaseBackupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp_dir.name)
+        self.database = self.root / "backup.db"
+        self.backup_dir = self.root / "db_backups"
+        self.connection = sqlite3.connect(self.database)
+        self.connection.execute("PRAGMA journal_mode=WAL")
+        self.connection.executescript("""
+            CREATE TABLE files (id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT);
+            INSERT INTO files (name) VALUES ('first');
+        """)
+        self.connection.commit()
+
+    def tearDown(self):
+        self.connection.close()
+        self.temp_dir.cleanup()
+
+    def _create(self):
+        return db_backup.create_database_backup(
+            self.database,
+            self.backup_dir,
+            "test-token",
+            "/tg_backup/database_backups",
+            keep_count=3,
+        )
+
+    def test_backup_api_captures_committed_wal_data_and_reuses_same_hash(self):
+        with (
+            patch.object(db_backup, "_upload_snapshot", new=AsyncMock()) as upload,
+            patch.object(db_backup, "_prune_remote") as prune_remote,
+            patch.object(db_backup, "_prune_local") as prune_local,
+        ):
+            first = self._create()
+            self.assertTrue(first["created"])
+            self.assertTrue(Path(first["local_path"]).is_file())
+
+            snapshot = sqlite3.connect(first["local_path"])
+            try:
+                rows = snapshot.execute("SELECT name FROM files").fetchall()
+                self.assertEqual(rows, [("first",)])
+                self.assertEqual(snapshot.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            finally:
+                snapshot.close()
+
+            second = self._create()
+            self.assertFalse(second["created"])
+            self.assertEqual(first["sha256"], second["sha256"])
+            self.assertEqual(first["local_path"], second["local_path"])
+            self.assertEqual(upload.await_count, 2)
+            self.assertEqual(prune_remote.call_count, 2)
+            self.assertEqual(prune_local.call_count, 2)
+
+    def test_new_committed_data_creates_a_new_snapshot(self):
+        with (
+            patch.object(db_backup, "_upload_snapshot", new=AsyncMock()),
+            patch.object(db_backup, "_prune_remote"),
+            patch.object(db_backup, "_prune_local"),
+        ):
+            first = self._create()
+            self.connection.execute("INSERT INTO files (name) VALUES ('second')")
+            self.connection.commit()
+            second = self._create()
+
+        self.assertTrue(first["created"])
+        self.assertTrue(second["created"])
+        self.assertNotEqual(first["sha256"], second["sha256"])
+        self.assertNotEqual(first["local_path"], second["local_path"])
+
+    def test_failed_yandex_upload_keeps_local_copy_and_does_not_prune(self):
+        with (
+            patch.object(
+                db_backup, "_upload_snapshot",
+                new=AsyncMock(side_effect=RuntimeError("network unavailable")),
+            ),
+            patch.object(db_backup, "_prune_remote") as prune_remote,
+            patch.object(db_backup, "_prune_local") as prune_local,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Локальная копия сохранена"):
+                self._create()
+
+        self.assertEqual(len(list(self.backup_dir.glob("db_*.sqlite3"))), 1)
+        prune_remote.assert_not_called()
+        prune_local.assert_not_called()
+
+    def test_invalid_retention_is_rejected(self):
+        with self.assertRaises(ValueError):
+            db_backup.create_database_backup(
+                self.database, self.backup_dir, "test-token",
+                "/tg_backup/database_backups", keep_count=0
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
