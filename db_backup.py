@@ -14,7 +14,7 @@ from typing import Any
 
 import requests
 
-from yandex_uploader import YandexUploader
+from yandex_uploader import YandexUploader, calculate_file_hash
 
 logger = logging.getLogger(__name__)
 
@@ -75,15 +75,27 @@ async def _upload_snapshot(
     if not await uploader.connect():
         raise RuntimeError("Не удалось подключиться к Яндекс.Диску")
     try:
-        result = await uploader.upload(
-            str(local_path),
-            remote_dir,
-            filename=local_path.name,
-            check_exists=False,
-            force=True,
+        remote_exists, remote_size, remote_md5 = await uploader.file_exists(
+            remote_dir, local_path.name
         )
-        if not result.success:
-            raise RuntimeError(result.error or "Не удалось загрузить копию")
+        local_md5 = await asyncio.to_thread(calculate_file_hash, str(local_path))
+        if not local_md5:
+            raise RuntimeError("Не удалось вычислить MD5 локальной копии")
+        if not (
+            remote_exists
+            and remote_size == local_path.stat().st_size
+            and remote_md5
+            and remote_md5.lower() == local_md5.lower()
+        ):
+            result = await uploader.upload(
+                str(local_path),
+                remote_dir,
+                filename=local_path.name,
+                check_exists=False,
+                force=True,
+            )
+            if not result.success:
+                raise RuntimeError(result.error or "Не удалось загрузить копию")
     finally:
         await uploader.disconnect()
 
