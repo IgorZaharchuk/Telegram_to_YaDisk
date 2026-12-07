@@ -673,10 +673,6 @@ class QueueCleanupSafetyTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(stale_part.exists())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class QueueScanNotificationTests(unittest.IsolatedAsyncioTestCase):
     async def test_incremental_scan_sends_summary_to_notifier(self):
         from unittest.mock import AsyncMock
@@ -701,7 +697,11 @@ class QueueScanNotificationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(total, 5)
         queue.notifier.send.assert_awaited_once_with(
-            "🔎 Автосканирование завершено\\n"
-            "Проверено чатов: 2\\n"
+            "🔎 Автосканирование завершено\n"
+            "Проверено чатов: 2\n"
             "Найдено новых файлов: 5"
         )
+
+
+if __name__ == "__main__":
+    unittest.main()
