@@ -63,7 +63,7 @@ input::placeholder{color:var(--muted)}
 .actions-toolbar{flex-wrap:nowrap;gap:3px;overflow:visible;white-space:nowrap;padding:5px 4px}
 .actions-toolbar>.actions-icon{flex:0 0 auto;font-size:13px}
 .actions-toolbar>form{flex:1 1 0;min-width:0;margin:0}
-.actions-toolbar .act-btn{display:block;width:100%;min-width:0;padding:4px 2px;font-size:9px;white-space:nowrap}
+.actions-toolbar .act-btn{display:block;width:100%;min-width:0;padding:4px 2px;white-space:nowrap}
 .filters a{padding:4px 6px;border-radius:4px;background:var(--panel-soft);color:#a8b2d1;font-size:11px;font-weight:700}
 .filters a.active{background:var(--accent);color:#fff;text-decoration:none}
 table{width:100%;max-width:100%;border-collapse:collapse;font-size:12px}
