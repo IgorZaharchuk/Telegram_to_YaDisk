@@ -79,25 +79,27 @@
         } %}
         <form method="POST" action="{{ url_for('backup.save_settings') }}">
             <div class="settings-groups">
-                {% set ns = namespace(group='') %}
-                {% for field in editable_fields %}
-                    {% if field.group != ns.group %}
-                        {% if ns.group %}</div></details>{% endif %}
-                        <details class="settings-group">
-                            <summary>{{ group_titles.get(field.group, field.group) }}</summary>
-                            <div class="settings-group-content">
-                        {% set ns.group = field.group %}
+                {% set group_order = ['paths', 'upload', 'download', 'queue', 'compression', 'telegram_client'] %}
+                {% for group_key in group_order %}
+                    {% set group_fields = editable_fields|selectattr('group', 'equalto', group_key)|list %}
+                    {% if group_fields %}
+                    <details class="settings-group">
+                        <summary>{{ group_titles.get(group_key, group_key) }}</summary>
+                        <div class="settings-group-content">
+                            {% for field in group_fields %}
+                            <label class="setting-field" style="display:flex;flex-direction:column;gap:4px">
+                                <span>{{ field.label }}</span>
+                                {% if field.kind == 'checkbox' %}
+                                <input type="checkbox" name="setting__{{ field.group }}__{{ field.key }}" value="1" {% if field.value %}checked{% endif %} {% if running %}disabled{% endif %}>
+                                {% else %}
+                                <input type="{{ field.kind }}" name="setting__{{ field.group }}__{{ field.key }}" value="{{ field.value }}" {% if field.min is not none %}min="{{ field.min }}" max="{{ field.max }}"{% endif %} required {% if running %}disabled{% endif %}>
+                                {% endif %}
+                            </label>
+                            {% endfor %}
+                        </div>
+                    </details>
                     {% endif %}
-                    <label class="setting-field" style="display:flex;flex-direction:column;gap:4px">
-                        <span>{{ field.label }}</span>
-                        {% if field.kind == 'checkbox' %}
-                        <input type="checkbox" name="setting__{{ field.group }}__{{ field.key }}" value="1" {% if field.value %}checked{% endif %} {% if running %}disabled{% endif %}>
-                        {% else %}
-                        <input type="{{ field.kind }}" name="setting__{{ field.group }}__{{ field.key }}" value="{{ field.value }}" {% if field.min is not none %}min="{{ field.min }}" max="{{ field.max }}"{% endif %} required {% if running %}disabled{% endif %}>
-                        {% endif %}
-                    </label>
                 {% endfor %}
-                {% if ns.group %}</div></details>{% endif %}
             </div>
             <button type="submit" class="btn btn-green" style="margin-top:12px" {% if running %}disabled{% endif %}>💾 Сохранить настройки</button>
         </form>
