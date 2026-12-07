@@ -58,8 +58,8 @@ async def _resolve(identifier: str) -> int:
         kwargs["session_string"] = session_string
 
     client = Client(**kwargs)
-    await client.start()
     try:
+        await client.start()
         chat = await client.get_chat(identifier)
         member = await client.get_chat_member(chat.id, "me")
         if member.status not in {
@@ -70,7 +70,8 @@ async def _resolve(identifier: str) -> int:
             raise PermissionError("The Telegram account is not a member of this chat")
         return int(chat.id)
     finally:
-        await client.stop()
+        if client.is_connected:
+            await client.stop()
 
 
 def main() -> int:
