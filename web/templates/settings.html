@@ -84,8 +84,8 @@
         <form method="POST" action="{{ url_for('backup.save_settings') }}">
             <div class="settings-groups">
                 {% set group_order = ['paths', 'upload', 'download', 'queue', 'photo_processing', 'video_processing', 'telegram_client'] %}
-                {% set photo_keys = ['photo_compression_enabled', 'min_photo_size_kb', 'image_quality', 'convert_heic'] %}
-                {% set video_keys = ['video_compression_enabled', 'min_video_size_mb', 'min_video_duration', 'video_crf', 'video_threads'] %}
+                {% set photo_keys = ['photo_compression_enabled', 'min_photo_size_kb', 'image_quality', 'convert_heic', 'photo_processes'] %}
+                {% set video_keys = ['video_compression_enabled', 'min_video_size_mb', 'min_video_duration', 'video_crf', 'video_threads', 'video_cpu_limit', 'use_cpulimit', 'skip_efficient_codecs', 'low_priority'] %}
                 {% for group_key in group_order %}
                     {% if group_key == 'photo_processing' %}
                         {% set group_fields = editable_fields|selectattr('group', 'equalto', 'compression')|selectattr('key', 'in', photo_keys)|list %}
