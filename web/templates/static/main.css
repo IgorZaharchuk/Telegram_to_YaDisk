@@ -400,7 +400,8 @@ nav a:hover, nav a.active {
 /* Dashboard statistics: four independent categories, five tiles each. */
 .dashboard-stat-groups {
     display: grid;
-    gap: clamp(8px, 1vw, 12px);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: clamp(4px, .7vw, 8px);
     margin-bottom: 8px;
 }
 .dashboard-category { min-width: 0; }
@@ -428,6 +429,10 @@ nav a:hover, nav a.active {
     overflow-wrap: anywhere;
 }
 @media (min-width: 700px) {
+    .dashboard-stat-groups {
+        grid-template-columns: minmax(0, 1fr);
+        gap: clamp(8px, 1vw, 12px);
+    }
     .dashboard-category .dashboard-cards {
         grid-template-columns: repeat(5, minmax(0, 1fr));
     }
