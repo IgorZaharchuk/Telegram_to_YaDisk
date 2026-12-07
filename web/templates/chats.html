@@ -11,9 +11,10 @@
     {% if request.args.get('msg') %}<div class="error">{{ request.args.get('msg') }}</div>{% endif %}
     <h1>💬 Управление чатами</h1>
     <div class="section">
+        {% if running %}<p class="muted">Добавление и удаление чатов недоступны во время бэкапа или сканирования</p>{% endif %}
         <form method="POST" action="{{ url_for('backup.add_chat') }}">
-            <input type="text" name="chat_id" placeholder="ID чата (-1001234567890)">
-            <button class="btn btn-green">➕ Добавить чат</button>
+            <input type="text" name="chat_id" placeholder="ID чата или https://t.me/username" {% if running %}disabled{% endif %}>
+            <button class="btn btn-green" {% if running %}disabled{% endif %}>➕ Добавить чат</button>
         </form>
     </div>
     <div class="section">
@@ -42,9 +43,11 @@
         </p>
         <div class="flex chat-actions" style="margin-top:8px">
             <a href="{{ url_for('backup.chat_detail', chat_id=chat.id) }}" class="btn btn-blue">📂 Управление</a>
+            {% if not running %}
             <form method="POST" action="{{ url_for('backup.delete_chat', chat_id=chat.id) }}" onsubmit="return confirm('Удалить чат из списка? История и очередь будут удалены. Файлы на Яндекс.Диске и в папке загрузок останутся.')">
                 <button type="submit" class="btn btn-red">❌ Удалить</button>
             </form>
+            {% endif %}
         </div>
     </div>
     {% else %}

@@ -32,6 +32,20 @@ class CleanupTests(unittest.TestCase):
             self.assertFalse(old.exists())
             self.assertFalse(old_part.exists())
 
+    def test_removes_only_empty_nested_directories_and_preserves_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "download"
+            empty_nested = root / "empty" / "nested"
+            empty_nested.mkdir(parents=True)
+            nonempty = root / "keep"
+            nonempty.mkdir()
+            (nonempty / "user-file.txt").write_text("keep")
+            self.assertEqual(cleanup_temp_files(root, set()), 0)
+            self.assertTrue(root.is_dir())
+            self.assertFalse((root / "empty").exists())
+            self.assertTrue(nonempty.is_dir())
+            self.assertTrue((nonempty / "user-file.txt").exists())
+
     def test_does_not_follow_symlink_directories(self):
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
             root = Path(directory)

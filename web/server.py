@@ -21,6 +21,7 @@ from database import (
     STATUS_PENDING_CHECK, STATUS_PENDING_DOWNLOAD, STATUS_PENDING_COMPRESS,
     STATUS_PENDING_UPLOAD, STATUS_COMPLETED, STATUS_FAILED,
     fmt_size,
+    DatabaseManager,
 )
 __version__ = "0.19.0"
 """
@@ -128,6 +129,7 @@ def find_disk_path(chat_name, topic_name=None, filename=None):
     
     return f"{topic_path}/{filename}"
 MAIN_PY = os.getenv("TG2YA_MAIN_PY", os.path.join(PROJECT_DIR, "main.py"))
+CHAT_RESOLVER = os.path.join(PROJECT_DIR, "resolve_chat.py")
 DOWNLOAD_DIR = os.getenv("TG2YA_DOWNLOAD_DIR", os.path.join(PROJECT_DIR, "downloads"))
 
 
@@ -648,7 +650,7 @@ def chats():
         })
     
     conn.close()
-    return render_template('chats.html', chats=chat_data, fmt_size=fmt_size)
+    return render_template('chats.html', chats=chat_data, fmt_size=fmt_size, running=is_running())
 
 @backup_bp.route('/chat/<path:chat_id>')
 def chat_detail(chat_id):
@@ -825,8 +827,167 @@ def settings():
         app.logger.exception("Не удалось загрузить настройки веб-панели")
     finally:
         conn.close()
+    editable_fields = [
+        ('paths', 'download_dir', 'Папка загрузок', 'text', None, None),
+        ('paths', 'logs_dir', 'Папка логов', 'text', None, None),
+        ('paths', 'sessions_dir', 'Папка сессий', 'text', None, None),
+        ('upload', 'base_path', 'Путь на Яндекс.Диске', 'text', None, None),
+        ('download', 'max_concurrent', 'Макс. загрузок', 'number', 1, 8),
+        ('download', 'min_concurrent', 'Мин. загрузок', 'number', 1, 8),
+        ('download', 'max_concurrent_max', 'Предел загрузок', 'number', 1, 12),
+        ('download', 'rate_limit_calls', 'Запросов Telegram за интервал', 'number', 1, 1000),
+        ('download', 'rate_limit_period', 'Интервал Telegram (сек)', 'number', 1, 3600),
+        ('upload', 'max_concurrent_uploads', 'Макс. выгрузок', 'number', 1, 16),
+        ('upload', 'min_free_space_mb', 'Свободное место (MB)', 'number', 0, 1048576),
+        ('upload', 'rate_limit_calls', 'Запросов Яндекс.Диска', 'number', 1, 1000),
+        ('upload', 'rate_limit_period', 'Интервал Яндекс.Диска (сек)', 'number', 1, 3600),
+        ('upload', 'upload_timeout', 'Таймаут выгрузки (сек)', 'number', 5, 600),
+        ('queue', 'check_workers', 'Проверяющих', 'number', 1, 64),
+        ('queue', 'download_workers', 'Скачивающих', 'number', 1, 32),
+        ('queue', 'photo_workers', 'Фото-воркеров', 'number', 1, 16),
+        ('queue', 'video_workers', 'Видео-воркеров', 'number', 1, 8),
+        ('queue', 'upload_workers', 'Выгружающих', 'number', 1, 32),
+        ('compression', 'min_photo_size_kb', 'Мин. размер фото (KB)', 'number', 0, 1048576),
+        ('compression', 'image_quality', 'Качество JPEG', 'number', 1, 100),
+        ('compression', 'convert_heic', 'Конвертировать HEIC', 'checkbox', None, None),
+        ('compression', 'min_video_size_mb', 'Мин. размер видео (MB)', 'number', 0, 1048576),
+        ('compression', 'min_video_duration', 'Мин. длительность видео (сек)', 'number', 0, 86400),
+        ('compression', 'video_crf', 'CRF видео', 'number', 0, 51),
+        ('compression', 'video_threads', 'Потоки видео', 'number', 1, 32),
+        ('compression', 'photo_processes', 'Процессы фото', 'number', 1, 32),
+        ('compression', 'video_cpu_limit', 'Лимит CPU видео (%)', 'number', 1, 100),
+        ('compression', 'use_cpulimit', 'Ограничивать CPU', 'checkbox', None, None),
+        ('compression', 'skip_efficient_codecs', 'Пропускать эффективные кодеки', 'checkbox', None, None),
+        ('compression', 'low_priority', 'Низкий приоритет обработки', 'checkbox', None, None),
+        ('telegram_client', 'topics_cache_ttl', 'Кэш тем (сек)', 'number', 0, 604800),
+        ('telegram_client', 'dialogs_cache_ttl', 'Кэш диалогов (сек)', 'number', 0, 86400),
+        ('telegram_client', 'rate_limit_calls', 'Запросов Telegram-клиента', 'number', 1, 1000),
+        ('telegram_client', 'rate_limit_period', 'Интервал Telegram-клиента (сек)', 'number', 1, 3600),
+        ('telegram_client', 'min_concurrent_downloads', 'Мин. загрузок Telegram', 'number', 1, 16),
+        ('telegram_client', 'max_concurrent_downloads', 'Параллельные загрузки Telegram', 'number', 1, 16),
+        ('telegram_client', 'max_concurrent_downloads_max', 'Предел загрузок Telegram', 'number', 1, 24),
+    ]
+    field_rows = []
+    for group, key, label, kind, minimum, maximum in editable_fields:
+        current_group = settings_dict.get(group, {})
+        defaults = getattr(DatabaseManager, f'DEFAULT_{group.upper()}', {})
+        value = current_group.get(key, defaults.get(key, '')) if isinstance(current_group, dict) else defaults.get(key, '')
+        field_rows.append({
+            'group': group, 'key': key, 'label': label, 'kind': kind,
+            'min': minimum, 'max': maximum, 'value': value,
+        })
     return render_template('settings.html',
-        windows=windows, auto=auto, settings=settings_dict)
+        windows=windows, auto=auto, settings=settings_dict,
+        editable_fields=field_rows, running=is_running())
+
+
+@backup_bp.route('/settings/save', methods=['POST'])
+def save_settings():
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        return redirect(url_for('backup.settings', msg='Настройки нельзя менять во время бэкапа или сканирования'))
+
+    numeric_ranges = {
+        ('download', 'max_concurrent'): (1, 8),
+        ('download', 'min_concurrent'): (1, 8),
+        ('download', 'max_concurrent_max'): (1, 12),
+        ('download', 'rate_limit_calls'): (1, 1000),
+        ('download', 'rate_limit_period'): (1, 3600),
+        ('upload', 'max_concurrent_uploads'): (1, 16),
+        ('upload', 'min_free_space_mb'): (0, 1048576),
+        ('upload', 'rate_limit_calls'): (1, 1000),
+        ('upload', 'rate_limit_period'): (1, 3600),
+        ('upload', 'upload_timeout'): (5, 600),
+        ('queue', 'check_workers'): (1, 64),
+        ('queue', 'download_workers'): (1, 32),
+        ('queue', 'photo_workers'): (1, 16),
+        ('queue', 'video_workers'): (1, 8),
+        ('queue', 'upload_workers'): (1, 32),
+        ('compression', 'min_photo_size_kb'): (0, 1048576),
+        ('compression', 'image_quality'): (1, 100),
+        ('compression', 'min_video_size_mb'): (0, 1048576),
+        ('compression', 'min_video_duration'): (0, 86400),
+        ('compression', 'video_crf'): (0, 51),
+        ('compression', 'video_threads'): (1, 32),
+        ('compression', 'photo_processes'): (1, 32),
+        ('compression', 'video_cpu_limit'): (1, 100),
+        ('telegram_client', 'topics_cache_ttl'): (0, 604800),
+        ('telegram_client', 'dialogs_cache_ttl'): (0, 86400),
+        ('telegram_client', 'rate_limit_calls'): (1, 1000),
+        ('telegram_client', 'rate_limit_period'): (1, 3600),
+        ('telegram_client', 'min_concurrent_downloads'): (1, 16),
+        ('telegram_client', 'max_concurrent_downloads'): (1, 16),
+        ('telegram_client', 'max_concurrent_downloads_max'): (1, 24),
+    }
+    text_fields = {
+        ('paths', 'download_dir'), ('paths', 'logs_dir'), ('paths', 'sessions_dir'),
+        ('upload', 'base_path'),
+    }
+    bool_fields = {
+        ('compression', 'convert_heic'), ('compression', 'use_cpulimit'),
+        ('compression', 'skip_efficient_codecs'), ('compression', 'low_priority'),
+    }
+    conn = None
+    try:
+        conn = get_db()
+        conn.execute("BEGIN IMMEDIATE")
+        groups = {}
+        for group, key in text_fields | set(numeric_ranges) | bool_fields:
+            row = conn.execute("SELECT value FROM settings WHERE key=?", (group,)).fetchone()
+            try:
+                current = json.loads(row['value']) if row else {}
+            except (TypeError, ValueError):
+                current = {}
+            groups[group] = current if isinstance(current, dict) else {}
+
+        for group, key in text_fields:
+            value = request.form.get(f'setting__{group}__{key}', '').strip()
+            if not value or len(value) > 512 or any(ord(char) < 32 for char in value):
+                raise ValueError('Некорректное значение пути')
+            if group == 'upload' and ('..' in value.split('/') or not value.startswith('/')):
+                raise ValueError('Путь на Яндекс.Диске должен быть абсолютным и без ..')
+            groups[group][key] = value
+
+        for (group, key), (minimum, maximum) in numeric_ranges.items():
+            raw = request.form.get(f'setting__{group}__{key}', '').strip()
+            value = int(raw)
+            if not minimum <= value <= maximum:
+                raise ValueError(f'Недопустимое значение параметра {key}')
+            groups[group][key] = value
+
+        for group, key in bool_fields:
+            groups[group][key] = request.form.get(f'setting__{group}__{key}') == '1'
+
+        if groups['download']['min_concurrent'] > groups['download']['max_concurrent_max']:
+            raise ValueError('Мин. загрузок не может превышать верхний предел')
+        if groups['download']['max_concurrent'] > groups['download']['max_concurrent_max']:
+            raise ValueError('Макс. загрузок не может превышать верхний предел')
+        if groups['telegram_client']['min_concurrent_downloads'] > groups['telegram_client']['max_concurrent_downloads_max']:
+            raise ValueError('Мин. загрузок Telegram не может превышать верхний предел')
+        if groups['telegram_client']['max_concurrent_downloads'] > groups['telegram_client']['max_concurrent_downloads_max']:
+            raise ValueError('Макс. загрузок Telegram не может превышать верхний предел')
+
+        now = time.time()
+        for group, values in groups.items():
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                (group, json.dumps(values), now)
+            )
+        conn.commit()
+    except (ValueError, TypeError):
+        if conn is not None:
+            conn.rollback()
+        return redirect(url_for('backup.settings', msg='Настройки не сохранены: проверьте значения и допустимые диапазоны'))
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+        logger.exception("Не удалось сохранить настройки")
+        return redirect(url_for('backup.settings', msg='Не удалось сохранить настройки'))
+    finally:
+        if conn is not None:
+            conn.close()
+        release_instance_lock(lock_fd)
+    return redirect(url_for('backup.settings', msg='Настройки сохранены'))
 
 # ==================== ДЕЙСТВИЯ ====================
 
@@ -1513,16 +1674,56 @@ def toggle_auto():
 
 @backup_bp.route('/settings/add_chat', methods=['POST'])
 def add_chat():
-    raw_chat_id = request.form.get('chat_id', '').strip()
-    if not raw_chat_id:
-        return redirect(url_for('backup.chats'))
-    try:
-        chat_id = int(raw_chat_id)
-    except ValueError:
-        return redirect(url_for('backup.chats'))
+    raw_chat = request.form.get('chat_id', '').strip()
+    if not raw_chat:
+        return redirect(url_for('backup.chats', msg='Укажите ID чата или публичную ссылку t.me'))
 
-    conn = get_db()
+    # Accept a numeric ID or one public t.me username URL. Invite links are
+    # intentionally rejected: this workflow must never join a chat.
+    identifier = raw_chat
+    if not re.fullmatch(r'-?\d+', raw_chat):
+        parsed = urlsplit(raw_chat)
+        if (
+            parsed.scheme != 'https'
+            or parsed.netloc.lower() not in {'t.me', 'www.t.me'}
+            or parsed.query or parsed.fragment
+        ):
+            return redirect(url_for('backup.chats', msg='Допустим ID чата или публичная ссылка https://t.me/username'))
+        parts = [part for part in parsed.path.split('/') if part]
+        if len(parts) != 1 or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{4,31}', parts[0]):
+            return redirect(url_for('backup.chats', msg='Пригласительные и некорректные ссылки не поддерживаются'))
+        identifier = parts[0]
+
+    # The resolver takes the same lifetime lock as backup/scan before opening
+    # the user session. The database write takes it again to close the race
+    # where a backup starts after Telegram verification finishes.
     try:
+        result = subprocess.run(
+            [PYTHON, CHAT_RESOLVER, identifier],
+            cwd=PROJECT_DIR,
+            capture_output=True,
+            text=True,
+            timeout=40,
+            check=False,
+        )
+        payload = json.loads(result.stdout.strip().splitlines()[-1]) if result.stdout.strip() else {}
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+        return redirect(url_for('backup.chats', msg='Не удалось проверить чат в Telegram'))
+
+    if result.returncode != 0 or not payload.get('ok'):
+        message = 'Бэкап или сканирование уже выполняется' if payload.get('error') == 'busy' else 'Аккаунт Telegram не состоит в этом чате или чат недоступен'
+        return redirect(url_for('backup.chats', msg=message))
+
+    chat_id = payload.get('chat_id')
+    if not isinstance(chat_id, int):
+        return redirect(url_for('backup.chats', msg='Telegram вернул некорректный ID чата'))
+
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        return redirect(url_for('backup.chats', msg='Бэкап или сканирование уже выполняется; чат не добавлен'))
+    conn = None
+    try:
+        conn = get_db()
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT value FROM settings WHERE key='chat_ids'").fetchone()
         try:
@@ -1538,11 +1739,14 @@ def add_chat():
             )
         conn.commit()
     except Exception:
-        conn.rollback()
+        if conn is not None:
+            conn.rollback()
         raise
     finally:
-        conn.close()
-    return redirect(url_for('backup.chats'))
+        if conn is not None:
+            conn.close()
+        release_instance_lock(lock_fd)
+    return redirect(url_for('backup.chats', msg='Чат добавлен'))
 
 
 @backup_bp.route("/yadisk")

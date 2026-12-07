@@ -54,4 +54,15 @@ def cleanup_temp_files(
                 deleted += 1
             except (OSError, RuntimeError):
                 continue
+    # Remove only empty nested directories, bottom-up. Never remove the download root.
+    for current_root, dirs, _ in os.walk(root, topdown=False, followlinks=False):
+        for dirname in dirs:
+            directory = Path(current_root) / dirname
+            if directory.is_symlink():
+                continue
+            try:
+                directory.rmdir()
+            except OSError:
+                # Non-empty directories and concurrent filesystem changes are preserved.
+                pass
     return deleted
