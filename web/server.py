@@ -4,7 +4,6 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import psutil
 import requests
 from dotenv import load_dotenv
 PROJECT_DIR = str(Path(__file__).resolve().parent.parent)
@@ -30,7 +29,7 @@ __version__ = "0.19.0"
 Автообновление, прогресс-бары, сессионные счётчики
 """
 
-import os, sys, json, time, sqlite3, subprocess, signal, re, shutil, mimetypes
+import json, time, sqlite3, subprocess, signal, re, shutil
 from pathlib import Path
 from datetime import datetime
 from flask import Flask, abort, render_template, request, redirect, url_for, Blueprint, jsonify
