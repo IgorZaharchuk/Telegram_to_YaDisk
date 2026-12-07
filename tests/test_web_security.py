@@ -42,7 +42,7 @@ class WebSecurityTests(unittest.TestCase):
             patch.object(
                 web_server.subprocess,
                 "run",
-                return_value=Mock(returncode=0, stdout='{"ok": true, "chat_id": 12345}\\n'),
+                return_value=Mock(returncode=0, stdout='{"ok": true, "chat_id": 12345}\n'),
             ),
             patch.object(web_server, "acquire_instance_lock", return_value=42),
             patch.object(web_server, "release_instance_lock") as release_lock,
