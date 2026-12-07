@@ -14,6 +14,7 @@ if PROJECT_DIR not in sys.path:
 from process_control import acquire_instance_lock, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
 from file_cleanup import cleanup_temp_files
 from yandex_uploader import PathSanitizer
+from db_backup import create_database_backup, latest_local_backup
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
 from database import (
     DB_FILE,
@@ -77,6 +78,7 @@ if not os.path.isabs(WEB_LOG_FILE):
 PYTHON = os.getenv("TG2YA_PYTHON", os.path.join(PROJECT_DIR, "venv", "bin", "python"))
 YA_TOKEN = os.getenv("YA_DISK_TOKEN", "")
 YA_BASE_PATH = os.getenv("YA_DISK_PATH", "/tg_backup")
+DB_BACKUP_DIR = os.getenv("TG2YA_DB_BACKUP_DIR", os.path.join(PROJECT_DIR, "db_backups"))
 
 def find_disk_path(chat_name, topic_name=None, filename=None):
     """Находит реальный путь на Яндекс.Диске."""
@@ -878,9 +880,98 @@ def settings():
             'group': group, 'key': key, 'label': label, 'kind': kind,
             'min': minimum, 'max': maximum, 'value': value,
         })
+    db_backup_settings = settings_dict.get('db_backup', {})
+    db_backup_keep = 10
+    if isinstance(db_backup_settings, dict):
+        try:
+            db_backup_keep = max(1, min(50, int(db_backup_settings.get('keep_count', 10))))
+        except (TypeError, ValueError, OverflowError):
+            db_backup_keep = 10
+    last_backup_path = latest_local_backup(Path(DB_BACKUP_DIR))
+    last_db_backup = (
+        datetime.fromtimestamp(last_backup_path.stat().st_mtime).strftime('%d.%m.%Y %H:%M')
+        if last_backup_path else None
+    )
     return render_template('settings.html',
         windows=windows, auto=auto, settings=settings_dict,
-        editable_fields=field_rows, running=is_running())
+        editable_fields=field_rows, running=is_running(),
+        db_backup_keep=db_backup_keep, last_db_backup=last_db_backup)
+
+
+@backup_bp.route('/settings/db-backup', methods=['POST'])
+def create_db_backup():
+    """Создаёт ручную проверенную копию SQLite без вмешательства в активный backup/scan."""
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        return redirect(url_for('backup.settings', msg='Копирование недоступно: выполняется backup или сканирование'))
+
+    conn = None
+    try:
+        try:
+            keep_count = int(request.form.get('keep_count', '10'))
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError('Количество копий должно быть числом от 1 до 50')
+        if not 1 <= keep_count <= 50:
+            raise ValueError('Количество копий должно быть от 1 до 50')
+
+        conn = get_db()
+        now = time.time()
+        active_queue = conn.execute(
+            "SELECT COUNT(*) FROM queue_processing WHERE updated_at > ?",
+            (now - 120,)
+        ).fetchone()[0]
+        active_scan = conn.execute(
+            "SELECT COUNT(*) FROM scan_progress WHERE completed=0 AND updated_at > ?",
+            (now - 300,)
+        ).fetchone()[0]
+        if active_queue or active_scan:
+            return redirect(url_for(
+                'backup.settings',
+                msg='Копирование недоступно: ещё выполняется обработка очереди или сканирование'
+            ))
+
+        try:
+            upload_settings_row = conn.execute(
+                "SELECT value FROM settings WHERE key='upload'"
+            ).fetchone()
+            upload_settings = json.loads(upload_settings_row['value']) if upload_settings_row else {}
+        except (TypeError, ValueError):
+            upload_settings = {}
+        if not isinstance(upload_settings, dict):
+            upload_settings = {}
+
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+            ('db_backup', json.dumps({'keep_count': keep_count}), now)
+        )
+        conn.commit()
+        conn.close()
+        conn = None
+
+        remote_base = str(upload_settings.get('base_path') or YA_BASE_PATH).rstrip('/')
+        remote_dir = remote_base + '/database_backups'
+        result = create_database_backup(
+            DB_PATH, DB_BACKUP_DIR, YA_TOKEN, remote_dir, keep_count
+        )
+        if result['created']:
+            message = f"Копия БД создана и проверена: {fmt_size(result['size'])}"
+        else:
+            message = "Содержимое БД не изменилось: новая копия не потребовалась"
+        if result['warnings']:
+            message += "; " + '; '.join(result['warnings'])
+        return redirect(url_for('backup.settings', msg=message))
+    except ValueError as error:
+        return redirect(url_for('backup.settings', msg=str(error)))
+    except Exception:
+        logger.exception("Не удалось создать резервную копию БД")
+        return redirect(url_for(
+            'backup.settings',
+            msg='Не удалось создать или загрузить копию БД. Локальный снимок, если он создан, сохранён.'
+        ))
+    finally:
+        if conn is not None:
+            conn.close()
+        release_instance_lock(lock_fd)
 
 
 @backup_bp.route('/settings/save', methods=['POST'])
