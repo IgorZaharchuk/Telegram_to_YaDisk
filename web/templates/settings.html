@@ -50,24 +50,31 @@
         </form>
     </div>
 
+    {% if request.args.get('msg') %}<div class="error">{{ request.args.get('msg') }}</div>{% endif %}
     <div class="section">
-        <h3>🔧 Параметры системы</h3>
-        <table>
-            <tr><th>Параметр</th><th>Значение</th></tr>
-            <tr><td>📁 Путь загрузки</td><td>{{ settings.get('paths', {}).get('download_dir', 'downloads') }}</td></tr>
-            <tr><td>☁️ Путь на Диске</td><td>{{ settings.get('upload', {}).get('base_path', '/tg_backup') }}</td></tr>
-            <tr><td>📥 Макс. загрузок</td><td>{{ settings.get('download', {}).get('max_concurrent', 3) }}</td></tr>
-            <tr><td>📤 Макс. выгрузок</td><td>{{ settings.get('upload', {}).get('max_concurrent_uploads', 3) }}</td></tr>
-            <tr><td>🔍 Проверяющих</td><td>{{ settings.get('queue', {}).get('check_workers', 10) }}</td></tr>
-            <tr><td>📥 Скачивающих</td><td>{{ settings.get('queue', {}).get('download_workers', 6) }}</td></tr>
-            <tr><td>🗜️ Фото-воркеров</td><td>{{ settings.get('queue', {}).get('photo_workers', 2) }}</td></tr>
-            <tr><td>🎬 Видео-воркеров</td><td>{{ settings.get('queue', {}).get('video_workers', 1) }}</td></tr>
-            <tr><td>📤 Выгружающих</td><td>{{ settings.get('queue', {}).get('upload_workers', 5) }}</td></tr>
-            <tr><td>🗜️ Мин. размер фото (KB)</td><td>{{ settings.get('compression', {}).get('min_photo_size_kb', 500) }}</td></tr>
-            <tr><td>🎬 Мин. размер видео (MB)</td><td>{{ settings.get('compression', {}).get('min_video_size_mb', 15) }}</td></tr>
-            <tr><td>🖼️ Качество JPEG</td><td>{{ settings.get('compression', {}).get('image_quality', 92) }}</td></tr>
-            <tr><td>🎬 CRF видео</td><td>{{ settings.get('compression', {}).get('video_crf', 23) }}</td></tr>
-        </table>
+        <h3>🔧 Параметры приложения</h3>
+        {% if running %}<p class="muted">Изменение настроек недоступно во время бэкапа или сканирования</p>{% endif %}
+        <form method="POST" action="{{ url_for('backup.save_settings') }}">
+            {% set ns = namespace(group='') %}
+            {% for field in editable_fields %}
+                {% if field.group != ns.group %}
+                    {% if ns.group %}</div>{% endif %}
+                    <h4>{{ field.group }}</h4>
+                    <div class="settings-grid">
+                    {% set ns.group = field.group %}
+                {% endif %}
+                <label class="setting-field">
+                    <span>{{ field.label }}</span>
+                    {% if field.kind == 'checkbox' %}
+                    <input type="checkbox" name="setting__{{ field.group }}__{{ field.key }}" value="1" {% if field.value %}checked{% endif %} {% if running %}disabled{% endif %}>
+                    {% else %}
+                    <input type="{{ field.kind }}" name="setting__{{ field.group }}__{{ field.key }}" value="{{ field.value }}" {% if field.min is not none %}min="{{ field.min }}" max="{{ field.max }}"{% endif %} required {% if running %}disabled{% endif %}>
+                    {% endif %}
+                </label>
+            {% endfor %}
+            {% if editable_fields %}</div>{% endif %}
+            <button type="submit" class="btn btn-green" {% if running %}disabled{% endif %}>💾 Сохранить настройки</button>
+        </form>
     </div>
 
     <div class="section danger-zone">
