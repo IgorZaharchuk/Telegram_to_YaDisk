@@ -835,8 +835,13 @@ def settings():
         ('download', 'max_concurrent', 'Макс. загрузок', 'number', 1, 8),
         ('download', 'min_concurrent', 'Мин. загрузок', 'number', 1, 8),
         ('download', 'max_concurrent_max', 'Предел загрузок', 'number', 1, 12),
+        ('download', 'rate_limit_calls', 'Запросов Telegram за интервал', 'number', 1, 1000),
+        ('download', 'rate_limit_period', 'Интервал Telegram (сек)', 'number', 1, 3600),
         ('upload', 'max_concurrent_uploads', 'Макс. выгрузок', 'number', 1, 16),
         ('upload', 'min_free_space_mb', 'Свободное место (MB)', 'number', 0, 1048576),
+        ('upload', 'rate_limit_calls', 'Запросов Яндекс.Диска', 'number', 1, 1000),
+        ('upload', 'rate_limit_period', 'Интервал Яндекс.Диска (сек)', 'number', 1, 3600),
+        ('upload', 'upload_timeout', 'Таймаут выгрузки (сек)', 'number', 5, 600),
         ('queue', 'check_workers', 'Проверяющих', 'number', 1, 64),
         ('queue', 'download_workers', 'Скачивающих', 'number', 1, 32),
         ('queue', 'photo_workers', 'Фото-воркеров', 'number', 1, 16),
@@ -856,7 +861,11 @@ def settings():
         ('compression', 'low_priority', 'Низкий приоритет обработки', 'checkbox', None, None),
         ('telegram_client', 'topics_cache_ttl', 'Кэш тем (сек)', 'number', 0, 604800),
         ('telegram_client', 'dialogs_cache_ttl', 'Кэш диалогов (сек)', 'number', 0, 86400),
+        ('telegram_client', 'rate_limit_calls', 'Запросов Telegram-клиента', 'number', 1, 1000),
+        ('telegram_client', 'rate_limit_period', 'Интервал Telegram-клиента (сек)', 'number', 1, 3600),
+        ('telegram_client', 'min_concurrent_downloads', 'Мин. загрузок Telegram', 'number', 1, 16),
         ('telegram_client', 'max_concurrent_downloads', 'Параллельные загрузки Telegram', 'number', 1, 16),
+        ('telegram_client', 'max_concurrent_downloads_max', 'Предел загрузок Telegram', 'number', 1, 24),
     ]
     field_rows = []
     for group, key, label, kind, minimum, maximum in editable_fields:
@@ -882,8 +891,13 @@ def save_settings():
         ('download', 'max_concurrent'): (1, 8),
         ('download', 'min_concurrent'): (1, 8),
         ('download', 'max_concurrent_max'): (1, 12),
+        ('download', 'rate_limit_calls'): (1, 1000),
+        ('download', 'rate_limit_period'): (1, 3600),
         ('upload', 'max_concurrent_uploads'): (1, 16),
         ('upload', 'min_free_space_mb'): (0, 1048576),
+        ('upload', 'rate_limit_calls'): (1, 1000),
+        ('upload', 'rate_limit_period'): (1, 3600),
+        ('upload', 'upload_timeout'): (5, 600),
         ('queue', 'check_workers'): (1, 64),
         ('queue', 'download_workers'): (1, 32),
         ('queue', 'photo_workers'): (1, 16),
@@ -899,7 +913,11 @@ def save_settings():
         ('compression', 'video_cpu_limit'): (1, 100),
         ('telegram_client', 'topics_cache_ttl'): (0, 604800),
         ('telegram_client', 'dialogs_cache_ttl'): (0, 86400),
+        ('telegram_client', 'rate_limit_calls'): (1, 1000),
+        ('telegram_client', 'rate_limit_period'): (1, 3600),
+        ('telegram_client', 'min_concurrent_downloads'): (1, 16),
         ('telegram_client', 'max_concurrent_downloads'): (1, 16),
+        ('telegram_client', 'max_concurrent_downloads_max'): (1, 24),
     }
     text_fields = {
         ('paths', 'download_dir'), ('paths', 'logs_dir'), ('paths', 'sessions_dir'),
@@ -944,6 +962,10 @@ def save_settings():
             raise ValueError('Мин. загрузок не может превышать верхний предел')
         if groups['download']['max_concurrent'] > groups['download']['max_concurrent_max']:
             raise ValueError('Макс. загрузок не может превышать верхний предел')
+        if groups['telegram_client']['min_concurrent_downloads'] > groups['telegram_client']['max_concurrent_downloads_max']:
+            raise ValueError('Мин. загрузок Telegram не может превышать верхний предел')
+        if groups['telegram_client']['max_concurrent_downloads'] > groups['telegram_client']['max_concurrent_downloads_max']:
+            raise ValueError('Макс. загрузок Telegram не может превышать верхний предел')
 
         now = time.time()
         for group, values in groups.items():
