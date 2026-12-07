@@ -428,7 +428,7 @@ nav a:hover, nav a.active {
     font-size: clamp(13px, 1.55vw, 18px);
     overflow-wrap: anywhere;
 }
-@media (min-width: 700px) {
+@media (min-width: 700px) and (min-height: 501px) {
     .dashboard-stat-groups {
         grid-template-columns: minmax(0, 1fr);
         gap: clamp(8px, 1vw, 12px);
@@ -469,10 +469,9 @@ nav a:hover, nav a.active {
 }
 
 
-/* Compact dashboard cards on short phone screens in landscape orientation. */
+/* Short phone landscape keeps the same tile sizing as phone portrait. */
 @media (orientation: landscape) and (max-height: 500px) {
     .dashboard-category .card {
-        padding-top: 3px;
-        padding-bottom: 3px;
+        padding: 5px 3px;
     }
 }
