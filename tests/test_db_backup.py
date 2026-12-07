@@ -95,6 +95,16 @@ class DatabaseBackupTests(unittest.TestCase):
         prune_remote.assert_not_called()
         prune_local.assert_not_called()
 
+    def test_local_backup_count_includes_only_valid_snapshots(self):
+        self.backup_dir.mkdir()
+        valid_name = "db_20261207T120000Z_" + "a" * 64 + ".sqlite3"
+        (self.backup_dir / valid_name).write_bytes(b"snapshot")
+        (self.backup_dir / "unrelated.sqlite3").write_bytes(b"other")
+        (self.backup_dir / ".db_backup_temp.tmp").write_bytes(b"temporary")
+
+        self.assertEqual(db_backup.local_backup_count(self.backup_dir), 1)
+        self.assertEqual(db_backup.local_backup_count(self.root / "missing"), 0)
+
     def test_invalid_retention_is_rejected(self):
         with self.assertRaises(ValueError):
             db_backup.create_database_backup(
