@@ -124,6 +124,7 @@
             <div class="settings-panel-content">
                 <p class="muted">Копия создаётся на сервере и загружается на Яндекс.Диск. Если содержимое БД не изменилось, повторная копия не создаётся.</p>
                 <p class="muted">Последняя локальная копия: {% if last_db_backup %}{{ last_db_backup }}{% else %}ещё не создавалась{% endif %}</p>
+                <p class="muted">Сохранено локальных копий: {{ db_backup_count }}</p>
                 <form method="POST" action="{{ url_for('backup.create_db_backup') }}" class="form-row">
                     <label for="db-backup-keep">Количество хранимых копий</label>
                     <input id="db-backup-keep" type="number" name="keep_count" min="1" max="50" value="{{ db_backup_keep }}" required>
