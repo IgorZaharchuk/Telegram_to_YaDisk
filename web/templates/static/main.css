@@ -509,6 +509,17 @@ nav a:hover, nav a.active {
 }
 
 
+/* On narrow portrait screens only, keep the select-all action compact. */
+@media (max-width: 600px) and (orientation: portrait) {
+    .topic-files-page .actions-toolbar > form:nth-of-type(3) {
+        flex: 0 0 auto;
+    }
+    .topic-files-page .actions-toolbar > form:nth-of-type(3) .act-btn {
+        display: inline-block;
+        width: auto;
+    }
+}
+
 /* File-management page: spread filter and sorting choices across the row. */
 .topic-files-page .spread-toolbar > a {
     flex: 1 1 0;
