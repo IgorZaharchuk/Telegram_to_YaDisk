@@ -41,14 +41,19 @@ async def _resolve(identifier: str) -> int:
     if not api_id or not api_hash:
         raise RuntimeError("Telegram API credentials are not configured")
 
+    workdir = _download_dir()
+    workdir.mkdir(parents=True, exist_ok=True)
+    session_string = os.getenv("STRING_SESSION", "")
+    if not session_string and not (workdir / "user_session.session").is_file():
+        raise RuntimeError("Existing Telegram user session is unavailable")
+
     kwargs = {
         "name": "user_session",
         "api_id": api_id,
         "api_hash": api_hash,
-        "workdir": str(_download_dir()),
+        "workdir": str(workdir),
         "in_memory": False,
     }
-    session_string = os.getenv("STRING_SESSION", "")
     if session_string:
         kwargs["session_string"] = session_string
 
