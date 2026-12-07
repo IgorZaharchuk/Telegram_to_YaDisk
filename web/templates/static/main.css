@@ -395,3 +395,44 @@ nav a:hover, nav a.active {
     font-weight: 800;
     white-space: nowrap;
 }
+
+
+/* Dashboard statistics: four independent categories, five tiles each. */
+.dashboard-stat-groups {
+    display: grid;
+    gap: clamp(8px, 1vw, 12px);
+    margin-bottom: 8px;
+}
+.dashboard-category { min-width: 0; }
+.dashboard-category h2 {
+    margin: 0 0 4px;
+    font-size: clamp(12px, 1vw, 14px);
+}
+.dashboard-category .dashboard-cards {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: clamp(3px, .55vw, 7px);
+    margin: 0;
+}
+.dashboard-category .card {
+    min-width: 0;
+    padding: clamp(5px, .75vw, 9px) 3px;
+}
+.dashboard-category .card .label {
+    font-size: clamp(9px, 1.05vw, 12px);
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+.dashboard-category .card .num {
+    font-size: clamp(13px, 1.55vw, 18px);
+    overflow-wrap: anywhere;
+}
+@media (min-width: 700px) {
+    .dashboard-category .dashboard-cards {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+    .dashboard-category h2 { font-size: clamp(15px, 1.35vw, 19px); }
+    .dashboard-category .card { padding: clamp(9px, 1vw, 13px) 5px; }
+    .dashboard-category .card .label { font-size: clamp(12px, 1.15vw, 15px); }
+    .dashboard-category .card .num { font-size: clamp(18px, 1.8vw, 23px); }
+}
