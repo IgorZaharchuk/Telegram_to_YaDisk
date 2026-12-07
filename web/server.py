@@ -847,6 +847,8 @@ def settings():
         ('queue', 'photo_workers', 'Фото-воркеров', 'number', 1, 16),
         ('queue', 'video_workers', 'Видео-воркеров', 'number', 1, 8),
         ('queue', 'upload_workers', 'Выгружающих', 'number', 1, 32),
+        ('compression', 'photo_compression_enabled', 'Сжимать фото', 'checkbox', None, None),
+        ('compression', 'video_compression_enabled', 'Сжимать видео', 'checkbox', None, None),
         ('compression', 'min_photo_size_kb', 'Мин. размер фото (KB)', 'number', 0, 1048576),
         ('compression', 'image_quality', 'Качество JPEG', 'number', 1, 100),
         ('compression', 'convert_heic', 'Конвертировать HEIC', 'checkbox', None, None),
@@ -924,6 +926,7 @@ def save_settings():
         ('upload', 'base_path'),
     }
     bool_fields = {
+        ('compression', 'photo_compression_enabled'), ('compression', 'video_compression_enabled'),
         ('compression', 'convert_heic'), ('compression', 'use_cpulimit'),
         ('compression', 'skip_efficient_codecs'), ('compression', 'low_priority'),
     }
