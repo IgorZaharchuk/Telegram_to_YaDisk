@@ -1,0 +1,224 @@
+"""Manual, verified SQLite database snapshots for the web panel."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import os
+import re
+import sqlite3
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import requests
+
+from yandex_uploader import YandexUploader
+
+logger = logging.getLogger(__name__)
+
+BACKUP_PATTERN = re.compile(r"^db_\d{8}T\d{6}Z_[0-9a-f]{64}\.sqlite3$")
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _make_snapshot(db_path: Path, target: Path) -> None:
+    if not db_path.is_file():
+        raise FileNotFoundError(f"SQLite database not found: {db_path}")
+
+    source_uri = db_path.resolve().as_uri() + "?mode=ro"
+    source = sqlite3.connect(source_uri, uri=True, timeout=30)
+    destination = sqlite3.connect(str(target), timeout=30)
+    try:
+        source.execute("PRAGMA busy_timeout=30000")
+        destination.execute("PRAGMA busy_timeout=30000")
+        source.backup(destination, pages=256, sleep=0.1)
+
+        result = destination.execute("PRAGMA integrity_check").fetchone()
+        if not result or result[0] != "ok":
+            raise sqlite3.DatabaseError(
+                f"Snapshot integrity_check failed: {result[0] if result else 'no result'}"
+            )
+
+        tables = {
+            row[0] for row in destination.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        missing = {"files", "settings", "app_state"} - tables
+        if missing:
+            raise sqlite3.DatabaseError(
+                "Snapshot is missing required tables: " + ", ".join(sorted(missing))
+            )
+    finally:
+        destination.close()
+        source.close()
+
+
+async def _upload_snapshot(
+    local_path: Path, token: str, remote_dir: str
+) -> None:
+    uploader = YandexUploader({
+        "token": token,
+        "base_path": remote_dir,
+        "min_free_space_mb": 0,
+        "max_concurrent_uploads": 1,
+        "upload_timeout": 120,
+    })
+    if not await uploader.connect():
+        raise RuntimeError("Не удалось подключиться к Яндекс.Диску")
+    try:
+        result = await uploader.upload(
+            str(local_path),
+            remote_dir,
+            filename=local_path.name,
+            check_exists=False,
+            force=True,
+        )
+        if not result.success:
+            raise RuntimeError(result.error or "Не удалось загрузить копию")
+    finally:
+        await uploader.disconnect()
+
+
+def _remote_backup_files(token: str, remote_dir: str) -> list[dict[str, Any]]:
+    headers = {"Authorization": f"OAuth {token}"}
+    items: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        response = requests.get(
+            "https://cloud-api.yandex.net/v1/disk/resources",
+            headers=headers,
+            params={"path": remote_dir, "limit": 1000, "offset": offset},
+            timeout=30,
+        )
+        if response.status_code == 404:
+            return []
+        response.raise_for_status()
+        page = response.json().get("_embedded", {}).get("items", [])
+        items.extend(
+            item for item in page
+            if item.get("type") == "file"
+            and BACKUP_PATTERN.fullmatch(item.get("name", ""))
+        )
+        if len(page) < 1000:
+            return items
+        offset += len(page)
+
+
+def _prune_remote(token: str, remote_dir: str, keep_count: int) -> None:
+    items = sorted(_remote_backup_files(token, remote_dir), key=lambda item: item["name"])
+    headers = {"Authorization": f"OAuth {token}"}
+    for item in items[:-keep_count]:
+        response = requests.delete(
+            "https://cloud-api.yandex.net/v1/disk/resources",
+            headers=headers,
+            params={"path": item["path"], "permanently": "true"},
+            timeout=30,
+        )
+        if response.status_code not in (200, 202, 204):
+            response.raise_for_status()
+            raise RuntimeError(
+                f"Не удалось удалить старую копию на Яндекс.Диске: {item['name']}"
+            )
+
+
+def _prune_local(backup_dir: Path, keep_count: int) -> None:
+    files = sorted(
+        (path for path in backup_dir.iterdir()
+         if path.is_file() and BACKUP_PATTERN.fullmatch(path.name)),
+        key=lambda path: path.name,
+    )
+    for path in files[:-keep_count]:
+        path.unlink()
+
+
+def latest_local_backup(backup_dir: Path) -> Path | None:
+    if not backup_dir.is_dir():
+        return None
+    files = sorted(
+        (path for path in backup_dir.iterdir()
+         if path.is_file() and BACKUP_PATTERN.fullmatch(path.name)),
+        key=lambda path: path.name,
+    )
+    return files[-1] if files else None
+
+
+def create_database_backup(
+    db_path: str | os.PathLike[str],
+    backup_dir: str | os.PathLike[str],
+    token: str,
+    remote_dir: str,
+    keep_count: int = 10,
+) -> dict[str, Any]:
+    """Create a consistent local snapshot, upload and verify it, then prune old copies."""
+    if not 1 <= int(keep_count) <= 50:
+        raise ValueError("Количество копий должно быть от 1 до 50")
+    if not token:
+        raise RuntimeError("Не задан YA_DISK_TOKEN")
+
+    database = Path(db_path)
+    destination_dir = Path(backup_dir)
+    destination_dir.mkdir(parents=True, exist_ok=True)
+
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=".db_backup_", suffix=".tmp", dir=str(destination_dir)
+    )
+    os.close(fd)
+    temporary = Path(temporary_name)
+
+    try:
+        _make_snapshot(database, temporary)
+        digest = _sha256(temporary)
+        existing = next(
+            (
+                path for path in destination_dir.iterdir()
+                if path.is_file()
+                and BACKUP_PATTERN.fullmatch(path.name)
+                and path.name.endswith(f"_{digest}.sqlite3")
+            ),
+            None,
+        )
+        if existing:
+            temporary.unlink(missing_ok=True)
+            snapshot = existing
+            created = False
+        else:
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            snapshot = destination_dir / f"db_{timestamp}_{digest}.sqlite3"
+            os.replace(temporary, snapshot)
+            created = True
+
+        # A failed upload leaves the local snapshot in place and never prunes
+        # either local or remote history.
+        asyncio.run(_upload_snapshot(snapshot, token, remote_dir))
+
+        warnings: list[str] = []
+        try:
+            _prune_remote(token, remote_dir, int(keep_count))
+        except Exception as error:
+            logger.warning("Не удалось очистить старые копии на Яндекс.Диске: %s", error)
+            warnings.append("Не удалось очистить старые копии на Яндекс.Диске")
+        try:
+            _prune_local(destination_dir, int(keep_count))
+        except OSError as error:
+            logger.warning("Не удалось очистить старые локальные копии: %s", error)
+            warnings.append("Не удалось очистить старые локальные копии")
+
+        return {
+            "created": created,
+            "sha256": digest,
+            "local_path": str(snapshot),
+            "filename": snapshot.name,
+            "size": snapshot.stat().st_size,
+            "warnings": warnings,
+        }
+    finally:
+        temporary.unlink(missing_ok=True)
