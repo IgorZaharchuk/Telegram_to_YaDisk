@@ -826,8 +826,142 @@ def settings():
         app.logger.exception("Не удалось загрузить настройки веб-панели")
     finally:
         conn.close()
+    editable_fields = [
+        ('paths', 'download_dir', 'Папка загрузок', 'text', None, None),
+        ('paths', 'logs_dir', 'Папка логов', 'text', None, None),
+        ('paths', 'sessions_dir', 'Папка сессий', 'text', None, None),
+        ('upload', 'base_path', 'Путь на Яндекс.Диске', 'text', None, None),
+        ('download', 'max_concurrent', 'Макс. загрузок', 'number', 1, 8),
+        ('download', 'min_concurrent', 'Мин. загрузок', 'number', 1, 8),
+        ('download', 'max_concurrent_max', 'Предел загрузок', 'number', 1, 12),
+        ('upload', 'max_concurrent_uploads', 'Макс. выгрузок', 'number', 1, 16),
+        ('upload', 'min_free_space_mb', 'Свободное место (MB)', 'number', 0, 1048576),
+        ('queue', 'check_workers', 'Проверяющих', 'number', 1, 64),
+        ('queue', 'download_workers', 'Скачивающих', 'number', 1, 32),
+        ('queue', 'photo_workers', 'Фото-воркеров', 'number', 1, 16),
+        ('queue', 'video_workers', 'Видео-воркеров', 'number', 1, 8),
+        ('queue', 'upload_workers', 'Выгружающих', 'number', 1, 32),
+        ('compression', 'min_photo_size_kb', 'Мин. размер фото (KB)', 'number', 0, 1048576),
+        ('compression', 'image_quality', 'Качество JPEG', 'number', 1, 100),
+        ('compression', 'convert_heic', 'Конвертировать HEIC', 'checkbox', None, None),
+        ('compression', 'min_video_size_mb', 'Мин. размер видео (MB)', 'number', 0, 1048576),
+        ('compression', 'min_video_duration', 'Мин. длительность видео (сек)', 'number', 0, 86400),
+        ('compression', 'video_crf', 'CRF видео', 'number', 0, 51),
+        ('compression', 'video_threads', 'Потоки видео', 'number', 1, 32),
+        ('compression', 'photo_processes', 'Процессы фото', 'number', 1, 32),
+        ('compression', 'video_cpu_limit', 'Лимит CPU видео (%)', 'number', 1, 100),
+        ('compression', 'use_cpulimit', 'Ограничивать CPU', 'checkbox', None, None),
+        ('compression', 'skip_efficient_codecs', 'Пропускать эффективные кодеки', 'checkbox', None, None),
+        ('compression', 'low_priority', 'Низкий приоритет обработки', 'checkbox', None, None),
+        ('telegram_client', 'topics_cache_ttl', 'Кэш тем (сек)', 'number', 0, 604800),
+        ('telegram_client', 'dialogs_cache_ttl', 'Кэш диалогов (сек)', 'number', 0, 86400),
+        ('telegram_client', 'max_concurrent_downloads', 'Параллельные загрузки Telegram', 'number', 1, 16),
+    ]
+    field_rows = [
+        {'group': group, 'key': key, 'label': label, 'kind': kind,
+         'min': minimum, 'max': maximum,
+         'value': settings_dict.get(group, {}).get(key, '') if isinstance(settings_dict.get(group, {}), dict) else ''}
+        for group, key, label, kind, minimum, maximum in editable_fields
+    ]
     return render_template('settings.html',
-        windows=windows, auto=auto, settings=settings_dict)
+        windows=windows, auto=auto, settings=settings_dict,
+        editable_fields=field_rows, running=is_running())
+
+
+@backup_bp.route('/settings/save', methods=['POST'])
+def save_settings():
+    lock_fd = acquire_instance_lock(LOCK_FILE)
+    if lock_fd is None:
+        return redirect(url_for('backup.settings', msg='Настройки нельзя менять во время бэкапа или сканирования'))
+
+    numeric_ranges = {
+        ('download', 'max_concurrent'): (1, 8),
+        ('download', 'min_concurrent'): (1, 8),
+        ('download', 'max_concurrent_max'): (1, 12),
+        ('upload', 'max_concurrent_uploads'): (1, 16),
+        ('upload', 'min_free_space_mb'): (0, 1048576),
+        ('queue', 'check_workers'): (1, 64),
+        ('queue', 'download_workers'): (1, 32),
+        ('queue', 'photo_workers'): (1, 16),
+        ('queue', 'video_workers'): (1, 8),
+        ('queue', 'upload_workers'): (1, 32),
+        ('compression', 'min_photo_size_kb'): (0, 1048576),
+        ('compression', 'image_quality'): (1, 100),
+        ('compression', 'min_video_size_mb'): (0, 1048576),
+        ('compression', 'min_video_duration'): (0, 86400),
+        ('compression', 'video_crf'): (0, 51),
+        ('compression', 'video_threads'): (1, 32),
+        ('compression', 'photo_processes'): (1, 32),
+        ('compression', 'video_cpu_limit'): (1, 100),
+        ('telegram_client', 'topics_cache_ttl'): (0, 604800),
+        ('telegram_client', 'dialogs_cache_ttl'): (0, 86400),
+        ('telegram_client', 'max_concurrent_downloads'): (1, 16),
+    }
+    text_fields = {
+        ('paths', 'download_dir'), ('paths', 'logs_dir'), ('paths', 'sessions_dir'),
+        ('upload', 'base_path'),
+    }
+    bool_fields = {
+        ('compression', 'convert_heic'), ('compression', 'use_cpulimit'),
+        ('compression', 'skip_efficient_codecs'), ('compression', 'low_priority'),
+    }
+    conn = None
+    try:
+        conn = get_db()
+        conn.execute("BEGIN IMMEDIATE")
+        groups = {}
+        for group, key in text_fields | set(numeric_ranges) | bool_fields:
+            row = conn.execute("SELECT value FROM settings WHERE key=?", (group,)).fetchone()
+            try:
+                current = json.loads(row['value']) if row else {}
+            except (TypeError, ValueError):
+                current = {}
+            groups[group] = current if isinstance(current, dict) else {}
+
+        for group, key in text_fields:
+            value = request.form.get(f'setting__{group}__{key}', '').strip()
+            if not value or len(value) > 512 or any(ord(char) < 32 for char in value):
+                raise ValueError('Некорректное значение пути')
+            if group == 'upload' and ('..' in value.split('/') or not value.startswith('/')):
+                raise ValueError('Путь на Яндекс.Диске должен быть абсолютным и без ..')
+            groups[group][key] = value
+
+        for (group, key), (minimum, maximum) in numeric_ranges.items():
+            raw = request.form.get(f'setting__{group}__{key}', '').strip()
+            value = int(raw)
+            if not minimum <= value <= maximum:
+                raise ValueError(f'Недопустимое значение параметра {key}')
+            groups[group][key] = value
+
+        for group, key in bool_fields:
+            groups[group][key] = request.form.get(f'setting__{group}__{key}') == '1'
+
+        if groups['download']['min_concurrent'] > groups['download']['max_concurrent_max']:
+            raise ValueError('Мин. загрузок не может превышать верхний предел')
+        if groups['download']['max_concurrent'] > groups['download']['max_concurrent_max']:
+            raise ValueError('Макс. загрузок не может превышать верхний предел')
+
+        now = time.time()
+        for group, values in groups.items():
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                (group, json.dumps(values), now)
+            )
+        conn.commit()
+    except (ValueError, TypeError):
+        if conn is not None:
+            conn.rollback()
+        return redirect(url_for('backup.settings', msg='Настройки не сохранены: проверьте значения и допустимые диапазоны'))
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+        logger.exception("Не удалось сохранить настройки")
+        return redirect(url_for('backup.settings', msg='Не удалось сохранить настройки'))
+    finally:
+        if conn is not None:
+            conn.close()
+        release_instance_lock(lock_fd)
+    return redirect(url_for('backup.settings', msg='Настройки сохранены'))
 
 # ==================== ДЕЙСТВИЯ ====================
 
