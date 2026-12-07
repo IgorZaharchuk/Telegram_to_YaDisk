@@ -26,30 +26,47 @@
         </form>
         </div>
     </div>
-<div class="cards dashboard-cards" id="stats-cards">
-        <div class="card"><div class="label">Всего</div><div class="num" id="stat-total">{{ stats.total }}</div></div>
-        <div class="card"><div class="label">Загружено</div><div class="num green" id="stat-uploaded">{{ stats.uploaded }}</div></div>
-        <a class="card card-link" href="{{ url_for('backup.queue') }}" aria-label="Открыть очередь"><div class="label">⏳ В очереди</div><div class="num blue" id="stat-pending">{{ stats.pending }}</div></a>
-        <div class="card"><div class="label">☑️ Выбрано</div><div class="num orange" id="stat-selected">{{ stats.selected }}</div></div>
-        <div class="card"><div class="label">🆕 Новых</div><div class="num purple" id="stat-new">{{ stats.new_files }}</div></div>
-        <a class="card card-link" href="{{ url_for('backup.errors_view') }}" aria-label="Открыть ошибки"><div class="label">❌ Ошибок</div><div class="num red" id="stat-errors">{{ stats.errors }}</div></a>
-        <div class="card"><div class="label">⏭️ Пропущено</div><div class="num" id="stat-skipped">{{ stats.skipped }}</div></div>
-        <div class="card"><div class="label">⬜ Не скачано</div><div class="num" id="stat-unloaded">{{ stats.unloaded }}</div></div>
-        <div class="card"><div class="label">Сжато</div><div class="num orange" id="compressed-count">{{ compressed_count }}</div></div>
-        <div class="card"><div class="label">💾 Экономия</div><div class="num green" id="saved-bytes">{{ fmt_size(saved_bytes) }}</div></div>
-
-        <div class="card"><div class="label">📥 Скачано</div><div class="num green" id="sess-downloaded">{{ session.downloaded }}</div></div>
-        <div class="card"><div class="label">Сжато</div><div class="num orange" id="sess-compressed">{{ session.compressed }}</div></div>
-        <div class="card"><div class="label">📤 Загружено</div><div class="num blue" id="sess-uploaded">{{ session.uploaded }}</div></div>
-        <div class="card"><div class="label">🔍 Проверено</div><div class="num" id="sess-checked">{{ session.checked }}</div></div>
-        <div class="card"><div class="label">⏭️ Пропущено</div><div class="num" id="sess-skipped">{{ session.skipped }}</div></div>
-
-        <div class="card"><div class="label">💾 Свободно</div><div class="num green" id="sys-disk">—</div></div>
-        <div class="card"><div class="label">🧠 RAM</div><div class="num blue" id="sys-ram">—</div></div>
-        <div class="card"><div class="label">⚡ CPU</div><div class="num" id="sys-load">—</div></div>
-        <div class="card"><div class="label">📥 Сеть RX</div><div class="num green" id="sys-rx">—</div></div>
-        <div class="card"><div class="label">📤 Сеть TX</div><div class="num blue" id="sys-tx">—</div></div>
-
+<div class="dashboard-stat-groups" id="stats-cards">
+        <section class="dashboard-category" aria-label="Общая статистика">
+            <h2>Общая статистика</h2>
+            <div class="cards dashboard-cards">
+                <div class="card"><div class="label">Всего</div><div class="num" id="stat-total">{{ stats.total }}</div></div>
+                <div class="card"><div class="label">Загружено</div><div class="num green" id="stat-uploaded">{{ stats.uploaded }}</div></div>
+                <a class="card card-link" href="{{ url_for('backup.queue') }}" aria-label="Открыть очередь"><div class="label">⏳ В очереди</div><div class="num blue" id="stat-pending">{{ stats.pending }}</div></a>
+                <div class="card"><div class="label">☑️ Выбрано</div><div class="num orange" id="stat-selected">{{ stats.selected }}</div></div>
+                <div class="card"><div class="label">🆕 Новых</div><div class="num purple" id="stat-new">{{ stats.new_files }}</div></div>
+            </div>
+        </section>
+        <section class="dashboard-category" aria-label="Результаты обработки">
+            <h2>Результаты обработки</h2>
+            <div class="cards dashboard-cards">
+                <a class="card card-link" href="{{ url_for('backup.errors_view') }}" aria-label="Открыть ошибки"><div class="label">❌ Ошибок</div><div class="num red" id="stat-errors">{{ stats.errors }}</div></a>
+                <div class="card"><div class="label">⏭️ Пропущено</div><div class="num" id="stat-skipped">{{ stats.skipped }}</div></div>
+                <div class="card"><div class="label">⬜ Не скачано</div><div class="num" id="stat-unloaded">{{ stats.unloaded }}</div></div>
+                <div class="card"><div class="label">Сжато</div><div class="num orange" id="compressed-count">{{ compressed_count }}</div></div>
+                <div class="card"><div class="label">💾 Экономия</div><div class="num green" id="saved-bytes">{{ fmt_size(saved_bytes) }}</div></div>
+            </div>
+        </section>
+        <section class="dashboard-category" aria-label="Показатели сессии">
+            <h2>Сессия</h2>
+            <div class="cards dashboard-cards">
+                <div class="card"><div class="label">📥 Скачано</div><div class="num green" id="sess-downloaded">{{ session.downloaded }}</div></div>
+                <div class="card"><div class="label">Сжато</div><div class="num orange" id="sess-compressed">{{ session.compressed }}</div></div>
+                <div class="card"><div class="label">📤 Загружено</div><div class="num blue" id="sess-uploaded">{{ session.uploaded }}</div></div>
+                <div class="card"><div class="label">🔍 Проверено</div><div class="num" id="sess-checked">{{ session.checked }}</div></div>
+                <div class="card"><div class="label">⏭️ Пропущено</div><div class="num" id="sess-skipped">{{ session.skipped }}</div></div>
+            </div>
+        </section>
+        <section class="dashboard-category" aria-label="Состояние системы">
+            <h2>Система</h2>
+            <div class="cards dashboard-cards">
+                <div class="card"><div class="label">💾 Свободно</div><div class="num green" id="sys-disk">—</div></div>
+                <div class="card"><div class="label">🧠 RAM</div><div class="num blue" id="sys-ram">—</div></div>
+                <div class="card"><div class="label">⚡ CPU</div><div class="num" id="sys-load">—</div></div>
+                <div class="card"><div class="label">📥 Сеть RX</div><div class="num green" id="sys-rx">—</div></div>
+                <div class="card"><div class="label">📤 Сеть TX</div><div class="num blue" id="sys-tx">—</div></div>
+            </div>
+        </section>
     </div>
 
     <div class="section" id="active-section" {% if not active %}hidden{% endif %}>
