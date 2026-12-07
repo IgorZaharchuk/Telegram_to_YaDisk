@@ -99,10 +99,10 @@
                         <summary>{{ group_titles.get(group_key, group_key) }}</summary>
                         <div class="settings-group-content">
                             {% for field in group_fields %}
-                            <label class="setting-field" style="display:flex;flex-direction:column;gap:4px">
+                            <label class="setting-field" style="display:flex;{% if field.kind == 'checkbox' %}flex-direction:row;align-items:center;{% else %}flex-direction:column;{% endif %}gap:4px">
                                 <span>{{ field.label }}</span>
                                 {% if field.kind == 'checkbox' %}
-                                <input type="checkbox" name="setting__{{ field.group }}__{{ field.key }}" value="1" style="align-self:flex-start" {% if field.value %}checked{% endif %} {% if running %}disabled{% endif %}>
+                                <input type="checkbox" name="setting__{{ field.group }}__{{ field.key }}" value="1" {% if field.value %}checked{% endif %} {% if running %}disabled{% endif %}>
                                 {% else %}
                                 <input type="{{ field.kind }}" name="setting__{{ field.group }}__{{ field.key }}" value="{{ field.value }}" {% if field.min is not none %}min="{{ field.min }}" max="{{ field.max }}"{% endif %} required {% if running %}disabled{% endif %}>
                                 {% endif %}
