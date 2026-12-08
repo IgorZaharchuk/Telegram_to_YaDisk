@@ -692,13 +692,18 @@ def start_backup():
 
 @backup_bp.route('/stop', methods=['POST'])
 def stop_backup():
-    signal_owned_main(PID_FILE, MAIN_PY, signal.SIGTERM)
-    return redirect(url_for('backup.dashboard'))
+    result = call_application("request_stop_backup", PID_FILE, MAIN_PY)
+    message = None if result.ok else 'Не найден принадлежащий проекту процесс main.py'
+    return redirect(url_for('backup.dashboard', msg=message) if message else url_for('backup.dashboard'))
+
 
 @backup_bp.route('/force_kill', methods=['POST'])
 def force_kill():
-    signal_owned_main(PID_FILE, MAIN_PY, signal.SIGKILL)
-    return redirect(url_for('backup.dashboard'))
+    result = call_application("force_stop_backup", PID_FILE, MAIN_PY, timeout=10)
+    if not result.ok:
+        return redirect(url_for('backup.dashboard', msg='Процесс main.py уже завершён или не принадлежит проекту'))
+    message = 'Процесс принудительно завершён после SIGTERM' if result.code == 'killed' else 'Процесс завершился штатно после SIGTERM'
+    return redirect(url_for('backup.dashboard', msg=message))
 
 @backup_bp.route('/clear_queue', methods=['POST'])
 def clear_queue():
