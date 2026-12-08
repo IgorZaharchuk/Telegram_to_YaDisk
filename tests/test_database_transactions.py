@@ -1430,3 +1430,32 @@ class SettingsJsonValidationTests(unittest.IsolatedAsyncioTestCase):
         manager._get_setting_value = AsyncMock(return_value={"download_dir": 123})
 
         self.assertEqual(await manager.get_download_dir(), "downloads")
+
+
+class AppStateJsonValidationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_get_app_state_uses_default_for_malformed_or_wrong_type_values(self):
+        class Cursor:
+            def __init__(self, value):
+                self.value = value
+
+            async def fetchone(self):
+                return {"value": self.value}
+
+        manager = object.__new__(DatabaseManager)
+        for value in ("{broken", '"123"', "[]", "null"):
+            with self.subTest(value=value):
+                manager.execute = AsyncMock(return_value=Cursor(value))
+                self.assertEqual(await manager.get_app_state("start_time", 0), 0)
+
+        manager.execute = AsyncMock(return_value=Cursor("123"))
+        self.assertEqual(await manager.get_app_state("start_time", 0), 123)
+
+    async def test_get_app_state_without_typed_default_preserves_valid_values(self):
+        class Cursor:
+            async def fetchone(self):
+                return {"value": "123"}
+
+        manager = object.__new__(DatabaseManager)
+        manager.execute = AsyncMock(return_value=Cursor())
+
+        self.assertEqual(await manager.get_app_state("report_chat_id"), 123)
