@@ -2333,80 +2333,255 @@ class DatabaseManager:
             result.append({'topic_id': tid, 'topic_name': t['topic_name'], 'total': total, 'uploaded': uploaded, 'new': new_count, 'unloaded': unloaded, 'errors': errors, 'selected': selected, 'pending': total - uploaded - sum(1 for f in files if f['state'] == STATE_SKIPPED), 'is_selected': t['is_selected'], 'is_fully_uploaded': uploaded == total})
         return result
     
-    async def generate_bot_status(self) -> dict:
-        """Генерирует полный статус для бота (облегчённый)."""
+    async def generate_status_snapshot(self) -> dict:
+        """Build one consistent status snapshot shared by the bot and web panel."""
         await self.ensure_loaded()
-        all_stats: dict = await self.get_all_stats()
-        chat_stats: dict = await self.get_chat_stats()
-        stage_stats: dict = await self.get_stage_stats()
-        file_errors_count: int
-        system_errors_count: int
-        file_errors_count, system_errors_count = await self.get_error_counts()
-        pending: int = await self.count_pending()
-        queue_counts: Dict[str, int] = await self.get_queue_counts()
-        pending_by_stage: Dict[str, int] = {
+        now = time.time()
+
+        async with self._write_lock:
+            db = await self.get_connection()
+            await db.execute("BEGIN")
+            try:
+                async def rows(sql, params=()):
+                    cursor = await db.execute(sql, params)
+                    return await cursor.fetchall()
+
+                async def row(sql, params=()):
+                    cursor = await db.execute(sql, params)
+                    return await cursor.fetchone()
+
+                state_rows = await rows("SELECT state, COUNT(*) AS count FROM files GROUP BY state")
+                file_counts = {int(item['state']): item['count'] for item in state_rows}
+                total_files = sum(file_counts.values())
+                queue_rows = await rows("SELECT status, COUNT(*) AS cnt FROM queue_items GROUP BY status")
+                queue_counts = {item['status']: item['cnt'] for item in queue_rows}
+                pending = sum(queue_counts.get(status, 0) for status in (
+                    STATUS_PENDING_CHECK, STATUS_PENDING_DOWNLOAD,
+                    STATUS_PENDING_COMPRESS, STATUS_PENDING_UPLOAD
+                ))
+                active_rows = await rows(
+                    """SELECT qi.*, qp.worker_id, qp.worker_type, qp.started_at,
+                              qp.updated_at AS qp_updated_at, ap.stage, ap.progress,
+                              ap.speed, ap.eta, ap.downloaded, ap.uploaded,
+                              ap.total_size, ap.updated_at AS ap_updated_at
+                       FROM queue_items qi JOIN queue_processing qp ON qi.key = qp.key
+                       LEFT JOIN active_progress ap ON qi.key = ap.key"""
+                )
+                active_items = []
+                for item_row in active_rows:
+                    item = dict(item_row)
+                    item['metadata'] = json.loads(item['metadata']) if item.get('metadata') else {}
+                    item['file_info'] = json.loads(item['file_info']) if item.get('file_info') else {}
+                    active_items.append(item)
+                chat_stats_rows = await rows("SELECT * FROM chat_stats")
+                chat_stats = {str(item['chat_id']): dict(item) for item in chat_stats_rows}
+                stage_rows = await rows("SELECT * FROM stage_stats")
+                stage_stats = {item['stage']: dict(item) for item in stage_rows}
+                error_counts = await row(
+                    "SELECT (SELECT COUNT(*) FROM file_errors) AS files, "
+                    "(SELECT COUNT(*) FROM system_errors) AS system"
+                )
+                scan_rows = await rows("SELECT * FROM scan_progress WHERE completed = 0")
+                scan_progress = {str(item['chat_id']): dict(item) for item in scan_rows}
+                chat_top_rows = await rows(
+                    """SELECT cs.*, cn.name FROM chat_stats cs
+                       LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id
+                       ORDER BY cs.uploaded DESC LIMIT 10"""
+                )
+                chat_overview_rows = await rows(
+                    """SELECT cs.chat_id, cn.name, cs.total, cs.uploaded, cs.errors,
+                              cs.compressed, cs.uploaded_bytes, cs.total_bytes
+                       FROM chat_stats cs LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id"""
+                )
+                name_rows = await rows("SELECT chat_id, name FROM chat_names")
+                topic_rows = await rows(
+                    """SELECT t.chat_id, t.topic_id, t.topic_name, t.is_selected,
+                              COUNT(f.message_id) AS total,
+                              SUM(CASE WHEN f.state = ? THEN 1 ELSE 0 END) AS uploaded,
+                              SUM(CASE WHEN f.state = ? THEN 1 ELSE 0 END) AS new,
+                              SUM(CASE WHEN f.state = ? THEN 1 ELSE 0 END) AS unloaded,
+                              SUM(CASE WHEN f.state = ? THEN 1 ELSE 0 END) AS errors,
+                              SUM(CASE WHEN f.state = ? THEN 1 ELSE 0 END) AS selected,
+                              SUM(CASE WHEN f.state = ? THEN 1 ELSE 0 END) AS skipped
+                       FROM topics t LEFT JOIN files f
+                         ON f.chat_id = t.chat_id AND f.topic_id = t.topic_id
+                       GROUP BY t.chat_id, t.topic_id, t.topic_name, t.is_selected""",
+                    (STATE_UPLOADED, STATE_NEW, STATE_UNLOADED, STATE_ERROR, STATE_SELECTED, STATE_SKIPPED)
+                )
+                app_rows = await rows(
+                    "SELECT key, value FROM app_state "
+                    "WHERE key IN ('selected_snapshot', 'session_stats', 'start_time')"
+                )
+                app_state = {}
+                for item in app_rows:
+                    try:
+                        app_state[item['key']] = json.loads(item['value'])
+                    except (TypeError, ValueError):
+                        app_state[item['key']] = None
+                setting_rows = await rows(
+                    "SELECT key, value FROM settings "
+                    "WHERE key IN ('chat_ids', 'windows', 'auto_backup_enabled')"
+                )
+                settings = {}
+                for item in setting_rows:
+                    try:
+                        settings[item['key']] = json.loads(item['value'])
+                    except (TypeError, ValueError):
+                        settings[item['key']] = None
+                await db.commit()
+            except BaseException:
+                await db.rollback()
+                raise
+
+        raw_ids = settings.get('chat_ids')
+        chat_ids, seen_ids = [], set()
+        if isinstance(raw_ids, list):
+            for value in raw_ids:
+                try:
+                    chat_id = int(value)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if chat_id not in seen_ids:
+                    seen_ids.add(chat_id)
+                    chat_ids.append(chat_id)
+        names = {int(item['chat_id']): item['name'] for item in name_rows if item['name']}
+        first_topic_names, topics_status = {}, {}
+        for item in topic_rows:
+            chat_id = int(item['chat_id'])
+            first_topic_names.setdefault(chat_id, item['topic_name'])
+            total, uploaded, skipped = item['total'] or 0, item['uploaded'] or 0, item['skipped'] or 0
+            if not total:
+                continue
+            topics_status.setdefault(str(chat_id), []).append({
+                'topic_id': item['topic_id'], 'topic_name': item['topic_name'],
+                'total': total, 'uploaded': uploaded, 'new': item['new'] or 0,
+                'unloaded': item['unloaded'] or 0, 'errors': item['errors'] or 0,
+                'selected': item['selected'] or 0, 'pending': total - uploaded - skipped,
+                'is_selected': item['is_selected'], 'is_fully_uploaded': uploaded == total,
+            })
+        chat_names = {
+            str(chat_id): names.get(chat_id) or first_topic_names.get(chat_id) or f"Chat {chat_id}"
+            for chat_id in chat_ids
+        }
+        windows = settings.get('windows')
+        if not isinstance(windows, list):
+            windows = []
+        auto_enabled = bool(settings.get('auto_backup_enabled', False))
+        active_files, downloading, compressing, uploading = [], [], [], []
+        web_active = []
+        for item in active_items:
+            worker_type = item.get('worker_type', '')
+            active = {
+                'filename': item['filename'], 'message_id': item['message_id'],
+                'chat_id': item['chat_id'], 'stage': worker_type,
+                'size': item.get('file_size', 0), 'topic_id': item.get('topic_id'),
+                'progress': item.get('progress'), 'speed': item.get('speed'),
+                'eta': item.get('eta'), 'downloaded': item.get('downloaded'),
+                'uploaded': item.get('uploaded'), 'total_size': item.get('total_size'),
+            }
+            active_files.append(active)
+            web_active.append({
+                key: item.get(key) for key in
+                ('filename', 'file_size', 'worker_type', 'progress', 'speed', 'eta')
+            })
+            if worker_type == 'download':
+                downloading.append(active)
+            elif worker_type in ('compress_photo', 'compress_video'):
+                compressing.append(active)
+            elif worker_type == 'upload':
+                uploading.append(active)
+        pending_by_stage = {
             'check': queue_counts.get(STATUS_PENDING_CHECK, 0),
             'download': queue_counts.get(STATUS_PENDING_DOWNLOAD, 0),
             'compress': queue_counts.get(STATUS_PENDING_COMPRESS, 0),
             'upload': queue_counts.get(STATUS_PENDING_UPLOAD, 0),
         }
-        active_items: List[dict] = await self.get_active_items()
-        now_ts = time.time()
-        # PID files are JSON records written by process_control. Validate
-        # process identity and start time instead of parsing a bare PID.
-        _main_alive = _is_main_process_alive()
+        chat_summary = {}
+        for chat_id in chat_ids:
+            key = str(chat_id)
+            topics = topics_status.get(key, [])
+            stats = chat_stats.get(key, {})
+            chat_summary[key] = {
+                'selected': sum(t['selected'] for t in topics),
+                'new': sum(t['new'] for t in topics),
+                'unloaded': sum(t['unloaded'] for t in topics if not t['is_fully_uploaded']),
+                'errors': sum(t['errors'] for t in topics),
+                'pending': sum(t['pending'] for t in topics),
+                'compressed': stats.get('compressed', 0),
+                'saved_bytes': stats.get('saved_bytes', 0),
+            }
+        compress_speed = max(
+            (item.get('speed') or 0 for item in active_items
+             if item.get('worker_type') in ('compress_photo', 'compress_video')),
+            default=0
+        )
+        session = app_state.get('session_stats')
+        if not isinstance(session, dict):
+            session = {}
+        all_stats = {
+            'total_files': total_files,
+            'uploaded': file_counts.get(STATE_UPLOADED, 0),
+            'new_files': file_counts.get(STATE_NEW, 0),
+            'error_files': file_counts.get(STATE_ERROR, 0),
+            'selected_files': file_counts.get(STATE_SELECTED, 0),
+            'skipped_files': file_counts.get(STATE_SKIPPED, 0),
+            'unloaded_files': file_counts.get(STATE_UNLOADED, 0),
+        }
         paused = False
-        if _main_alive and active_items:
-            max_updated = 0.0
-            for item in active_items:
-                item_upd = item.get('qp_updated_at') or item.get('ap_updated_at') or item.get('updated_at') or 0
-                max_updated = max(max_updated, item_upd)
-            if max_updated > 0 and now_ts - max_updated > 300:
-                paused = True
-        selected_snapshot: Any = await self.get_app_state('selected_snapshot', 0)
-        # The web panel updates settings directly in SQLite. Refresh these
-        # values here instead of reporting the potentially stale startup cache.
-        chat_ids: List[int] = await self.get_chat_ids()
-        windows: List[dict] = await self.get_windows()
-        auto_enabled: bool = await self.is_auto_enabled()
-        chat_names: Dict[str, str] = {str(cid): await self.get_chat_name(cid) for cid in chat_ids}
-        topics_status: Dict[str, List[dict]] = {str(cid): await self.get_chat_topics_status(cid) for cid in chat_ids}
-        active_files: List[dict] = []
-        downloading: List[dict] = []
-        compressing: List[dict] = []
-        uploading: List[dict] = []
-        for item in active_items:
-            worker_type: str = item.get('worker_type', '')
-            active_item: dict = {'filename': item['filename'], 'message_id': item['message_id'], 'chat_id': item['chat_id'], 'stage': worker_type, 'size': item.get('file_size', 0), 'topic_id': item.get('topic_id'), 'progress': item.get('progress'), 'speed': item.get('speed'), 'eta': item.get('eta'), 'downloaded': item.get('downloaded'), 'uploaded': item.get('uploaded'), 'total_size': item.get('total_size')}
-            active_files.append(active_item)
-            if worker_type == 'download':
-                downloading.append(active_item)
-            elif worker_type in ('compress_photo', 'compress_video'):
-                compressing.append(active_item)
-            elif worker_type == 'upload':
-                uploading.append(active_item)
-        chat_summary: Dict[str, dict] = {}
-        for cid in chat_ids:
-            cid_str: str = str(cid)
-            topics: List[dict] = topics_status.get(cid_str, [])
-            stats: dict = chat_stats.get(cid_str, {})
-            chat_summary[cid_str] = {'selected': sum(t['selected'] for t in topics), 'new': sum(t['new'] for t in topics), 'unloaded': sum(t['unloaded'] for t in topics if not t['is_fully_uploaded']), 'errors': sum(t['errors'] for t in topics), 'pending': sum(t['pending'] for t in topics), 'compressed': stats.get('compressed', 0), 'saved_bytes': stats.get('saved_bytes', 0)}
-        compress_speed = 0.0
-        for item in active_items:
-            if item.get('worker_type') in ('compress_photo', 'compress_video'):
-                s = item.get('speed')
-                if s and s > 0:
-                    compress_speed = max(compress_speed, s)
-        
-        session_stats = await self.get_app_state('session_stats', {})
-        session_uploaded = session_stats.get('uploaded', 0)
-        session_downloaded = session_stats.get('downloaded', 0)
-        session_compressed = session_stats.get('compressed', 0)
-        session_checked = session_stats.get('checked', 0)
-        session_skipped = session_stats.get('skipped', 0)
-        
-        return {'running': False, 'paused': paused, 'start_time': await self.get_app_state('start_time', time.time()), 'summary': {'total_files': all_stats['total_files'], 'uploaded': session_uploaded, 'downloaded': session_downloaded, 'compressed': session_compressed, 'checked': session_checked, 'skipped': session_skipped, 'total_uploaded': all_stats['uploaded'], 'total_skipped': all_stats['skipped_files'], 'total_compressed': stage_stats.get('compress', {}).get('processed', 0), 'saved_bytes': stage_stats.get('compress', {}).get('saved_bytes', 0), 'file_errors': file_errors_count, 'system_errors': system_errors_count, 'new_files': all_stats['new_files'], 'unloaded_files': all_stats['unloaded_files'], 'error_files': all_stats['error_files'], 'uploaded_bytes': sum(s.get('uploaded_bytes', 0) for s in chat_stats.values()), 'pending': pending, 'pending_by_stage': pending_by_stage, 'queue_counts': queue_counts, 'selected_snapshot': selected_snapshot, 'compress_speed': compress_speed}, 'chat_stats': chat_stats, 'stage_stats': stage_stats, 'topics_status': topics_status, 'chat_names': chat_names, 'chat_ids': chat_ids, 'windows': windows, 'auto_enabled': auto_enabled, 'active_files': active_files, 'downloading': downloading, 'compressing': compressing, 'uploading': uploading, 'chat_summary': chat_summary, 'timestamp': time.time()}
-    
+        if _is_main_process_alive() and active_items:
+            heartbeat = max(
+                (item.get('qp_updated_at') or item.get('ap_updated_at') or item.get('updated_at') or 0
+                 for item in active_items), default=0
+            )
+            paused = bool(heartbeat and now - heartbeat > 300)
+        compress_stage = stage_stats.get('compress', {})
+        web = {
+            'file_counts': {
+                'total': all_stats['total_files'], 'uploaded': all_stats['uploaded'],
+                'new_files': all_stats['new_files'], 'errors': all_stats['error_files'],
+                'selected': all_stats['selected_files'], 'skipped': all_stats['skipped_files'],
+                'unloaded': all_stats['unloaded_files'],
+            },
+            'active': web_active, 'scan_progress': scan_progress,
+            'file_err_count': error_counts['files'] if error_counts else 0,
+            'sys_err_count': error_counts['system'] if error_counts else 0,
+            'chat_stats': [dict(item) for item in chat_top_rows],
+            'chat_stats_all': [dict(item) for item in chat_top_rows],
+            'chat_overview': [dict(item) for item in chat_overview_rows],
+            'compressed_count': compress_stage.get('processed', 0),
+            'saved_bytes': compress_stage.get('saved_bytes', 0),
+        }
+        return {
+            'running': False, 'paused': paused,
+            'start_time': app_state.get('start_time') or now,
+            'summary': {
+                'total_files': total_files, 'uploaded': session.get('uploaded', 0),
+                'downloaded': session.get('downloaded', 0), 'compressed': session.get('compressed', 0),
+                'checked': session.get('checked', 0), 'skipped': session.get('skipped', 0),
+                'total_uploaded': all_stats['uploaded'], 'total_skipped': all_stats['skipped_files'],
+                'total_compressed': compress_stage.get('processed', 0),
+                'saved_bytes': compress_stage.get('saved_bytes', 0),
+                'file_errors': web['file_err_count'], 'system_errors': web['sys_err_count'],
+                'new_files': all_stats['new_files'], 'unloaded_files': all_stats['unloaded_files'],
+                'error_files': all_stats['error_files'],
+                'uploaded_bytes': sum(item.get('uploaded_bytes', 0) for item in chat_stats.values()),
+                'pending': pending, 'pending_by_stage': pending_by_stage,
+                'queue_counts': queue_counts,
+                'selected_snapshot': app_state.get('selected_snapshot') or 0,
+                'compress_speed': compress_speed,
+            },
+            'chat_stats': chat_stats, 'stage_stats': stage_stats,
+            'topics_status': topics_status, 'chat_names': chat_names,
+            'chat_ids': chat_ids, 'windows': windows, 'auto_enabled': auto_enabled,
+            'active_files': active_files, 'downloading': downloading,
+            'compressing': compressing, 'uploading': uploading,
+            'chat_summary': chat_summary, 'timestamp': now, 'web': web,
+        }
+
+    async def generate_bot_status(self) -> dict:
+        """Compatibility alias for the shared bot/web status snapshot."""
+        return await self.generate_status_snapshot()
+
     async def has_selected_with_pending(self, chat_ids: Optional[List[int]] = None) -> bool:
         """Проверяет, есть ли выбранные файлы для обработки."""
         if chat_ids:
