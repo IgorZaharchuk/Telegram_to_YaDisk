@@ -225,6 +225,99 @@ class QueueLifecycleDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await cursor.fetchone())[0], 0)
 
 
+class ScanSnapshotDatabaseTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.connection = await aiosqlite.connect(":memory:")
+        self.connection.row_factory = aiosqlite.Row
+        await self.connection.executescript("""
+            CREATE TABLE topics (
+                chat_id INTEGER, topic_id INTEGER, topic_name TEXT,
+                PRIMARY KEY (chat_id, topic_id)
+            );
+            CREATE TABLE files (
+                chat_id INTEGER, topic_id INTEGER, message_id INTEGER,
+                state INTEGER, size INTEGER,
+                PRIMARY KEY (chat_id, message_id)
+            );
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, chat_id INTEGER, topic_id INTEGER,
+                message_id INTEGER
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY);
+            CREATE TABLE chat_stats (
+                chat_id INTEGER PRIMARY KEY, total INTEGER, uploaded INTEGER,
+                total_bytes INTEGER, uploaded_bytes INTEGER, updated_at REAL
+            );
+            INSERT INTO topics VALUES
+                (10, 0, 'General'), (10, 1, 'Current'), (10, 7, 'Removed');
+            INSERT INTO files VALUES
+                (10, 0, 100, 5, 100),
+                (10, 1, 101, 2, 200),
+                (10, 7, 107, 5, 300),
+                (10, 1, 999, 5, 400);
+            INSERT INTO queue_items VALUES
+                ('10:100', 10, 0, 100),
+                ('10:107', 10, 7, 107),
+                ('10:999', 10, 1, 999);
+            INSERT INTO queue_retry VALUES ('10:107'), ('10:999');
+            INSERT INTO active_progress VALUES ('10:107'), ('10:999');
+            INSERT INTO queue_processing VALUES ('10:107'), ('10:999');
+            INSERT INTO chat_stats VALUES (10, 4, 0, 1000, 0, 1);
+        """)
+        await self.connection.commit()
+        self.manager = DatabaseManager.__new__(DatabaseManager)
+        self.manager._write_lock = asyncio.Lock()
+        self.manager.get_connection = AsyncMock(return_value=self.connection)
+
+    async def asyncTearDown(self):
+        await self.connection.close()
+
+    async def test_complete_scan_removes_stale_topics_files_and_queue_records(self):
+        removed = await self.manager.reconcile_full_scan_snapshot(
+            10, {100, 101}, {0, 1}, True
+        )
+        self.assertEqual(removed, [(7, 'Removed')])
+        cursor = await self.connection.execute(
+            "SELECT topic_id FROM topics WHERE chat_id=10 ORDER BY topic_id"
+        )
+        self.assertEqual([row[0] for row in await cursor.fetchall()], [0, 1])
+        cursor = await self.connection.execute(
+            "SELECT message_id FROM files WHERE chat_id=10 ORDER BY message_id"
+        )
+        self.assertEqual([row[0] for row in await cursor.fetchall()], [100, 101])
+        cursor = await self.connection.execute(
+            "SELECT key FROM queue_items ORDER BY key"
+        )
+        self.assertEqual([row[0] for row in await cursor.fetchall()], ['10:100'])
+        for table in ('queue_retry', 'active_progress', 'queue_processing'):
+            cursor = await self.connection.execute(f"SELECT COUNT(*) FROM {table}")
+            self.assertEqual((await cursor.fetchone())[0], 0)
+
+    async def test_incomplete_topic_list_preserves_topics_but_removes_stale_messages(self):
+        removed = await self.manager.reconcile_full_scan_snapshot(
+            10, {100, 101}, {0, 1}, False
+        )
+        self.assertEqual(removed, [])
+        cursor = await self.connection.execute(
+            "SELECT topic_id FROM topics WHERE chat_id=10 ORDER BY topic_id"
+        )
+        self.assertEqual([row[0] for row in await cursor.fetchall()], [0, 1, 7])
+        cursor = await self.connection.execute(
+            "SELECT message_id FROM files WHERE chat_id=10 ORDER BY message_id"
+        )
+        self.assertEqual([row[0] for row in await cursor.fetchall()], [100, 101])
+
+    async def test_chat_file_stats_are_recalculated_from_persisted_files(self):
+        await self.manager.recalculate_chat_file_stats(10)
+        cursor = await self.connection.execute(
+            "SELECT total, uploaded, total_bytes, uploaded_bytes "
+            "FROM chat_stats WHERE chat_id=10"
+        )
+        self.assertEqual(tuple(await cursor.fetchone()), (4, 1, 1000, 200))
+
+
 class FileErrorResetQueueConsistencyTests(unittest.IsolatedAsyncioTestCase):
     async def test_chat_and_topic_error_reset_remove_terminal_queue_rows(self):
         connection = await aiosqlite.connect(":memory:")
