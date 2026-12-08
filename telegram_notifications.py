@@ -12,6 +12,18 @@ logger = logging.getLogger(__name__)
 REPORT_CHAT_STATE_KEY = "telegram_report_chat_id"
 
 
+def parse_report_chat_setup_token(value: str) -> Optional[str]:
+    """Extract the one-time token from a channel binding command."""
+    parts = value.strip().split()
+    if len(parts) != 2 or not re.fullmatch(
+        r"/setreportchat(?:@[A-Za-z0-9_]+)?", parts[0], flags=re.IGNORECASE
+    ):
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", parts[1]):
+        return None
+    return parts[1]
+
+
 def parse_report_chat_input(value: str) -> Optional[int]:
     """Accept a numeric chat ID or Telegram Web URL with an ID fragment."""
     value = value.strip()
