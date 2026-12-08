@@ -31,7 +31,7 @@ __version__ = "0.19.0"
 Автообновление, прогресс-бары, сессионные счётчики
 """
 
-import json, time, sqlite3, subprocess, signal, re, shutil
+import json, time, subprocess, signal, re, shutil
 from datetime import datetime
 from flask import Flask, abort, render_template, request, redirect, url_for, Blueprint, jsonify
 
@@ -120,40 +120,6 @@ STATUS_NAMES = {
     'queued': '⏳ В очереди', 'downloaded': '📥 Скачан',
     'compressed': '🗜️ Сжат',
 }
-
-def get_db():
-    # The Flask panel and async worker use separate SQLite connections.
-    # Enable FK cascades on every web connection and wait for active worker
-    # transactions instead of failing after a one-second lock timeout.
-    conn = sqlite3.connect(DB_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=30000")
-    conn.execute("PRAGMA foreign_keys=ON")
-    # The panel may be the first process opened after an upgrade. Apply this
-    # additive column migration here too, rather than relying on main.py.
-    columns = {
-        row["name"] for row in conn.execute("PRAGMA table_info(files)").fetchall()
-    }
-    if columns and "force_overwrite" not in columns:
-        try:
-            conn.execute(
-                "ALTER TABLE files ADD COLUMN force_overwrite INTEGER NOT NULL DEFAULT 0"
-            )
-            conn.commit()
-            columns.add("force_overwrite")
-        except sqlite3.OperationalError as error:
-            if "duplicate column name" not in str(error).lower():
-                conn.close()
-                raise
-    if columns and "remote_dir" not in columns:
-        try:
-            conn.execute("ALTER TABLE files ADD COLUMN remote_dir TEXT")
-            conn.commit()
-        except sqlite3.OperationalError as error:
-            if "duplicate column name" not in str(error).lower():
-                conn.close()
-                raise
-    return conn
 
 def fmt_bar(p, width=13):
     """Прогресс-бар: ▰▰▰▱▱▱ 45%"""
@@ -1330,21 +1296,18 @@ def yadisk_links():
 
 @backup_bp.route('/dashboard/controls')
 def dashboard_controls():
-    conn = get_db()
-    c = conn.cursor()
+    snapshot = call_db("generate_status_snapshot", timeout=20)
     running = is_running()
     age = get_heartbeat_age() if running else 0
-    
-    active = []
-    for row in c.execute("SELECT qi.filename, qi.file_size, qp.worker_type, ap.progress, ap.speed, ap.eta FROM queue_items qi JOIN queue_processing qp ON qi.key = qp.key LEFT JOIN active_progress ap ON qi.key = ap.key"):
-        active.append(dict(row))
-    
-    scan_progress = {}
-    for row in c.execute("SELECT * FROM scan_progress WHERE completed=0"):
-        scan_progress[str(row['chat_id'])] = dict(row)
-    
-    conn.close()
-    return render_template('controls.html', running=running, heartbeat_age=age, active=active, scan_progress=scan_progress, fmt_size=fmt_size)
+    return render_template(
+        'controls.html',
+        running=running,
+        heartbeat_age=age,
+        active=snapshot['web']['active'],
+        scan_progress=snapshot['web']['scan_progress'],
+        fmt_size=fmt_size,
+    )
+
 
 app.register_blueprint(backup_bp)
 
