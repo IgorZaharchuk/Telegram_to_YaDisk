@@ -27,13 +27,7 @@
                 <span class="event-statuses">
                     {% for st in item.statuses %}
                     <span class="event-status status-{{ st }}">
-                        {% if st == 'queued' %}⏳ В очереди
-                        {% elif st == 'downloaded' %}📥 Скачан
-                        {% elif st == 'compressed' %}🗜️ Сжат
-                        {% elif st == 'uploaded' %}📤 Загружен
-                        {% elif st == 'skipped' %}⏭️ Пропущен
-                        {% elif st == 'error' %}❌ Ошибка
-                        {% else %}{{ st }}{% endif %}
+                        {{ STATUS_NAMES.get(st, st) }}
                     </span>
                     {% endfor %}
                 </span>

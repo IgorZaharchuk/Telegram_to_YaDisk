@@ -160,6 +160,15 @@ def get_owned_main_pid(pid_file: str | os.PathLike[str], script: str) -> Optiona
     return identity[0] if identity else None
 
 
+def is_main_running(
+    pid_file: str | os.PathLike[str],
+    lock_file: str | os.PathLike[str],
+    script: str | os.PathLike[str],
+) -> bool:
+    """Check both the worker lifetime lock and its validated PID record."""
+    return is_instance_locked(lock_file) or get_owned_main_pid(pid_file, str(script)) is not None
+
+
 def signal_owned_main(
     pid_file: str | os.PathLike[str], script: str, sig: int,
     expected_identity: Optional[tuple[int, float]] = None,

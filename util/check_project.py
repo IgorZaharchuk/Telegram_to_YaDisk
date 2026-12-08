@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from dotenv import load_dotenv
 
-MIN_PYTHON_VERSION = (3, 10)
+MIN_PYTHON_VERSION = (3, 14)
 
 # Цвета для красивого вывода (опционально)
 GREEN = '\033[92m'
@@ -246,7 +246,7 @@ def main() -> None:
             print("  ℹ️ telegram_bot пропущен: BOT_TOKEN/ALLOWED_USERS не настроены (необязательно)")
 
         if sys.version_info < MIN_PYTHON_VERSION:
-            print(f"  ❌ Требуется Python 3.10+, текущая версия {sys.version.split()[0]}")
+            print(f"  ❌ Требуется Python 3.14+, текущая версия {sys.version.split()[0]}")
             all_ok = False
         for module, description in modules:
             try:

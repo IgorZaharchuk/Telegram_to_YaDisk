@@ -4,7 +4,7 @@
 ВЕРСИЯ 0.19.0 — ТАЙМАУТ 10 МИН, СООБЩЕНИЕ ОБ ОШИБКЕ
 """
 
-__version__ = "0.19.0"
+__version__ = "0.20.0"
 
 import os
 import asyncio
@@ -23,12 +23,7 @@ from typing import Optional, Tuple, Dict, Any, List, Callable, Set
 from dataclasses import dataclass
 from PIL import Image, ImageFile
 
-try:
-    from concurrent.futures.process import BrokenProcessPool
-except ImportError:
-    class BrokenProcessPool(Exception):
-        """Заглушка для BrokenProcessPool."""
-        pass
+from concurrent.futures.process import BrokenProcessPool
 
 logging.getLogger("PIL").setLevel(logging.WARNING)
 ImageFile.LOAD_TRUNCATED_IMAGES = True
@@ -414,7 +409,6 @@ class Compressor:
         self.low_priority: bool = self.config.get('low_priority', True)
         
         self.convert_heic_enabled: bool = self.config.get('convert_heic', True)
-        self.verbose: bool = self.config.get('verbose', False)
         
         file_types: Dict[str, List[str]] = self.config.get('file_types', {})
         self.photo_extensions: Set[str] = set(file_types.get('photo', []))

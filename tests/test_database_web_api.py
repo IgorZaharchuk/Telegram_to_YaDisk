@@ -1,0 +1,161 @@
+import asyncio
+import json
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import aiosqlite
+import database
+from database import DatabaseManager
+
+
+class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.connection = await aiosqlite.connect(":memory:")
+        self.connection.row_factory = aiosqlite.Row
+        await self.connection.executescript(database.DB_SCHEMA)
+        self.manager = DatabaseManager.__new__(DatabaseManager)
+        self.manager._write_lock = asyncio.Lock()
+        self.manager._loaded = True
+        self.manager._cache = {}
+        self.manager.ensure_loaded = AsyncMock()
+        self.manager.get_connection = AsyncMock(return_value=self.connection)
+
+    async def asyncTearDown(self):
+        await self.connection.close()
+
+    async def test_settings_updates_merge_existing_group_fields_atomically(self):
+        await self.connection.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+            ("upload", json.dumps({"base_path": "/old", "legacy_option": 7}), 1),
+        )
+        await self.connection.commit()
+
+        saved = await self.manager.update_settings_groups({
+            "upload": {"base_path": "/new", "upload_timeout": 90}
+        })
+
+        self.assertEqual(saved["upload"], {
+            "base_path": "/new", "legacy_option": 7, "upload_timeout": 90
+        })
+        cursor = await self.connection.execute(
+            "SELECT value FROM settings WHERE key='upload'"
+        )
+        persisted = json.loads((await cursor.fetchone())["value"])
+        self.assertEqual(persisted, saved["upload"])
+
+    async def test_auto_setting_toggle_is_atomic_and_updates_cache(self):
+        await self.connection.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+            ("auto_backup_enabled", "true", 1),
+        )
+        await self.connection.commit()
+
+        self.assertFalse(await self.manager.toggle_auto_enabled())
+        self.assertFalse(self.manager._cache["auto_backup_enabled"])
+        self.assertTrue(await self.manager.toggle_auto_enabled())
+        self.assertTrue(self.manager._cache["auto_backup_enabled"])
+
+    async def test_shared_status_and_web_queries_use_one_database_manager(self):
+        await self.connection.executescript("""
+            INSERT INTO topics (chat_id, topic_id, topic_name, is_selected)
+            VALUES (123, 0, 'General', 1);
+            INSERT INTO files (chat_id, topic_id, message_id, filename, file_type, size, state, timestamp)
+            VALUES
+                (123, 0, 10, 'uploaded.jpg', 'photo', 100, 2, 10),
+                (123, 0, 11, 'pending.jpg', 'photo', 200, 5, 11);
+            INSERT INTO chat_names (chat_id, name) VALUES (123, 'Test chat');
+            INSERT INTO chat_stats (chat_id, total, uploaded, uploaded_bytes)
+            VALUES (123, 2, 1, 100);
+            INSERT INTO stage_stats (stage, processed, saved_bytes)
+            VALUES ('compress', 1, 50);
+            INSERT INTO settings (key, value, updated_at) VALUES
+                ('chat_ids', '[123]', 1),
+                ('windows', '[]', 1),
+                ('auto_backup_enabled', 'false', 1);
+            INSERT INTO app_state (key, value, updated_at) VALUES
+                ('session_stats', '{"uploaded":1,"downloaded":2,"compressed":3,"checked":4,"skipped":5}', 1),
+                ('selected_snapshot', '1', 1);
+            INSERT INTO queue_items
+                (key, chat_id, message_id, topic_id, filename, remote_dir, local_path,
+                 compressed_path, file_size, file_type, status, created_at, updated_at,
+                 metadata, file_info)
+            VALUES
+                ('123:11', 123, 11, 0, 'pending.jpg', '', '', '', 200, 'photo',
+                 'pending_check', 11, 11, '{}', '{}');
+            INSERT INTO history (timestamp, chat_id, message_id, filename, status, size)
+            VALUES (11, 123, 11, 'pending.jpg', 'queued', 200);
+            INSERT INTO file_errors (timestamp, chat_id, message_id, filename, stage, error)
+            VALUES (12, 123, 11, 'pending.jpg', 'download', 'test error');
+            INSERT INTO system_errors (timestamp, component, error, details)
+            VALUES (13, 'test', 'test error', '{}');
+        """)
+        await self.connection.commit()
+
+        with patch("database._is_main_process_alive", return_value=False):
+            status = await self.manager.generate_status_snapshot()
+
+        self.assertEqual(status["summary"]["total_files"], 2)
+        self.assertEqual(status["summary"]["uploaded"], 1)
+        self.assertEqual(status["summary"]["downloaded"], 2)
+        self.assertEqual(status["chat_names"]["123"], "Test chat")
+        self.assertEqual(status["topics_status"]["123"][0]["uploaded"], 1)
+        self.assertEqual(status["web"]["file_counts"]["total"], 2)
+        self.assertEqual(status["web"]["file_err_count"], 1)
+        self.assertEqual(status["web"]["sys_err_count"], 1)
+
+        queue_page = await self.manager.get_queue_page(1, 50)
+        self.assertEqual(queue_page["total"], 1)
+        self.assertEqual(queue_page["items"][0]["key"], "123:11")
+        self.assertEqual(queue_page["status_counts"]["pending_check"], 1)
+
+        topic_page = await self.manager.get_topic_files_page(
+            123, 0, status_filter="uploaded"
+        )
+        self.assertEqual(topic_page["total"], 1)
+        self.assertEqual(topic_page["files"][0]["message_id"], 10)
+        self.assertEqual(topic_page["stats"]["total"], 2)
+        self.assertEqual(topic_page["chat_name"], "Test chat")
+
+        history = await self.manager.get_history_page(1, 50)
+        self.assertEqual(history["total"], 1)
+        self.assertEqual(history["items"][0]["status"], "queued")
+
+        errors = await self.manager.get_error_lists()
+        self.assertEqual(len(errors["file_errors"]), 1)
+        self.assertEqual(len(errors["system_errors"]), 1)
+
+        chat = await self.manager.get_chat_detail(123)
+        self.assertEqual(chat["name"], "Test chat")
+        self.assertEqual(chat["topics"][0]["files_count"], 2)
+        chats = await self.manager.get_chats_overview([123])
+        self.assertEqual(chats[0]["topics_count"], 1)
+        self.assertEqual(chats[0]["stats"]["uploaded"], 1)
+
+
+    async def test_status_handles_null_file_states_and_empty_topics(self):
+        await self.connection.executescript("""
+            INSERT INTO topics (chat_id, topic_id, topic_name, is_selected)
+            VALUES (123, 0, 'General', 1), (123, 1, 'Empty topic', 0);
+            INSERT INTO files (chat_id, topic_id, message_id, filename, file_type, size, state)
+            VALUES (123, 0, 10, 'unknown.jpg', 'photo', 100, NULL);
+            INSERT INTO settings (key, value, updated_at) VALUES ('chat_ids', '[123]', 1);
+        """)
+        await self.connection.commit()
+
+        with patch("database._is_main_process_alive", return_value=False):
+            status = await self.manager.generate_status_snapshot()
+
+        self.assertEqual(status["summary"]["total_files"], 1)
+        self.assertEqual(status["web"]["file_counts"]["total"], 1)
+        self.assertEqual(status["web"]["file_counts"]["uploaded"], 0)
+
+        details = await self.manager.get_chat_detail(123)
+        empty_topic = next(topic for topic in details["topics"] if topic["topic_id"] == 1)
+        self.assertEqual(empty_topic["files_count"], 0)
+        self.assertEqual(empty_topic["uploaded_count"], 0)
+        self.assertEqual(empty_topic["selected_count"], 0)
+        self.assertEqual(empty_topic["error_count"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

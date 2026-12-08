@@ -4,7 +4,7 @@ Telegram Bot для управления Backup
 ВЕРСИЯ 0.19.0 — СЕССИОННЫЕ СЧЁТЧИКИ, РАЗДЕЛЕНИЕ МЕНЮ, AIOLIMITER, ФИКСЫ ОТОБРАЖЕНИЯ
 """
 
-__version__ = "0.19.0"
+__version__ = "0.20.0"
 
 import os
 import sys
@@ -13,7 +13,6 @@ import signal
 import time
 import logging
 import logging.handlers
-import subprocess
 import psutil
 import hashlib
 import re
@@ -44,8 +43,8 @@ from telegram.ext import (
 from aiolimiter import AsyncLimiter
 from dotenv import load_dotenv
 
-from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
-from file_cleanup import cleanup_temp_files
+from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, is_main_running, release_instance_lock, signal_owned_main
+from application_service import ApplicationService
 from telegram_notifications import (
     REPORT_CHAT_STATE_KEY,
     parse_report_chat_input,
@@ -59,7 +58,6 @@ MAIN_SCRIPT = PROJECT_DIR / "main.py"
 load_dotenv(Path(__file__).resolve().with_name(".env"))
 
 from database import (
-    DB_FILE,
     DatabaseManager, get_db,
     STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
     STATUS_PENDING_CHECK, STATUS_PENDING_DOWNLOAD, STATUS_PENDING_COMPRESS,
@@ -68,7 +66,6 @@ from database import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-load_dotenv()
 
 BOT_TOKEN: str = os.getenv("BOT_TOKEN", "")
 ALLOWED_USERS: List[int] = [int(uid.strip()) for uid in os.getenv("ALLOWED_USERS", "").split(",") if uid.strip()]
@@ -147,6 +144,16 @@ STATUS_NAMES: Dict[str, str] = {'all': 'Все', 'uploaded': 'Скачано', '
 BOT_STATUS_CACHE_TTL: float = 4.0
 
 
+async def get_application_service(db: DatabaseManager | None = None) -> ApplicationService:
+    """Build the shared service around this bot process's DatabaseManager."""
+    return ApplicationService(
+        db or await get_db(),
+        LOCK_FILE,
+        is_backup_running,
+        download_base_dir=PROJECT_DIR,
+    )
+
+
 async def get_cached_bot_status(db: DatabaseManager) -> dict:
     """Возвращает кэшированный статус для бота."""
     return await _bot_state.get_cached_status(db)
@@ -159,11 +166,11 @@ def invalidate_bot_status_cache() -> None:
 
 def is_backup_running() -> bool:
     """Проверяет lock процесса и его PID, не доверяя одному PID-файлу."""
-    return is_instance_locked(LOCK_FILE) or get_owned_main_pid(PID_FILE, Path(__file__).with_name("main.py")) is not None
+    return is_main_running(PID_FILE, LOCK_FILE, Path(__file__).with_name("main.py"))
 
-def get_heartbeat_age() -> float:
-    """Возвращает возраст последнего heartbeat (кэш 2 секунды)."""
-    return _bot_state.get_heartbeat_age()
+async def get_heartbeat_age(db: DatabaseManager) -> float:
+    """Возвращает возраст последнего heartbeat через DatabaseManager."""
+    return await _bot_state.get_heartbeat_age(db)
 
 
 @dataclass
@@ -230,11 +237,6 @@ class BotState:
         async with self._lock:
             self._watcher_tasks[key] = task
     
-    async def pop_watcher_task(self, key: str) -> Optional[asyncio.Task]:
-        """Удаляет и возвращает задачу watcher."""
-        async with self._lock:
-            return self._watcher_tasks.pop(key, None)
-    
     async def cancel_watcher_task(self, key: str) -> bool:
         """Отменяет watcher и дожидается его завершения."""
         async with self._lock:
@@ -286,7 +288,7 @@ class BotState:
         now: float = time.time()
         if self._status_cache is not None and now - self._status_cache_time < BOT_STATUS_CACHE_TTL:
             return self._status_cache
-        self._status_cache = await db.generate_bot_status()
+        self._status_cache = await db.generate_status_snapshot()
         self._status_cache_time = now
         return self._status_cache
     
@@ -295,32 +297,17 @@ class BotState:
     _cached_age_time: float = 0
     _last_user_action: float = time.time()
     
-    def get_heartbeat_age(self) -> float:
+    async def get_heartbeat_age(self, db: DatabaseManager) -> float:
         """Возвращает возраст последнего heartbeat (кэш 2 секунды)."""
         now = time.time()
         if now - self._cached_age_time < 2.0:
             return self._cached_age
         self._cached_age_time = now
         try:
-            import sqlite3
-            conn: sqlite3.Connection = sqlite3.connect(DB_FILE)
-            cursor: sqlite3.Cursor = conn.execute(
-                "SELECT MAX(updated_at) FROM ("
-                "  SELECT updated_at FROM queue_processing WHERE started_at > ? "
-                "  UNION ALL "
-                "  SELECT updated_at FROM active_progress WHERE updated_at > ?"
-                ")",
-                (time.time() - 3600, time.time() - 3600)
-            )
-            row: Optional[tuple] = cursor.fetchone()
-            conn.close()
-            if row and row[0]:
-                self._cached_age = min(time.time() - row[0], 999)
-                return self._cached_age
+            self._cached_age = min(await db.get_heartbeat_age(), 999)
         except Exception:
-            pass
-        self._cached_age = 0
-        return 0
+            self._cached_age = 0
+        return self._cached_age
 
 
 _bot_state: BotState = BotState()
@@ -944,7 +931,7 @@ async def _format_main(db: DatabaseManager) -> str:
     """Форматирует главное меню — только сессионные данные."""
     status: dict = await get_cached_bot_status(db)
     is_running: bool = is_backup_running()
-    age: float = get_heartbeat_age() if is_running else 0
+    age: float = await get_heartbeat_age(db) if is_running else 0
 
     age_str = f" {age:.1f}s" if is_running and age > 0 else ""
     lines = [
@@ -1424,7 +1411,7 @@ class MenuRenderer:
         """Рендерит меню окон работы."""
         db: DatabaseManager = await get_db()
         status: dict = await get_cached_bot_status(db)
-        windows: List[Dict[str, str]] = status.get('windows', [])
+        windows = _visible_schedule_windows(status.get('windows', []))
         auto: bool = status.get('auto_enabled', False)
         
         lines: List[str] = [f"🕐 ОКНА РАБОТЫ\n", f"🤖 Автозапуск: {'✅ Вкл' if auto else '❌ Выкл'}\n"]
@@ -1773,15 +1760,17 @@ async def show_files(uid: int, bot: Any, chat_id: int, topic_id: str, page: int 
 
 
 async def handle_backup_start(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Запускает процесс бэкапа."""
+    """Запускает процесс бэкапа через общий прикладной сервис."""
     global _launched_this_window, _launched_identity, _manual_stop_suppressed
-    if is_backup_running():
-        await send_temp_message(bot, uid, "⚠️ Бэкап уже запущен")
+    service = await get_application_service()
+    result = await service.start_backup([sys.executable, str(MAIN_SCRIPT)], PROJECT_DIR)
+    if not result.ok:
+        message = "⚠️ Бэкап уже запущен" if result.code == "running" else "❌ Не удалось запустить бэкап"
+        await send_temp_message(bot, uid, message)
         return
     _launched_identity = None  # ручной процесс не должен останавливаться планировщиком
     _manual_stop_suppressed = False
     _schedule_exit_time.clear()
-    subprocess.Popen([sys.executable, str(MAIN_SCRIPT)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR)
     _launched_this_window = True  # не перезапускать вручную запущенный бэкап в этом окне
     await asyncio.sleep(2)
     invalidate_bot_status_cache()
@@ -1790,20 +1779,23 @@ async def handle_backup_start(uid: int, bot: Any, edit_id: Optional[int] = None,
 
 
 async def handle_backup_stop(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Останавливает процесс бэкапа."""
-    global _launched_this_window, _launched_identity, _manual_stop_suppressed
+    """Останавливает бэкап через общий сервис."""
+    global _launched_identity, _manual_stop_suppressed
     try:
-        if not signal_owned_main(PID_FILE, Path(__file__).with_name("main.py"), signal.SIGTERM):
+        service = await get_application_service()
+        result = await service.request_stop_backup(PID_FILE, MAIN_SCRIPT)
+        if not result.ok:
             await send_temp_message(bot, uid, "⚠️ Не найден принадлежащий этому проекту процесс main.py")
             return
         _manual_stop_suppressed = True
-        # Preserve the one-run-per-window latch after stopping.
         _launched_identity = None
         await send_temp_message(bot, uid, "🛑 Отправлен сигнал остановки")
-        _bot_state.create_background_task(_wait_for_shutdown(uid, bot, edit_id), name=f"backup-shutdown-{uid}")
-    except Exception as e:
-        await send_temp_message(bot, uid, f"❌ Ошибка: {e}")
-
+        _bot_state.create_background_task(
+            _wait_for_shutdown(uid, bot, edit_id),
+            name=f"backup-shutdown-{uid}",
+        )
+    except Exception as error:
+        await send_temp_message(bot, uid, f"❌ Ошибка: {error}")
 
 async def _wait_for_shutdown(uid: int, bot: Any, edit_id: Optional[int] = None) -> None:
     """Ожидает завершения процесса бэкапа."""
@@ -1829,134 +1821,100 @@ async def handle_force_kill(uid: int, bot: Any, edit_id: Optional[int] = None, c
 
 
 async def handle_force_kill_confirm(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Подтверждает принудительное завершение только проверенного main.py."""
-    global _launched_this_window, _launched_identity, _manual_stop_suppressed
-    script = Path(__file__).with_name("main.py")
-    identity = get_owned_main_identity(PID_FILE, script)
-    if identity is None or not signal_owned_main(
-        PID_FILE, script, signal.SIGTERM, expected_identity=identity
-    ):
+    """Подтверждает безопасное принудительное завершение проверенного main.py."""
+    global _launched_identity, _manual_stop_suppressed
+    service = await get_application_service()
+    requested = await service.request_stop_backup(PID_FILE, MAIN_SCRIPT)
+    if not requested.ok:
         await send_temp_message(bot, uid, "⚠️ Процесс main.py уже завершён или не принадлежит проекту")
         await show_main(uid, bot, edit_id)
         return
+
     _manual_stop_suppressed = True
-    # Preserve the one-run-per-window latch after stopping.
     _launched_identity = None
     await send_temp_message(bot, uid, "🛑 Отправлен SIGTERM, ожидаю завершения")
-    await asyncio.sleep(3)
-    if signal_owned_main(
-        PID_FILE, script, signal.SIGKILL, expected_identity=identity
-    ):
+    result = await service.finish_force_stop(PID_FILE, MAIN_SCRIPT, requested.value)
+    if result.code == "killed":
         await send_temp_message(bot, uid, "💀 SIGKILL отправлен проверенному процессу")
     else:
         await send_temp_message(bot, uid, "✅ Процесс завершён штатно")
     invalidate_bot_status_cache()
     await show_main(uid, bot, edit_id)
 
-
 async def handle_clear_queue(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Очищает очередь."""
-    if is_backup_running():
-        await send_temp_message(bot, uid, "⚠️ Сначала остановите backup")
+    """Очищает очередь через общий прикладной сервис."""
+    service = await get_application_service()
+    result = await service.clear_queue()
+    if not result.ok:
+        message = "⚠️ Сначала остановите backup" if result.code == "running" else "⚠️ Процесс запускается. Очистка отменена"
+        await send_temp_message(bot, uid, message)
         return
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
-        await send_temp_message(bot, uid, "⚠️ Процесс запускается. Очистка отменена")
-        return
-    try:
-        db: DatabaseManager = await get_db()
-        await db.clear_queue()
-    finally:
-        release_instance_lock(lock_fd)
     invalidate_bot_status_cache()
     await safe_edit_or_send(bot, uid, edit_id, "✅ Очередь очищена", Keyboard.back("admin"), is_user_action=True)
 
-
 async def handle_cleanup_temp(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Очищает временные файлы, не используемые заданиями очереди."""
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
-        await send_temp_message(bot, uid, "⚠️ Очистка доступна только при остановленном backup/scan")
+    """Очищает временные файлы с защитой путей активной очереди."""
+    service = await get_application_service()
+    result = await service.cleanup_temporary_files()
+    if not result.ok:
+        message = "⚠️ Очистка доступна только при остановленном backup/scan" if result.code in {"busy", "running"} else "⚠️ Не удалось проверить очередь; очистка отменена"
+        await send_temp_message(bot, uid, message)
         return
-    try:
-        db: DatabaseManager = await get_db()
-        download_dir: str = await db.get_download_dir()
-        cursor = await db.execute("SELECT local_path, compressed_path FROM queue_items")
-        rows = await cursor.fetchall()
-        protected_paths = {
-            path
-            for row in rows
-            for path in (row["local_path"], row["compressed_path"])
-            if path
-        }
-        deleted = cleanup_temp_files(download_dir, protected_paths, base_dir=Path(__file__).resolve().parent)
-    finally:
-        release_instance_lock(lock_fd)
     await safe_edit_or_send(
         bot, uid, edit_id,
-        f"🧹 Удалено {deleted} временных файлов",
+        f"🧹 Удалено {result.value} временных файлов",
         Keyboard.back("admin"), is_user_action=True
     )
 
-
 async def handle_errors_clear(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Очищает ошибки."""
-    db: DatabaseManager = await get_db()
-    await db.clear_errors()
+    """Очищает ошибки через общий прикладной сервис."""
+    service = await get_application_service()
+    result = await service.clear_errors()
+    if not result.ok:
+        await send_temp_message(bot, uid, "⚠️ Не удалось очистить ошибки: backup/scan выполняется")
+        return
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, "✅ Ошибки очищены")
     await show_stats(uid, bot, edit_id)
 
-
-def _scan_progress_complete(scan_progress: dict, chat_id: Optional[int] = None) -> bool:
-    """Проверяет завершение конкретного чата; пустой/устаревший прогресс не завершает скан."""
-    if chat_id is None:
-        return False
-    chat_scan = scan_progress.get(str(chat_id), {})
-    return bool(chat_scan) and chat_scan.get('completed', False)
-
-
 async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Обновляет кэш чата."""
-    if is_backup_running():
-        await send_temp_message(bot, uid, "⚠️ Сначала остановите backup или текущее сканирование")
+    """Обновляет кэш чата через общий сервис."""
+    service = await get_application_service()
+    result = await service.start_full_scan(
+        [sys.executable, str(MAIN_SCRIPT)], PROJECT_DIR, chat_id
+    )
+    if not result.ok:
+        message = "⚠️ Сначала остановите backup или текущее сканирование" if result.code == "running" else "❌ Не удалось подготовить сканирование: ошибка базы данных"
+        await send_temp_message(bot, uid, message)
         return
-    db: DatabaseManager = await get_db()
-    await db.clear_scan_progress()
-    subprocess.Popen([sys.executable, str(MAIN_SCRIPT), "--scan-only", "--full-scan", f"--chat-id={chat_id}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR)
     await asyncio.sleep(1)
     await show_chat_manage(uid, bot, chat_id, edit_id)
 
 
 async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Обновляет кэш всех чатов."""
-    if is_backup_running():
-        await send_temp_message(bot, uid, "⚠️ Сначала остановите backup или текущее сканирование")
+    """Обновляет кэш всех чатов через общий сервис."""
+    service = await get_application_service()
+    result = await service.start_full_scan(
+        [sys.executable, str(MAIN_SCRIPT)], PROJECT_DIR
+    )
+    if not result.ok:
+        message = "⚠️ Сначала остановите backup или текущее сканирование" if result.code == "running" else "❌ Не удалось подготовить сканирование: ошибка базы данных"
+        await send_temp_message(bot, uid, message)
         return
-    db: DatabaseManager = await get_db()
-    await db.clear_scan_progress()
-    subprocess.Popen([sys.executable, str(MAIN_SCRIPT), "--scan-only", "--full-scan"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR)
     await asyncio.sleep(1)
     await show_chats(uid, bot, edit_id)
 
 async def handle_remove_chat(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Удаляет чат."""
-    if is_backup_running():
-        await send_temp_message(bot, uid, "⚠️ Сначала остановите backup")
+    """Удаляет чат через общий прикладной сервис."""
+    service = await get_application_service()
+    result = await service.delete_chat(chat_id)
+    if not result.ok:
+        message = "⚠️ Сначала остановите backup" if result.code == "running" else "⚠️ Процесс запускается. Удаление отменено"
+        await send_temp_message(bot, uid, message)
         return
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
-        await send_temp_message(bot, uid, "⚠️ Процесс запускается. Удаление отменено")
-        return
-    try:
-        db: DatabaseManager = await get_db()
-        await db.delete_chat_completely(chat_id)
-    finally:
-        release_instance_lock(lock_fd)
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, "✅ Чат полностью удалён")
     await show_chats(uid, bot, edit_id)
-
 
 async def handle_reset_errors(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Сбрасывает ошибки чата."""
@@ -1984,23 +1942,16 @@ async def handle_reset_all_stats(uid: int, bot: Any, edit_id: Optional[int] = No
 
 
 async def handle_reset_all_stats_confirm(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Подтверждает сброс статистики после повторной проверки процесса."""
-    if is_backup_running():
-        await send_temp_message(bot, uid, "⚠️ Процесс запущен. Сброс отменён")
+    """Подтверждает сброс статистики через общий прикладной сервис."""
+    service = await get_application_service()
+    result = await service.reset_all_stats()
+    if not result.ok:
+        message = "⚠️ Процесс запущен. Сброс отменён" if result.code == "running" else "⚠️ Процесс запускается. Сброс отменён"
+        await send_temp_message(bot, uid, message)
         return
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
-        await send_temp_message(bot, uid, "⚠️ Процесс запускается. Сброс отменён")
-        return
-    try:
-        db: DatabaseManager = await get_db()
-        await db.reset_all_stats()
-    finally:
-        release_instance_lock(lock_fd)
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, "✅ Вся статистика сброшена")
     await show_main(uid, bot, edit_id)
-
 
 async def handle_topic_select(uid: int, bot: Any, chat_id: int, topic_id: Optional[str] = None, action: str = 'toggle',
                               edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
@@ -2244,24 +2195,27 @@ async def handle_add_chat(uid: int, bot: Any, context: ContextTypes.DEFAULT_TYPE
     """Начинает добавление чата."""
     context.user_data['state'] = 'add_chat'
     context.user_data['current_edit_id'] = edit_id
-    await safe_edit_or_send(bot, uid, edit_id, "➕ <b>ДОБАВЛЕНИЕ ЧАТА</b>\nОтправьте ID чата (-1001234567890):", Keyboard.back("chats"), is_user_action=True)
+    await safe_edit_or_send(bot, uid, edit_id, "➕ <b>ДОБАВЛЕНИЕ ЧАТА</b>\nОтправьте ID чата или публичную ссылку https://t.me/username:", Keyboard.back("chats"), is_user_action=True)
 
 
-def _parse_chat_id_input(value: str) -> Optional[int]:
-    """Принимает ID с единственным необязательным минусом."""
-    value = value.strip()
-    if not re.fullmatch(r"-?\d+", value):
-        return None
-    try:
-        return int(value)
-    except ValueError:
-        return None
+def _visible_schedule_windows(value: Any) -> List[Dict[str, Any]]:
+    """Возвращает корректно отображаемые окна с исходными индексами в настройке."""
+    if not isinstance(value, list):
+        return []
+    visible: List[Dict[str, Any]] = []
+    for index, window in enumerate(value):
+        if not isinstance(window, dict):
+            continue
+        start = window.get('start')
+        end = window.get('end')
+        if isinstance(start, str) and isinstance(end, str):
+            visible.append({'index': index, 'start': start, 'end': end})
+    return visible
 
 
 def _parse_window_time_input(value: str) -> Optional[str]:
-    """Разбирает пользовательское время без молчаливой очистки некорректного ввода."""
-    value = value.strip()
-    match = re.fullmatch(r"(\d{1,2})(?:(:|\.)(\d{2}))?", value)
+    """Принимает время в формате 9, 9:30 или 9.30."""
+    match = re.fullmatch(r"([0-9]{1,2})(?:(:|[.])([0-9]{2}))?", value.strip())
     if match is None:
         return None
     hour = int(match.group(1))
@@ -2272,7 +2226,7 @@ def _parse_window_time_input(value: str) -> Optional[str]:
 
 
 async def handle_add_chat_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Обрабатывает ввод ID чата."""
+    """Проверяет членство Telegram-аккаунта и добавляет чат."""
     uid: int = update.effective_user.id
     if uid not in ALLOWED_USERS:
         return
@@ -2281,15 +2235,26 @@ async def handle_add_chat_input(update: Update, context: ContextTypes.DEFAULT_TY
         await _telegram_api_call(update.message.delete)
     except Exception:
         pass
-    chat_id = _parse_chat_id_input(text)
-    if chat_id is None:
-        await send_temp_message(context.bot, uid, "❌ Неверный формат. Введите ID чата (-1001234567890)")
+
+    service = await get_application_service()
+    result = await service.resolve_and_add_chat(text)
+    if not result.ok:
+        messages = {
+            "invalid_input": "❌ Введите ID чата или публичную ссылку https://t.me/username. Пригласительные ссылки не поддерживаются",
+            "running": "⚠️ Сначала дождитесь завершения backup или сканирования",
+            "busy": "⚠️ Процесс запускается. Добавление чата отменено",
+            "credentials_missing": "❌ Не настроены API_ID/API_HASH Telegram",
+            "session_missing": "❌ Не найдена существующая пользовательская Telegram-сессия",
+            "not_member": "❌ Аккаунт Telegram не состоит в этом чате",
+            "telegram_or_database_error": "❌ Не удалось проверить чат или сохранить его",
+        }
+        await send_temp_message(bot=context.bot, uid=uid, text=messages.get(result.code, "❌ Не удалось добавить чат"))
         await show_chats(uid, context.bot, context.user_data.get('current_edit_id'))
         return
+
+    chat_id = int(result.value)
     if chat_id > 0:
         await send_temp_message(context.bot, uid, "⚠️ ID чата обычно начинается с -100", 4)
-    db: DatabaseManager = await get_db()
-    await db.add_chat_id(chat_id)
     invalidate_bot_status_cache()
     context.user_data.pop('state', None)
     await send_temp_message(context.bot, uid, f"✅ Чат {chat_id} добавлен")
@@ -2358,11 +2323,14 @@ async def handle_remove_window(uid: int, bot: Any, context: ContextTypes.DEFAULT
     """Показывает список окон для удаления."""
     db: DatabaseManager = await get_db()
     status: dict = await get_cached_bot_status(db)
-    windows: List[Dict[str, str]] = status.get('windows', [])
+    windows = _visible_schedule_windows(status.get('windows', []))
     if not windows:
         await send_temp_message(bot, uid, "❌ Нет окон для удаления")
         return
-    kb: List[List[InlineKeyboardButton]] = [[Keyboard._btn(f"❌ {w['start']} – {w['end']}", f"remove_window_idx:{i}")] for i, w in enumerate(windows)]
+    kb: List[List[InlineKeyboardButton]] = [
+        [Keyboard._btn(f"❌ {w['start']} – {w['end']}", f"remove_window_idx:{w['index']}")]
+        for w in windows
+    ]
     kb.append([Keyboard._btn("◀️ Назад", "windows")])
     await safe_edit_or_send(bot, uid, edit_id, "🕐 ВЫБЕРИТЕ ОКНО ДЛЯ УДАЛЕНИЯ\n", InlineKeyboardMarkup(kb), is_user_action=True)
 
@@ -2389,7 +2357,7 @@ async def handle_toggle_auto(uid: int, bot: Any, edit_id: Optional[int] = None, 
     """Переключает автозапуск."""
     db: DatabaseManager = await get_db()
     status: dict = await get_cached_bot_status(db)
-    windows: List[Dict[str, str]] = status.get('windows', [])
+    windows = _visible_schedule_windows(status.get('windows', []))
     if not windows:
         await send_temp_message(bot, uid, "⚠️ Сначала добавьте окна работы")
         await show_windows(uid, bot, edit_id)
@@ -2528,19 +2496,22 @@ async def schedule_manager(app: Application) -> None:
                     and not _launched_this_window
                 ):
                     logger.info("🕐 Автозапуск бэкапа по расписанию")
-                    process = subprocess.Popen(
-                        [sys.executable, str(MAIN_SCRIPT)], stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR
+                    service = await get_application_service(db)
+                    result = await service.start_backup(
+                        [sys.executable, str(MAIN_SCRIPT)], PROJECT_DIR
                     )
-                    try:
-                        _launched_identity = (
-                            process.pid, psutil.Process(process.pid).create_time()
-                        )
-                    except (psutil.Error, OSError):
-                        _launched_identity = None
-                    invalidate_bot_status_cache()
-                    _launched_this_window = True
-                    _schedule_exit_time.clear()
+                    if result.ok:
+                        try:
+                            _launched_identity = (
+                                result.value, psutil.Process(result.value).create_time()
+                            )
+                        except (psutil.Error, OSError):
+                            _launched_identity = None
+                        invalidate_bot_status_cache()
+                        _launched_this_window = True
+                        _schedule_exit_time.clear()
+                    else:
+                        logger.warning("Не удалось запустить бэкап по расписанию: %s", result.code)
             else:
                 _manual_stop_suppressed = False
                 was_launched = _launched_this_window

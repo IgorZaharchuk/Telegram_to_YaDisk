@@ -4,7 +4,7 @@ Telegram MTProto Backup to Yandex Disk - ОРКЕСТРАТОР
 ВЕРСИЯ 0.19.0 — СЕССИОННЫЕ СЧЁТЧИКИ, PAUSED ПО QP_UPDATED_AT
 """
 
-__version__ = "0.19.0"
+__version__ = "0.20.0"
 
 import os
 import sys
@@ -14,7 +14,6 @@ import argparse
 import logging
 import logging.handlers
 import random
-import psutil
 import atexit
 from pathlib import Path
 from typing import Optional, Dict, List, Any, Tuple
@@ -71,37 +70,6 @@ from telegram_notifications import TelegramNotifier
 PID_FILE: str = os.getenv("TG2YA_PID_FILE", str(Path(__file__).resolve().with_name("backup.pid")))
 LOCK_FILE: str = os.getenv("TG2YA_LOCK_FILE", str(Path(__file__).resolve().with_name("backup.lock")))
 _instance_lock_fd: Optional[int] = None
-
-
-def is_process_healthy(pid: int) -> bool:
-    """Проверяет существование процесса, не используя mtime SQLite как heartbeat."""
-    try:
-        process = psutil.Process(pid)
-        if not process.is_running() or process.status() == psutil.STATUS_ZOMBIE:
-            return False
-
-        # PID мог быть повторно использован другим процессом. В таком случае
-        # PID-файл устарел, но чужой процесс трогать нельзя.
-        expected_script = Path(__file__).resolve()
-        try:
-            process_cwd = Path(process.cwd())
-            for argument in process.cmdline():
-                if Path(argument).name != "main.py":
-                    continue
-                candidate = Path(argument)
-                if not candidate.is_absolute():
-                    candidate = process_cwd / candidate
-                if candidate.resolve() == expected_script:
-                    return True
-            return False
-        except psutil.AccessDenied:
-            # При недостатке прав безопаснее считать процесс активным,
-            # чем случайно удалить его PID или послать ему сигнал.
-            return True
-    except (psutil.NoSuchProcess, ProcessLookupError):
-        return False
-    except psutil.AccessDenied:
-        return True
 
 
 def write_pid() -> None:
@@ -253,7 +221,7 @@ shutdown: ShutdownManager = ShutdownManager()
 
 def signal_handler(sig: int, frame: Any) -> None:
     """Обработчик сигналов."""
-    sig_name: str = signal.Signals(sig).name if hasattr(signal, 'Signals') else str(sig)
+    sig_name: str = signal.Signals(sig).name
     logger.info(f"🛑 Получен сигнал {sig_name}")
     asyncio.create_task(shutdown.request(f"signal_{sig_name}"))
 
@@ -464,7 +432,6 @@ def main() -> int:
     """Точка входа."""
     env_path: Path = Path(__file__).parent / '.env'
     if env_path.exists():
-        load_dotenv(env_path)
         logger.info(f"✅ Загружен .env из {env_path}")
     else:
         logger.error(f"❌ Файл .env не найден в {env_path}")

@@ -94,24 +94,6 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(finished.is_set())
         self.assertNotIn(task, _bot_state._background_tasks)
 
-    def test_scan_progress_does_not_treat_missing_or_stale_state_as_complete(self):
-        from telegram_bot import _scan_progress_complete
-
-        self.assertFalse(_scan_progress_complete({}, 123))
-        self.assertFalse(_scan_progress_complete({"123": {}}, 123))
-        self.assertFalse(_scan_progress_complete({"123": {"completed": False}}, 123))
-        self.assertTrue(_scan_progress_complete({"123": {"completed": True}}, 123))
-
-    def test_multi_chat_scan_waits_for_process_exit_not_per_chat_completion(self):
-        from telegram_bot import _scan_progress_complete
-
-        self.assertFalse(_scan_progress_complete({}, None))
-        self.assertFalse(
-            _scan_progress_complete(
-                {"123": {"completed": True}, "456": {"completed": True}}, None
-            )
-        )
-
     async def test_scan_menu_watcher_refreshes_chats_and_chat_manage(self):
         keyboard = SimpleNamespace(inline_keyboard=[])
         for menu_name in ("chats", "chat_manage"):
@@ -264,6 +246,75 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+    def test_visible_schedule_windows_filters_malformed_entries_and_preserves_indices(self):
+        from telegram_bot import _visible_schedule_windows
+
+        raw = [
+            None,
+            {"start": "09:00", "end": "10:00"},
+            "broken",
+            {"start": 11, "end": "12:00"},
+            {"start": "13:00"},
+            {"start": "14:00", "end": "15:00"},
+        ]
+        self.assertEqual(
+            _visible_schedule_windows(raw),
+            [
+                {"index": 1, "start": "09:00", "end": "10:00"},
+                {"index": 5, "start": "14:00", "end": "15:00"},
+            ],
+        )
+        self.assertEqual(_visible_schedule_windows(None), [])
+        self.assertEqual(_visible_schedule_windows({"start": "09:00", "end": "10:00"}), [])
+
+    async def test_remove_window_menu_uses_original_persisted_indices(self):
+        from telegram_bot import handle_remove_window
+
+        raw_windows = [
+            None,
+            {"start": "09:00", "end": "10:00"},
+            "broken",
+            {"start": "13:00", "end": "14:00"},
+        ]
+        captured = {}
+
+        async def capture_menu(*args, **kwargs):
+            captured["markup"] = args[4]
+
+        with (
+            patch("telegram_bot.get_db", new=AsyncMock(return_value=object())),
+            patch("telegram_bot.get_cached_bot_status", new=AsyncMock(return_value={"windows": raw_windows})),
+            patch("telegram_bot.safe_edit_or_send", new=capture_menu),
+        ):
+            await handle_remove_window(1, object(), SimpleNamespace())
+
+        buttons = captured["markup"].inline_keyboard
+        self.assertEqual(
+            [row[0].callback_data for row in buttons[:-1]],
+            ["remove_window_idx:1", "remove_window_idx:3"],
+        )
+
+    async def test_windows_menu_ignores_malformed_entries(self):
+        renderer = MenuRenderer(object(), 1)
+        raw_windows = [None, {"start": "09:00", "end": "10:00"}, "broken"]
+        with (
+            patch("telegram_bot.get_db", new=AsyncMock(return_value=object())),
+            patch("telegram_bot.get_cached_bot_status", new=AsyncMock(return_value={
+                "windows": raw_windows, "auto_enabled": False
+            })),
+        ):
+            text, markup = await renderer._render_windows()
+
+        self.assertIn("09:00 – 10:00", text)
+        self.assertNotIn("None", text)
+        callbacks = [
+            button.callback_data
+            for row in markup.inline_keyboard
+            for button in row
+        ]
+        self.assertIn("remove_window", callbacks)
+        self.assertIn("clear_windows", callbacks)
+
     def test_window_time_parser_accepts_supported_formats(self):
         from telegram_bot import _parse_window_time_input
 
@@ -279,14 +330,15 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(value=value):
                 self.assertIsNone(_parse_window_time_input(value))
 
-    def test_chat_id_parser_rejects_multiple_signs_and_malformed_values(self):
-        from telegram_bot import _parse_chat_id_input
+    def test_chat_identifier_parser_rejects_malformed_values(self):
+        from application_service import ApplicationService
 
+        normalize = ApplicationService.normalize_chat_identifier
         for value in ("--123", "---100123", "-", "12-3", "abc"):
             with self.subTest(value=value):
-                self.assertIsNone(_parse_chat_id_input(value))
-        self.assertEqual(_parse_chat_id_input("-1001234567890"), -1001234567890)
-        self.assertEqual(_parse_chat_id_input("12345"), 12345)
+                self.assertIsNone(normalize(value))
+        self.assertEqual(normalize("-1001234567890"), "-1001234567890")
+        self.assertEqual(normalize("12345"), "12345")
 
 
     def test_panel_navigation_cancels_pending_text_input(self):

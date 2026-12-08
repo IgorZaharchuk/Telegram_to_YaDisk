@@ -18,6 +18,25 @@ class ProcessControlTests(unittest.TestCase):
             process_control.release_instance_lock(first)
             self.assertFalse(process_control.is_instance_locked(lock))
 
+    def test_main_running_checks_lock_and_validated_pid(self):
+        with (
+            mock.patch.object(process_control, "is_instance_locked", return_value=True),
+            mock.patch.object(process_control, "get_owned_main_pid", return_value=None),
+        ):
+            self.assertTrue(process_control.is_main_running("backup.pid", "backup.lock", "main.py"))
+
+        with (
+            mock.patch.object(process_control, "is_instance_locked", return_value=False),
+            mock.patch.object(process_control, "get_owned_main_pid", return_value=12345),
+        ):
+            self.assertTrue(process_control.is_main_running("backup.pid", "backup.lock", "main.py"))
+
+        with (
+            mock.patch.object(process_control, "is_instance_locked", return_value=False),
+            mock.patch.object(process_control, "get_owned_main_pid", return_value=None),
+        ):
+            self.assertFalse(process_control.is_main_running("backup.pid", "backup.lock", "main.py"))
+
     def test_legacy_script_process_is_matched_by_exact_path(self):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / 'telegram_bot.py'

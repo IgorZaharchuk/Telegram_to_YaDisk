@@ -30,10 +30,10 @@ class HardeningContractTests(unittest.TestCase):
         for module_path in versioned_modules:
             with self.subTest(module=module_path):
                 source = (ROOT / module_path).read_text(encoding="utf-8")
-                self.assertIn('__version__ = "0.19.0"', source)
+                self.assertIn('__version__ = "0.20.0"', source)
 
     def test_project_python_minimum_is_consistent(self):
-        self.assertEqual(MIN_PYTHON_VERSION, (3, 10))
+        self.assertEqual(MIN_PYTHON_VERSION, (3, 14))
 
     def test_scheduler_uses_database_always_on_policy_for_empty_windows(self):
         source = (ROOT / "telegram_bot.py").read_text(encoding="utf-8")
@@ -280,13 +280,14 @@ class HardeningContractTests(unittest.TestCase):
             server.DB_PATH = str(Path(temp_dir) / "backup.db")
             server.YA_BASE_PATH = '/private-backups'
             try:
-                self.assertTrue(server._is_within_backup_disk_path('/private-backups'))
-                self.assertTrue(server._is_within_backup_disk_path('/private-backups/chat/topic'))
-                self.assertFalse(server._is_within_backup_disk_path('/private'))
-                self.assertFalse(server._is_within_backup_disk_path('/private-backups-elsewhere'))
-                self.assertFalse(server._is_within_backup_disk_path('/private-backups/../private'))
-                response = server.app.test_client().get('/backup/yadisk?path=%2Fprivate')
-                self.assertEqual(response.status_code, 400)
+                with patch.object(server, "call_db", return_value={}):
+                    self.assertTrue(server._is_within_backup_disk_path('/private-backups'))
+                    self.assertTrue(server._is_within_backup_disk_path('/private-backups/chat/topic'))
+                    self.assertFalse(server._is_within_backup_disk_path('/private'))
+                    self.assertFalse(server._is_within_backup_disk_path('/private-backups-elsewhere'))
+                    self.assertFalse(server._is_within_backup_disk_path('/private-backups/../private'))
+                    response = server.app.test_client().get('/backup/yadisk?path=%2Fprivate')
+                    self.assertEqual(response.status_code, 400)
             finally:
                 server.YA_BASE_PATH = previous_base_path
                 server.DB_PATH = previous_db_path

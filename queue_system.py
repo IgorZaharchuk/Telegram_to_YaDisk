@@ -4,14 +4,13 @@
 ВЕРСИЯ 0.19.0 — SESSION_SKIPPED/COMPRESSED/ERRORS, КЭШ COUNTS, BATCH ЛИМИТ, ВЫВОД ЛОГА
 """
 
-__version__ = "0.19.0"
+__version__ = "0.20.0"
 
 import os
 import asyncio
 import logging
 import time
 import signal
-import shutil
 import json
 from dataclasses import dataclass, field
 from typing import Optional, Dict, List, Any, Set, Callable, Tuple
@@ -322,9 +321,6 @@ class WorkerPool:
             self.target = new_target
             self._last_adjust = now
 
-    def add_processed(self, count: int = 1) -> None:
-        """Добавляет количество обработанных файлов."""
-        self._processed_count += count
 
 
 # =============================================================================
@@ -518,15 +514,6 @@ class FileProcessor:
     # -------------------------------------------------------------------------
     # ОЧИСТКА
     # -------------------------------------------------------------------------
-
-    async def cleanup_partial(self, item: QueueItem) -> None:
-        """Удаляет частично скачанный файл при отмене."""
-        try:
-            if item.local_path and os.path.exists(item.local_path):
-                os.unlink(item.local_path)
-                logger.debug(f"🗑️ Удалён частичный файл: {os.path.basename(item.local_path)}")
-        except Exception as e:
-            logger.warning(f"⚠️ Ошибка удаления частичного файла: {e}")
 
     async def cleanup(self, item: QueueItem) -> None:
         """Удаляет временные файлы после успешной загрузки."""
@@ -1197,88 +1184,30 @@ class QueueSystem:
 
     async def _get_next_atomic(self, status: FileStatus, worker_id: str,
                                pool_name: str, file_type: Optional[str] = None) -> Optional[QueueItem]:
-        """Атомарно получает и блокирует следующую задачу.
-        
-        Использует INSERT OR IGNORE для атомарного захвата без BEGIN IMMEDIATE,
-        чтобы избежать ошибки вложенных транзакций в aiosqlite.
-        """
-        async def claim(db_conn):
-            cursor = await db_conn.execute(
-                """INSERT OR IGNORE INTO queue_processing
-                       (key, worker_id, worker_type, started_at, updated_at)
-                   SELECT key, ?, ?, ?, ?
-                   FROM queue_items
-                   WHERE status = ?
-                     AND (? IS NULL OR file_type = ?)
-                     AND key NOT IN (SELECT key FROM queue_processing)
-                     AND COALESCE(
-                         (SELECT retry_at FROM queue_retry WHERE queue_retry.key = queue_items.key),
-                         0
-                     ) <= ?
-                   ORDER BY created_at
-                   LIMIT 1
-                   RETURNING key""",
-                (
-                    worker_id, pool_name, time.time(), time.time(),
-                    status.value, file_type, file_type, time.time()
-                )
-            )
-            row = await cursor.fetchone()
-            return row['key'] if row else None
-
-        # The claim and its commit share the same serialized SQLite transaction.
-        key = await self.db._with_transaction(claim)
+        """Атомарно получает и блокирует следующую задачу."""
+        key = await self.db.claim_next_queue_item(
+            status.value, worker_id, pool_name, file_type
+        )
         if not key:
             return None
 
         try:
             item = await self._load_item(key)
+            if item is None:
+                await self.db.release_queue_claim(key, worker_id)
+                return None
             if (
                 isinstance(item, QueueItem)
                 and await self.db.get_force_overwrite(item.chat_id, item.message_id)
             ):
                 item.metadata['force_overwrite'] = True
-        except asyncio.CancelledError:
+        except BaseException:
             try:
-                await self.db.remove_processing(key)
+                await self.db.release_queue_claim(key, worker_id)
             except Exception:
-                logger.exception(
-                    "Не удалось освободить блокировку задания %s после отмены",
-                    key
-                )
-            raise
-        except Exception:
-            try:
-                await self.db.remove_processing(key)
-            except Exception:
-                logger.exception(
-                    "Не удалось освободить блокировку задания %s после ошибки загрузки",
-                    key
-                )
+                logger.exception("Failed to release queue claim after item load failure")
             raise
 
-        if item is None:
-            # Do not leave a permanent processing lock if the queue row vanished.
-            await self.db.remove_processing(key)
-            return None
-
-        # Migrate legacy pending jobs before dispatching them to a stage worker.
-        # This also handles jobs recovered directly into download/compress/upload.
-        processor = getattr(self, 'processor', None)
-        if isinstance(item, QueueItem) and processor is not None:
-            try:
-                if await processor._ensure_message_scoped_paths(item):
-                    await self._update_item(
-                        item, FileStatus.PENDING_CHECK, release=True, worker_id=worker_id
-                    )
-                    return None
-            except asyncio.CancelledError:
-                await self.db.remove_processing(key)
-                raise
-            except Exception as error:
-                logger.exception("Не удалось мигрировать локальные пути задания %s", key)
-                await self._fail_item(item, f"legacy path migration: {error}", worker_id)
-                return None
         return item
 
     async def _load_item(self, key: str) -> Optional[QueueItem]:
@@ -1320,173 +1249,110 @@ class QueueSystem:
                 return {}
         return {}
 
-    async def _release_item(self, key: str) -> None:
-        """Освобождает элемент очереди."""
-        await self.db.remove_processing(key)
-
     async def _update_item(self, item: QueueItem, new_status: Optional[FileStatus] = None,
                            release: bool = True, worker_id: str = None) -> None:
-        """Обновляет статус элемента с проверкой владения."""
-        async def op(db_conn):
-            # Проверяем, что элемент всё ещё принадлежит этому воркеру
-            if worker_id and release:
-                cursor = await db_conn.execute(
-                    "SELECT worker_id FROM queue_processing WHERE key = ?", (item.key,)
-                )
-                row = await cursor.fetchone()
-                if not row or row['worker_id'] != worker_id:
-                    return  # Владелец отсутствует или изменился — не трогаем
-            if new_status:
-                item.status = new_status
-                await db_conn.execute(
-                    "UPDATE queue_items SET status = ?, attempts = ?, last_error = ?, updated_at = ? WHERE key = ?",
-                    (item.status.value, item.attempts, item.last_error, time.time(), item.key)
-                )
-            item.updated_at = time.time()
-            if release and worker_id:
-                await db_conn.execute(
-                    "DELETE FROM active_progress WHERE key = ?", (item.key,)
-                )
-                await db_conn.execute(
-                    "DELETE FROM queue_processing WHERE key = ? AND worker_id = ?",
-                    (item.key, worker_id)
-                )
-        await self.db._with_transaction(op)
+        """Обновляет статус элемента через DatabaseManager."""
+        updated = await self.db.update_queue_item(
+            item.key,
+            new_status.value if new_status else None,
+            item.attempts,
+            item.last_error,
+            release,
+            worker_id,
+        )
+        if not updated:
+            return
+        if new_status:
+            item.status = new_status
+        item.updated_at = time.time()
 
     async def _complete_item(self, item: QueueItem, worker_id: str = None) -> None:
-        """Завершает обработку элемента — только если он принадлежит этому воркеру."""
-        async def op(db_conn):
-            # Проверяем владение
-            if worker_id:
-                cursor = await db_conn.execute(
-                    "SELECT worker_id FROM queue_processing WHERE key = ?", (item.key,)
-                )
-                row = await cursor.fetchone()
-                if not row or row['worker_id'] != worker_id:
-                    logger.debug(f"🔄 Элемент {item.key} больше не принадлежит воркеру {worker_id}, пропускаем complete")
-                    return
-            await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (item.key,))
-            await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (item.key,))
-            await db_conn.execute("DELETE FROM queue_processing WHERE key = ?", (item.key,))
-            await db_conn.execute("DELETE FROM queue_items WHERE key = ?", (item.key,))
-        await self.db._with_transaction(op)
+        """Завершает обработку элемента через DatabaseManager."""
+        completed = await self.db.complete_queue_item(item.key, worker_id)
+        if not completed:
+            logger.debug(
+                "🔄 Элемент %s больше не принадлежит воркеру %s, пропускаем complete",
+                item.key, worker_id
+            )
 
     async def _fail_item(self, item: QueueItem, error: str, worker_id: str = None) -> None:
-        """Обрабатывает ошибку элемента с проверкой владения."""
-        notification: Optional[str] = None
+        """Обрабатывает ошибку через атомарную операцию DatabaseManager."""
+        retryable = item.is_retryable_error(error)
+        last_attempt_time = time.time()
+        if not retryable:
+            attempts = item.max_attempts
+            new_status = FileStatus.FAILED
+            retry_delay = None
+            failure_kind = "fatal"
+        else:
+            attempts = item.attempts + 1
+            if attempts < item.max_attempts:
+                new_status = FileStatus.PENDING_CHECK
+                retry_delay = min(5 * (2 ** (attempts - 1)), 60.0)
+                failure_kind = "retry"
+            else:
+                new_status = FileStatus.FAILED
+                retry_delay = None
+                failure_kind = "exhausted"
 
-        async def op(db_conn):
-            nonlocal notification
-            # Проверяем владение
-            if worker_id:
-                cursor = await db_conn.execute(
-                    "SELECT worker_id FROM queue_processing WHERE key = ?", (item.key,)
-                )
-                row = await cursor.fetchone()
-                if not row or row['worker_id'] != worker_id:
-                    return  # Владелец отсутствует или изменился
-            state_cursor = await db_conn.execute(
-                "SELECT state FROM files WHERE chat_id = ? AND message_id = ?",
-                (item.chat_id, item.message_id)
-            )
-            state_row = await state_cursor.fetchone()
-            if not state_row or state_row['state'] != STATE_SELECTED:
-                # A deselection during processing wins over a later stage error.
-                for table in ('queue_retry', 'active_progress', 'queue_processing', 'queue_items'):
-                    await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (item.key,))
-                return
-            await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (item.key,))
-            await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (item.key,))
-            await db_conn.execute("DELETE FROM queue_processing WHERE key = ?", (item.key,))
-            
-            # Сохраняем сжатый файл для повторных попыток
-            if item.compressed_path and os.path.exists(item.compressed_path):
-                await db_conn.execute(
-                    "UPDATE queue_items SET compressed_path = ? WHERE key = ?",
-                    (item.compressed_path, item.key)
-                )
+        compressed_path = (
+            item.compressed_path
+            if item.compressed_path and os.path.exists(item.compressed_path)
+            else None
+        )
+        outcome = await self.db.fail_queue_item(
+            key=item.key,
+            chat_id=item.chat_id,
+            message_id=item.message_id,
+            worker_id=worker_id,
+            error=error,
+            status=new_status.value,
+            attempts=attempts,
+            last_attempt_time=last_attempt_time,
+            retry_delay=retry_delay,
+            compressed_path=compressed_path,
+        )
+        if outcome in ("ignored", "deselected"):
+            return
 
-            if not item.is_retryable_error(error):
-                item.attempts = item.max_attempts
-                item.last_error = error
-                item.last_attempt_time = time.time()
-                item.status = FileStatus.FAILED
-                await db_conn.execute(
-                    """UPDATE queue_items SET status = ?, attempts = ?,
-                       last_error = ?, last_attempt_time = ?, updated_at = ? WHERE key = ?""",
-                    (
-                        item.status.value, item.attempts, item.last_error,
-                        item.last_attempt_time, time.time(), item.key
-                    )
-                )
-                await db_conn.execute(
-                    "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
-                    (STATE_ERROR, item.chat_id, item.message_id)
-                )
-                self.session_errors += 1
+        item.attempts = attempts
+        item.last_error = error
+        item.last_attempt_time = last_attempt_time
+        item.status = new_status
+
+        notification = None
+        if outcome == "failed":
+            self.session_errors += 1
+            if failure_kind == "fatal":
                 notification = (
                     f"❌ Ошибка обработки файла\n"
                     f"Файл: {item.filename}\n"
                     f"Чат ID: {item.chat_id}\n"
                     f"Причина: {error[:700]}"
                 )
-                logger.error(f"❌ {item.filename}: фатальная ошибка — {error[:200]}")
-                return
-
-            item.record_attempt(error)
-
-            if item.can_retry():
-                item.status = FileStatus.PENDING_CHECK
-                delay = item.get_retry_delay()
-                logger.warning(f"⚠️ {item.filename} ошибка {item.attempts}/{item.max_attempts}: {error[:200]}")
-                logger.info(f"   🔄 Повтор через {delay:.1f}с")
-
-                await db_conn.execute(
-                    """UPDATE queue_items SET status = ?, attempts = ?,
-                       last_error = ?, last_attempt_time = ?, updated_at = ? WHERE key = ?""",
-                    (
-                        item.status.value, item.attempts, item.last_error,
-                        item.last_attempt_time, time.time(), item.key
-                    )
-                )
-                await db_conn.execute(
-                    "INSERT OR REPLACE INTO queue_retry (key, retry_at) VALUES (?, ?)",
-                    (item.key, time.time() + delay)
-                )
+                logger.error("❌ %s: фатальная ошибка — %s", item.filename, error[:200])
             else:
-                item.status = FileStatus.FAILED
-                logger.error(
-                    f"❌ {item.filename} окончательная ошибка "
-                    f"после {item.attempts} попыток: {error[:200]}"
-                )
-                await db_conn.execute(
-                    """UPDATE queue_items SET status = ?, attempts = ?,
-                       last_error = ?, last_attempt_time = ?, updated_at = ? WHERE key = ?""",
-                    (
-                        item.status.value, item.attempts, item.last_error,
-                        item.last_attempt_time, time.time(), item.key
-                    )
-                )
-                await db_conn.execute(
-                    "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
-                    (STATE_ERROR, item.chat_id, item.message_id)
-                )
-                self.session_errors += 1
                 notification = (
                     f"❌ Ошибка обработки файла после {item.attempts} попыток\n"
                     f"Файл: {item.filename}\n"
                     f"Чат ID: {item.chat_id}\n"
                     f"Причина: {error[:700]}"
                 )
+                logger.error(
+                    "❌ %s: окончательная ошибка после %s попыток: %s",
+                    item.filename, item.attempts, error[:200]
+                )
+        else:
+            logger.warning(
+                "⚠️ %s ошибка %s/%s: %s",
+                item.filename, item.attempts, item.max_attempts, error[:200]
+            )
+            logger.info("   🔄 Повтор через %.1fс", retry_delay)
 
-        await self.db._with_transaction(op)
         if notification:
             notifier = getattr(self, "notifier", None)
             if notifier is not None:
                 await notifier.send(notification)
-
-        # Повторные попытки запускаются воркерами по queue_retry.retry_at.
-        # Это сохраняет расписание в БД и переживает перезапуск процесса.
 
     # =========================================================================
     # ОДНОРАЗОВЫЕ ВОРКЕРЫ (5 ТИПОВ)
@@ -1518,21 +1384,7 @@ class QueueSystem:
 
     async def _release_cancelled_claim(self, item: QueueItem, worker_id: str) -> None:
         """Atomically release a cancelled worker's claim and progress, if still owned."""
-        async def op(db_conn):
-            cursor = await db_conn.execute(
-                "SELECT worker_id FROM queue_processing WHERE key = ?", (item.key,)
-            )
-            row = await cursor.fetchone()
-            if not row or row['worker_id'] != worker_id:
-                return
-            await db_conn.execute(
-                "DELETE FROM active_progress WHERE key = ?", (item.key,)
-            )
-            await db_conn.execute(
-                "DELETE FROM queue_processing WHERE key = ? AND worker_id = ?",
-                (item.key, worker_id)
-            )
-        await self.db._with_transaction(op)
+        await self.db.release_queue_claim(item.key, worker_id)
 
     async def _run_claimed(
         self, item: QueueItem, worker_id: str, operation
@@ -1624,106 +1476,29 @@ class QueueSystem:
     # =========================================================================
 
     async def _recover_from_crash(self) -> None:
-        """Атомарно восстанавливает зависшие задачи после аварийного завершения."""
+        """Атомарно восстанавливает зависшие задачи через DatabaseManager."""
         logger.info("🔍 Восстановление после краша...")
-
-        async def recover(db_conn):
-            cursor = await db_conn.execute(
-                """SELECT qi.key, qi.chat_id, qi.message_id, qi.filename,
-                          qi.status, qi.attempts, qi.max_attempts,
-                          f.state AS file_state
-                   FROM queue_items qi
-                   JOIN queue_processing qp ON qi.key = qp.key
-                   LEFT JOIN files f
-                     ON f.chat_id = qi.chat_id AND f.message_id = qi.message_id
-                   WHERE qp.updated_at < ?""",
-                (time.time() - STUCK_TASK_TIMEOUT,)
+        result = await self.db.recover_stuck_queue_items(
+            time.time() - STUCK_TASK_TIMEOUT
+        )
+        for filename, old_status, rollback_status in result['recovered']:
+            logger.info(
+                "🔄 [%s] Восстановлен: %s → %s",
+                filename, old_status, rollback_status
             )
-            stuck_rows = await cursor.fetchall()
-            stuck_count = 0
-
-            for row in stuck_rows:
-                attempts = row['attempts'] or 0
-                max_attempts = row['max_attempts'] if row['max_attempts'] else 3
-
-                await db_conn.execute(
-                    "DELETE FROM queue_processing WHERE key = ?", (row['key'],)
-                )
-                await db_conn.execute(
-                    "DELETE FROM active_progress WHERE key = ?", (row['key'],)
-                )
-                await db_conn.execute(
-                    "DELETE FROM queue_retry WHERE key = ?", (row['key'],)
-                )
-
-                # A deselection (or file deletion) must survive a process crash.
-                # Do not resurrect its queue item or turn it into STATE_ERROR.
-                if row['file_state'] != STATE_SELECTED:
-                    await db_conn.execute(
-                        "DELETE FROM queue_items WHERE key = ?", (row['key'],)
-                    )
-                    continue
-
-                if attempts >= max_attempts:
-                    await db_conn.execute(
-                        """UPDATE queue_items
-                           SET status = ?, attempts = ?, last_error = ?, updated_at = ?
-                           WHERE key = ?""",
-                        (
-                            STATUS_FAILED, attempts, "Recovery: max attempts exceeded",
-                            time.time(), row['key']
-                        )
-                    )
-                    await db_conn.execute(
-                        "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
-                        (STATE_ERROR, row['chat_id'], row['message_id'])
-                    )
-                else:
-                    rollback_status = self._get_rollback_status(row['status'])
-                    await db_conn.execute(
-                        """UPDATE queue_items
-                           SET status = ?, attempts = ?, last_error = ?, updated_at = ?
-                           WHERE key = ?""",
-                        (
-                            rollback_status, attempts,
-                            f"Recovered from {row['status']} after crash",
-                            time.time(), row['key']
-                        )
-                    )
-                    logger.info(
-                        f"🔄 [{row['filename']}] Восстановлен: "
-                        f"{row['status']} → {rollback_status}"
-                    )
-                    stuck_count += 1
-
-            cursor = await db_conn.execute(
-                "DELETE FROM queue_processing WHERE key NOT IN (SELECT key FROM queue_items)"
+        if result['stuck_count']:
+            logger.info("   🔄 Откачено %s зависших задач", result['stuck_count'])
+        if result['orphan_processing']:
+            logger.info(
+                "   🗑️ Удалено %s осиротевших processing записей",
+                result['orphan_processing']
             )
-            orphan_processing = cursor.rowcount
-            cursor = await db_conn.execute(
-                "DELETE FROM active_progress WHERE key NOT IN (SELECT key FROM queue_items)"
+        if result['orphan_progress']:
+            logger.info(
+                "   🗑️ Удалено %s осиротевших progress записей",
+                result['orphan_progress']
             )
-            orphan_progress = cursor.rowcount
-            return stuck_count, orphan_processing, orphan_progress
-
-        stuck_count, orphan_processing, orphan_progress = await self.db._with_transaction(recover)
-        if stuck_count:
-            logger.info(f"   🔄 Откачено {stuck_count} зависших задач")
-        if orphan_processing:
-            logger.info(f"   🗑️ Удалено {orphan_processing} осиротевших processing записей")
-        if orphan_progress:
-            logger.info(f"   🗑️ Удалено {orphan_progress} осиротевших progress записей")
         logger.info("✅ Восстановление завершено")
-
-    @staticmethod
-    def _get_rollback_status(current_status: str) -> str:
-        """Определяет статус для отката."""
-        rollback_map = {
-            STATUS_PENDING_UPLOAD: STATUS_PENDING_COMPRESS,
-            STATUS_PENDING_COMPRESS: STATUS_PENDING_DOWNLOAD,
-            STATUS_PENDING_DOWNLOAD: STATUS_PENDING_CHECK,
-        }
-        return rollback_map.get(current_status, STATUS_PENDING_CHECK)
 
     # =========================================================================
     # ЗАПУСК / ОСТАНОВКА
@@ -2249,29 +2024,14 @@ class QueueSystem:
         return total_found
 
     async def _mark_new_files_as_selected(self, chat_ids: List[int]) -> None:
-        """Атомарно переводит новые файлы в выбранных темах в статус SELECTED."""
+        """Переводит новые файлы выбранных тем в SELECTED через DatabaseManager."""
         logger.info("📌 Перевод новых файлов в выбранных темах в статус SELECTED...")
-
-        async def op(db_conn):
-            for chat_id in chat_ids:
-                cursor = await db_conn.execute(
-                    "SELECT topic_id, topic_name FROM topics "
-                    "WHERE chat_id = ? AND is_selected = 1",
-                    (chat_id,)
-                )
-                for topic in await cursor.fetchall():
-                    updated = await db_conn.execute(
-                        """UPDATE files SET state = ?
-                           WHERE chat_id = ? AND topic_id = ? AND state = ?""",
-                        (STATE_SELECTED, chat_id, topic['topic_id'], STATE_NEW)
-                    )
-                    if updated.rowcount > 0:
-                        logger.info(
-                            f"   ✅ Тема '{topic['topic_name']}': "
-                            f"{updated.rowcount} новых файлов выбрано"
-                        )
-
-        await self.db._with_transaction(op)
+        updated_topics = await self.db.select_new_files_in_selected_topics(chat_ids)
+        for _chat_id, topic_name, count in updated_topics:
+            logger.info(
+                "   ✅ Тема '%s': %s новых файлов выбрано",
+                topic_name, count
+            )
 
     async def process_selected_files(self) -> int:
         """Главный метод обработки выбранных файлов."""

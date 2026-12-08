@@ -4,7 +4,7 @@
 ВЕРСИЯ 0.19.0 — САНИТИЗАЦИЯ ПУТЕЙ ЯНДЕКС.ДИСКА
 """
 
-__version__ = "0.19.0"
+__version__ = "0.20.0"
 
 import os
 import asyncio
@@ -38,6 +38,10 @@ class RateLimiter:
         self._limiter: AsyncLimiter = AsyncLimiter(max_calls, period)
         self.stats: Dict[str, float] = {'total_waited': 0.0, 'max_wait': 0.0, 'wait_count': 0}
 
+    def get_stats(self) -> dict:
+        """Возвращает копию статистики ограничителя."""
+        return self.stats.copy()
+
     async def acquire(self) -> float:
         """Захватывает слот для запроса."""
         start: float = time.monotonic()
@@ -49,9 +53,6 @@ class RateLimiter:
             self.stats['max_wait'] = max(self.stats['max_wait'], wait_time)
         return wait_time
 
-    def get_stats(self) -> dict:
-        """Возвращает статистику ограничителя."""
-        return self.stats.copy()
 
 
 @dataclass
