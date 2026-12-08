@@ -45,7 +45,7 @@ from aiolimiter import AsyncLimiter
 from dotenv import load_dotenv
 
 from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
-from file_cleanup import cleanup_temp_files
+from application_service import ApplicationService
 from telegram_notifications import (
     REPORT_CHAT_STATE_KEY,
     parse_report_chat_input,
@@ -143,6 +143,16 @@ TYPE_NAMES: Dict[str, str] = {'all': 'Все', 'photo': 'Фото', 'video': 'В
 STATUS_NAMES: Dict[str, str] = {'all': 'Все', 'uploaded': 'Скачано', 'unuploaded': 'Не скачано', 'new': 'Новые', 'skipped': 'Пропущено', 'error': 'Ошибки'}
 
 BOT_STATUS_CACHE_TTL: float = 4.0
+
+
+async def get_application_service(db: DatabaseManager | None = None) -> ApplicationService:
+    """Build the shared service around this bot process's DatabaseManager."""
+    return ApplicationService(
+        db or await get_db(),
+        LOCK_FILE,
+        is_backup_running,
+        download_base_dir=PROJECT_DIR,
+    )
 
 
 async def get_cached_bot_status(db: DatabaseManager) -> dict:
@@ -1833,51 +1843,40 @@ async def handle_force_kill_confirm(uid: int, bot: Any, edit_id: Optional[int] =
 
 
 async def handle_clear_queue(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Очищает очередь."""
-    if is_backup_running():
-        await send_temp_message(bot, uid, "⚠️ Сначала остановите backup")
+    """Очищает очередь через общий прикладной сервис."""
+    service = await get_application_service()
+    result = await service.clear_queue()
+    if not result.ok:
+        message = "⚠️ Сначала остановите backup" if result.code == "running" else "⚠️ Процесс запускается. Очистка отменена"
+        await send_temp_message(bot, uid, message)
         return
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
-        await send_temp_message(bot, uid, "⚠️ Процесс запускается. Очистка отменена")
-        return
-    try:
-        db: DatabaseManager = await get_db()
-        await db.clear_queue()
-    finally:
-        release_instance_lock(lock_fd)
     invalidate_bot_status_cache()
     await safe_edit_or_send(bot, uid, edit_id, "✅ Очередь очищена", Keyboard.back("admin"), is_user_action=True)
 
-
 async def handle_cleanup_temp(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Очищает временные файлы, не используемые заданиями очереди."""
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
-        await send_temp_message(bot, uid, "⚠️ Очистка доступна только при остановленном backup/scan")
+    """Очищает временные файлы с защитой путей активной очереди."""
+    service = await get_application_service()
+    result = await service.cleanup_temporary_files()
+    if not result.ok:
+        message = "⚠️ Очистка доступна только при остановленном backup/scan" if result.code in {"busy", "running"} else "⚠️ Не удалось проверить очередь; очистка отменена"
+        await send_temp_message(bot, uid, message)
         return
-    try:
-        db: DatabaseManager = await get_db()
-        download_dir: str = await db.get_download_dir()
-        protected_paths = set(await db.get_queue_protected_paths())
-        deleted = cleanup_temp_files(download_dir, protected_paths, base_dir=Path(__file__).resolve().parent)
-    finally:
-        release_instance_lock(lock_fd)
     await safe_edit_or_send(
         bot, uid, edit_id,
-        f"🧹 Удалено {deleted} временных файлов",
+        f"🧹 Удалено {result.value} временных файлов",
         Keyboard.back("admin"), is_user_action=True
     )
 
-
 async def handle_errors_clear(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Очищает ошибки."""
-    db: DatabaseManager = await get_db()
-    await db.clear_errors()
+    """Очищает ошибки через общий прикладной сервис."""
+    service = await get_application_service()
+    result = await service.clear_errors()
+    if not result.ok:
+        await send_temp_message(bot, uid, "⚠️ Не удалось очистить ошибки: backup/scan выполняется")
+        return
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, "✅ Ошибки очищены")
     await show_stats(uid, bot, edit_id)
-
 
 def _scan_progress_complete(scan_progress: dict, chat_id: Optional[int] = None) -> bool:
     """Проверяет завершение конкретного чата; пустой/устаревший прогресс не завершает скан."""
@@ -1911,23 +1910,16 @@ async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = 
     await show_chats(uid, bot, edit_id)
 
 async def handle_remove_chat(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Удаляет чат."""
-    if is_backup_running():
-        await send_temp_message(bot, uid, "⚠️ Сначала остановите backup")
+    """Удаляет чат через общий прикладной сервис."""
+    service = await get_application_service()
+    result = await service.delete_chat(chat_id)
+    if not result.ok:
+        message = "⚠️ Сначала остановите backup" if result.code == "running" else "⚠️ Процесс запускается. Удаление отменено"
+        await send_temp_message(bot, uid, message)
         return
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
-        await send_temp_message(bot, uid, "⚠️ Процесс запускается. Удаление отменено")
-        return
-    try:
-        db: DatabaseManager = await get_db()
-        await db.delete_chat_completely(chat_id)
-    finally:
-        release_instance_lock(lock_fd)
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, "✅ Чат полностью удалён")
     await show_chats(uid, bot, edit_id)
-
 
 async def handle_reset_errors(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Сбрасывает ошибки чата."""
@@ -1955,23 +1947,16 @@ async def handle_reset_all_stats(uid: int, bot: Any, edit_id: Optional[int] = No
 
 
 async def handle_reset_all_stats_confirm(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Подтверждает сброс статистики после повторной проверки процесса."""
-    if is_backup_running():
-        await send_temp_message(bot, uid, "⚠️ Процесс запущен. Сброс отменён")
+    """Подтверждает сброс статистики через общий прикладной сервис."""
+    service = await get_application_service()
+    result = await service.reset_all_stats()
+    if not result.ok:
+        message = "⚠️ Процесс запущен. Сброс отменён" if result.code == "running" else "⚠️ Процесс запускается. Сброс отменён"
+        await send_temp_message(bot, uid, message)
         return
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
-        await send_temp_message(bot, uid, "⚠️ Процесс запускается. Сброс отменён")
-        return
-    try:
-        db: DatabaseManager = await get_db()
-        await db.reset_all_stats()
-    finally:
-        release_instance_lock(lock_fd)
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, "✅ Вся статистика сброшена")
     await show_main(uid, bot, edit_id)
-
 
 async def handle_topic_select(uid: int, bot: Any, chat_id: int, topic_id: Optional[str] = None, action: str = 'toggle',
                               edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
