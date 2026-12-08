@@ -7,13 +7,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import asyncio
 import os
 import re
+import signal
 from urllib.parse import urlsplit
 from typing import Any, Callable
 
 from file_cleanup import cleanup_temp_files
-from process_control import acquire_instance_lock, release_instance_lock
+from process_control import (
+    acquire_instance_lock,
+    get_owned_main_identity,
+    release_instance_lock,
+    signal_owned_main,
+)
 
 
 @dataclass(frozen=True)
@@ -144,6 +151,46 @@ class ApplicationService:
                 pass
             finally:
                 release_instance_lock(lock_fd)
+
+    def request_stop_backup(
+        self, pid_file: str | Path, script: str | Path
+    ) -> OperationResult:
+        """Send SIGTERM only to the validated main.py process."""
+        identity = get_owned_main_identity(pid_file, str(script))
+        if identity is None or not signal_owned_main(
+            pid_file, str(script), signal.SIGTERM, expected_identity=identity
+        ):
+            return OperationResult(False, "not_running")
+        return OperationResult(True, "term_sent", identity)
+
+    async def finish_force_stop(
+        self,
+        pid_file: str | Path,
+        script: str | Path,
+        identity: tuple[int, float],
+        grace_seconds: float = 3.0,
+    ) -> OperationResult:
+        """Escalate a previously requested stop without risking PID reuse."""
+        await asyncio.sleep(max(0.0, grace_seconds))
+        if signal_owned_main(
+            pid_file, str(script), signal.SIGKILL, expected_identity=identity
+        ):
+            return OperationResult(True, "killed", identity)
+        return OperationResult(True, "stopped", identity)
+
+    async def force_stop_backup(
+        self,
+        pid_file: str | Path,
+        script: str | Path,
+        grace_seconds: float = 3.0,
+    ) -> OperationResult:
+        """Request graceful shutdown, then kill only the same process if needed."""
+        requested = self.request_stop_backup(pid_file, script)
+        if not requested.ok:
+            return requested
+        return await self.finish_force_stop(
+            pid_file, script, requested.value, grace_seconds
+        )
 
     async def clear_queue(self) -> OperationResult:
         return await self._run_while_stopped(self.database.clear_queue)
