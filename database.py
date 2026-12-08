@@ -2354,7 +2354,7 @@ class DatabaseManager:
     async def is_auto_enabled(self) -> bool:
         """Проверяет актуальное состояние автозапуска."""
         value = await self._get_setting_value('auto_backup_enabled', False)
-        return value if isinstance(value, bool) else False
+        return self._is_auto_enabled(value)
 
     async def get_download_dir(self) -> str:
         """Возвращает актуальную директорию для скачивания."""
@@ -2761,8 +2761,7 @@ class DatabaseManager:
                 current = json.loads(row['value']) if row and row['value'] else False
             except (TypeError, ValueError):
                 current = False
-            if not isinstance(current, bool):
-                current = self._is_auto_enabled(current)
+            current = self._is_auto_enabled(current)
             updated = not current
             await db_conn.execute(
                 "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
