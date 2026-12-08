@@ -318,6 +318,82 @@ class ScanSnapshotDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tuple(await cursor.fetchone()), (4, 1, 1000, 200))
 
 
+class QueueRecoveryDatabaseTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.connection = await aiosqlite.connect(":memory:")
+        self.connection.row_factory = aiosqlite.Row
+        await self.connection.executescript("""
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, chat_id INTEGER, message_id INTEGER,
+                filename TEXT, status TEXT, attempts INTEGER, max_attempts INTEGER,
+                updated_at REAL
+            );
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY, updated_at REAL);
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
+            CREATE TABLE files (chat_id INTEGER, message_id INTEGER, state INTEGER);
+            CREATE TABLE topics (
+                chat_id INTEGER, topic_id INTEGER, topic_name TEXT, is_selected INTEGER
+            );
+            INSERT INTO queue_items VALUES
+                ('10:101', 10, 101, 'recover.jpg', 'pending_upload', 1, 3, 1),
+                ('10:102', 10, 102, 'failed.jpg', 'pending_download', 3, 3, 1),
+                ('10:103', 10, 103, 'deselected.jpg', 'pending_compress', 0, 3, 1);
+            INSERT INTO queue_processing VALUES
+                ('10:101', 1), ('10:102', 1), ('10:103', 1), ('10:999', 1);
+            INSERT INTO queue_retry VALUES ('10:101'), ('10:102'), ('10:103');
+            INSERT INTO active_progress VALUES ('10:101'), ('10:102'), ('10:103'), ('10:999');
+            INSERT INTO files VALUES
+                (10, 101, 1), (10, 102, 1), (10, 103, 5);
+            INSERT INTO topics VALUES
+                (10, 1, 'Selected topic', 1), (10, 2, 'Other topic', 0);
+        """)
+        await self.connection.commit()
+        self.manager = DatabaseManager.__new__(DatabaseManager)
+        self.manager._write_lock = asyncio.Lock()
+        self.manager.get_connection = AsyncMock(return_value=self.connection)
+
+    async def asyncTearDown(self):
+        await self.connection.close()
+
+    async def test_recovery_rolls_back_or_fails_or_discards_items_atomically(self):
+        result = await self.manager.recover_stuck_queue_items(10)
+        self.assertEqual(result['stuck_count'], 1)
+        self.assertEqual(result['orphan_processing'], 1)
+        self.assertEqual(result['orphan_progress'], 1)
+        self.assertEqual(
+            result['recovered'],
+            [('recover.jpg', 'pending_upload', 'pending_compress')],
+        )
+        cursor = await self.connection.execute(
+            "SELECT key, status FROM queue_items ORDER BY key"
+        )
+        self.assertEqual(
+            [(row['key'], row['status']) for row in await cursor.fetchall()],
+            [('10:101', 'pending_compress'), ('10:102', 'failed')],
+        )
+        cursor = await self.connection.execute(
+            "SELECT state FROM files WHERE chat_id=10 AND message_id=102"
+        )
+        self.assertEqual((await cursor.fetchone())[0], database.STATE_ERROR)
+
+    async def test_new_files_are_selected_only_inside_selected_topics(self):
+        await self.connection.executescript("""
+            INSERT INTO files VALUES (10, 201, 0), (10, 202, 0);
+            INSERT INTO topics VALUES (10, 3, 'New selected', 1), (10, 4, 'New unselected', 0);
+        """)
+        await self.connection.commit()
+        updated = await self.manager.select_new_files_in_selected_topics([10])
+        self.assertEqual(updated, [(10, 'New selected', 1)])
+        cursor = await self.connection.execute(
+            "SELECT message_id, state FROM files WHERE message_id IN (201, 202) ORDER BY message_id"
+        )
+        self.assertEqual(
+            [(row['message_id'], row['state']) for row in await cursor.fetchall()],
+            [(201, database.STATE_SELECTED), (202, database.STATE_NEW)],
+        )
+
+
 class FileErrorResetQueueConsistencyTests(unittest.IsolatedAsyncioTestCase):
     async def test_chat_and_topic_error_reset_remove_terminal_queue_rows(self):
         connection = await aiosqlite.connect(":memory:")
