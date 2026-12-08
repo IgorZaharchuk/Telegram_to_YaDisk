@@ -758,19 +758,20 @@ def reset_chat_errors(chat_id):
 
 @backup_bp.route('/chat/<path:chat_id>/refresh_cache', methods=['POST'])
 def refresh_cache(chat_id):
-    if is_running():
-        return redirect(url_for('backup.chat_detail', chat_id=chat_id, msg='Дождитесь завершения backup или другого сканирования'))
     chat_id = int(chat_id)
-    subprocess.Popen([PYTHON, MAIN_PY, '--scan-only', '--full-scan', f'--chat-id={chat_id}'],
-                    cwd=PROJECT_DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    result = call_application(
+        "start_full_scan", [PYTHON, MAIN_PY], PROJECT_DIR, chat_id
+    )
+    if not result.ok:
+        return redirect(url_for('backup.chat_detail', chat_id=chat_id, msg='Дождитесь завершения backup или другого сканирования'))
     return redirect(url_for('backup.chat_detail', chat_id=chat_id))
+
 
 @backup_bp.route('/refresh_all_cache', methods=['POST'])
 def refresh_all_cache():
-    if is_running():
+    result = call_application("start_full_scan", [PYTHON, MAIN_PY], PROJECT_DIR)
+    if not result.ok:
         return redirect(url_for('backup.chats', msg='Дождитесь завершения backup или другого сканирования'))
-    subprocess.Popen([PYTHON, MAIN_PY, '--scan-only', '--full-scan'],
-                    cwd=PROJECT_DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return redirect(url_for('backup.chats'))
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select', methods=['POST'])
