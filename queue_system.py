@@ -1205,7 +1205,7 @@ class QueueSystem:
             try:
                 await self.db.release_queue_claim(key, worker_id)
             except Exception:
-                logger.exception("Failed to release queue claim after worker cancellation")
+                logger.exception("Failed to release queue claim after item load failure")
             raise
 
         return item
