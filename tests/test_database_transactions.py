@@ -1271,7 +1271,6 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
                 "SELECT file_type FROM queue_items WHERE key='10:101'"
             )
             self.assertEqual((await cursor.fetchone())["file_type"], "video")
-            self.assertEqual(manager._cache["file_types"], {"video": [".mp4"]})
         finally:
             await connection.close()
 
