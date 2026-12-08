@@ -409,7 +409,6 @@ class Compressor:
         self.low_priority: bool = self.config.get('low_priority', True)
         
         self.convert_heic_enabled: bool = self.config.get('convert_heic', True)
-        self.verbose: bool = self.config.get('verbose', False)
         
         file_types: Dict[str, List[str]] = self.config.get('file_types', {})
         self.photo_extensions: Set[str] = set(file_types.get('photo', []))
