@@ -2388,6 +2388,11 @@ class DatabaseManager:
                        LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id
                        ORDER BY cs.uploaded DESC LIMIT 10"""
                 )
+                chat_all_rows = await rows(
+                    """SELECT cs.*, cn.name FROM chat_stats cs
+                       LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id
+                       ORDER BY cs.uploaded DESC"""
+                )
                 chat_overview_rows = await rows(
                     """SELECT cs.chat_id, cn.name, cs.total, cs.uploaded, cs.errors,
                               cs.compressed, cs.uploaded_bytes, cs.total_bytes
@@ -2546,7 +2551,7 @@ class DatabaseManager:
             'file_err_count': error_counts['files'] if error_counts else 0,
             'sys_err_count': error_counts['system'] if error_counts else 0,
             'chat_stats': [dict(item) for item in chat_top_rows],
-            'chat_stats_all': [dict(item) for item in chat_top_rows],
+            'chat_stats_all': [dict(item) for item in chat_all_rows],
             'chat_overview': [dict(item) for item in chat_overview_rows],
             'compressed_count': compress_stage.get('processed', 0),
             'saved_bytes': compress_stage.get('saved_bytes', 0),
