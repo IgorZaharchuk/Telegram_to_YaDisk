@@ -1638,22 +1638,36 @@ class DatabaseManager:
         return await self._with_transaction(op)
 
     async def get_all_stats(self) -> dict:
-        """Возвращает общую статистику."""
-        cursor: aiosqlite.Cursor = await self.execute("SELECT COUNT(*) as total FROM files")
-        total: int = (await cursor.fetchone())['total'] or 0
-        cursor = await self.execute("SELECT COUNT(*) FROM files WHERE state = ?", (STATE_UPLOADED,))
-        uploaded: int = (await cursor.fetchone())[0] or 0
-        cursor = await self.execute("SELECT COUNT(*) FROM files WHERE state = ?", (STATE_NEW,))
-        new_files: int = (await cursor.fetchone())[0] or 0
-        cursor = await self.execute("SELECT COUNT(*) FROM files WHERE state = ?", (STATE_ERROR,))
-        error_files: int = (await cursor.fetchone())[0] or 0
-        cursor = await self.execute("SELECT COUNT(*) FROM files WHERE state = ?", (STATE_SELECTED,))
-        selected_files: int = (await cursor.fetchone())[0] or 0
-        cursor = await self.execute("SELECT COUNT(*) FROM files WHERE state = ?", (STATE_SKIPPED,))
-        skipped_files: int = (await cursor.fetchone())[0] or 0
-        cursor = await self.execute("SELECT COUNT(*) FROM files WHERE state = ?", (STATE_UNLOADED,))
-        unloaded_files: int = (await cursor.fetchone())[0] or 0
-        return {'total_files': total, 'uploaded': uploaded, 'new_files': new_files, 'error_files': error_files, 'selected_files': selected_files, 'skipped_files': skipped_files, 'unloaded_files': unloaded_files, 'pending': total - uploaded - skipped_files - error_files}
+        """Возвращает согласованную общую статистику одним запросом."""
+        cursor = await self.execute(
+            """SELECT COUNT(*) AS total,
+                      SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) AS uploaded,
+                      SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) AS new_files,
+                      SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) AS error_files,
+                      SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) AS selected_files,
+                      SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) AS skipped_files,
+                      SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) AS unloaded_files
+               FROM files""",
+            (
+                STATE_UPLOADED, STATE_NEW, STATE_ERROR, STATE_SELECTED,
+                STATE_SKIPPED, STATE_UNLOADED,
+            )
+        )
+        row = await cursor.fetchone()
+        total = row["total"] or 0
+        uploaded = row["uploaded"] or 0
+        skipped_files = row["skipped_files"] or 0
+        error_files = row["error_files"] or 0
+        return {
+            "total_files": total,
+            "uploaded": uploaded,
+            "new_files": row["new_files"] or 0,
+            "error_files": error_files,
+            "selected_files": row["selected_files"] or 0,
+            "skipped_files": skipped_files,
+            "unloaded_files": row["unloaded_files"] or 0,
+            "pending": total - uploaded - skipped_files - error_files,
+        }
     
     async def get_topic_name(self, chat_id: int, topic_id: int) -> str:
         """Возвращает имя темы."""
