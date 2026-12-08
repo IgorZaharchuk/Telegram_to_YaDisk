@@ -490,6 +490,24 @@ class FileErrorResetQueueConsistencyTests(unittest.IsolatedAsyncioTestCase):
             await connection.close()
 
 
+class MainProcessStatusTests(unittest.TestCase):
+    def test_status_uses_configured_json_pid_record(self):
+        with patch.dict("os.environ", {"TG2YA_PID_FILE": "/tmp/tg2ya-test.pid"}):
+            with patch(
+                "process_control.get_owned_main_pid", return_value=12345
+            ) as get_owned:
+                self.assertTrue(database._is_main_process_alive())
+        args = get_owned.call_args.args
+        self.assertEqual(args[0], "/tmp/tg2ya-test.pid")
+        self.assertEqual(Path(args[1]).name, "main.py")
+
+    def test_status_reports_missing_or_unowned_process(self):
+        with patch(
+            "process_control.get_owned_main_pid", return_value=None
+        ):
+            self.assertFalse(database._is_main_process_alive())
+
+
 class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
     async def test_unuploaded_excludes_uploaded_but_all_includes_every_file(self):
         connection = await aiosqlite.connect(":memory:")
