@@ -1199,20 +1199,6 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(windows, [{"start": "10:00", "end": "18:00"}])
         self.assertEqual(manager._cache["windows"], windows)
 
-    async def test_generate_bot_status_delegates_to_shared_snapshot(self):
-        expected = {
-            "chat_ids": [101, 202],
-            "windows": [{"start": "10:00", "end": "18:00"}],
-            "auto_enabled": True,
-        }
-        manager = object.__new__(DatabaseManager)
-        manager.generate_status_snapshot = AsyncMock(return_value=expected)
-
-        status = await manager.generate_status_snapshot()
-
-        self.assertEqual(status, expected)
-        manager.generate_status_snapshot.assert_awaited_once()
-
     async def test_concurrent_settings_mutations_do_not_overwrite_each_other(self):
         with tempfile.TemporaryDirectory() as directory:
             db_path = str(Path(directory) / "settings.db")
