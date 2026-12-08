@@ -919,6 +919,74 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         operation.assert_not_awaited()
         self.assertNotIn("COMMIT", connection.calls)
 
+    async def test_delete_chat_decrements_its_file_error_stage_counters(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, updated_at REAL);
+            CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT, updated_at REAL);
+            CREATE TABLE chat_stats (
+                chat_id INTEGER PRIMARY KEY, uploaded INTEGER, compressed INTEGER,
+                saved_bytes INTEGER, total_bytes INTEGER
+            );
+            CREATE TABLE history (
+                timestamp REAL, chat_id INTEGER, status TEXT, details TEXT,
+                size INTEGER, compressed_size INTEGER
+            );
+            CREATE TABLE file_errors (
+                timestamp REAL, chat_id INTEGER, chat_name TEXT, topic_id INTEGER,
+                topic_name TEXT, message_id INTEGER, filename TEXT, stage TEXT, error TEXT
+            );
+            CREATE TABLE stage_stats (
+                stage TEXT PRIMARY KEY, processed INTEGER DEFAULT 0,
+                skipped INTEGER DEFAULT 0, from_cache INTEGER DEFAULT 0,
+                success INTEGER DEFAULT 0, failed INTEGER DEFAULT 0,
+                saved_bytes INTEGER DEFAULT 0, updated_at REAL
+            );
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY);
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
+            CREATE TABLE queue_items (key TEXT PRIMARY KEY, chat_id INTEGER);
+            CREATE TABLE files (chat_id INTEGER);
+            CREATE TABLE topics (chat_id INTEGER);
+            CREATE TABLE chat_names (chat_id INTEGER);
+            CREATE TABLE scan_progress (chat_id INTEGER);
+            INSERT INTO settings VALUES ('chat_ids', '[10, 20]', 1);
+            INSERT INTO chat_stats VALUES (10, 0, 0, 0, 0);
+            INSERT INTO chat_names VALUES (20);
+            INSERT INTO file_errors VALUES
+                (1, 10, 'A', 1, 'T', 1, 'a', 'download', 'e1'),
+                (2, 10, 'A', 1, 'T', 2, 'b', 'download', 'e2'),
+                (3, 10, 'A', 1, 'T', 3, 'c', 'compress', 'e3'),
+                (4, 20, 'B', 1, 'T', 4, 'd', 'download', 'e4');
+            INSERT INTO stage_stats VALUES
+                ('download', 5, 0, 0, 0, 3, 0, 1),
+                ('compress', 4, 0, 0, 0, 2, 0, 1),
+                ('upload', 7, 0, 0, 5, 1, 0, 1);
+        """)
+        manager = self.make_manager(connection)
+        manager._loaded = True
+        manager._cache = {"chat_ids": [10, 20]}
+        try:
+            await manager.delete_chat_completely(10)
+            cursor = await connection.execute(
+                "SELECT stage, failed FROM stage_stats ORDER BY stage"
+            )
+            self.assertEqual(
+                [(row["stage"], row["failed"]) for row in await cursor.fetchall()],
+                [("compress", 1), ("download", 1), ("upload", 1)],
+            )
+            cursor = await connection.execute(
+                "SELECT COUNT(*) FROM file_errors WHERE chat_id=10"
+            )
+            self.assertEqual((await cursor.fetchone())[0], 0)
+            cursor = await connection.execute(
+                "SELECT value FROM settings WHERE key='chat_ids'"
+            )
+            self.assertEqual(json.loads((await cursor.fetchone())["value"]), [20])
+        finally:
+            await connection.close()
+
     async def test_reselecting_one_error_file_decrements_chat_error_count(self):
         connection = await aiosqlite.connect(":memory:")
         connection.row_factory = aiosqlite.Row
