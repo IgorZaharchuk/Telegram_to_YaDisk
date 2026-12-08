@@ -85,7 +85,7 @@ async def _invoke_application(method: str, args: tuple[Any, ...], kwargs: dict[s
     if _manager is None:
         _manager = DatabaseManager()
     from application_service import ApplicationService
-    from process_control import get_owned_main_pid, is_instance_locked
+    from process_control import is_main_running
 
     project_dir = Path(__file__).resolve().parents[1]
     lock_path = Path(os.getenv("TG2YA_LOCK_FILE", str(project_dir / "backup.lock")))
@@ -93,7 +93,7 @@ async def _invoke_application(method: str, args: tuple[Any, ...], kwargs: dict[s
     main_script = project_dir / "main.py"
 
     def process_running() -> bool:
-        return is_instance_locked(lock_path) or get_owned_main_pid(pid_path, main_script) is not None
+        return is_main_running(pid_path, lock_path, main_script)
 
     service = ApplicationService(_manager, lock_path, process_running, project_dir)
     operation = getattr(service, method, None)
