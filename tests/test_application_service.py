@@ -29,6 +29,22 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(normalize("http://t.me/Public_Channel"))
         self.assertIsNone(normalize("@Public_Channel"))
 
+    async def test_start_backup_uses_detached_worker_process(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service = self.make_service(directory, Mock())
+            with patch("application_service.subprocess.Popen") as popen:
+                popen.return_value.pid = 321
+                result = await service.start_backup(["python", "main.py"], directory)
+
+        self.assertEqual(result, OperationResult(True, "started", 321))
+        popen.assert_called_once_with(
+            ["python", "main.py"],
+            cwd=directory,
+            stdout=-3,
+            stderr=-3,
+            start_new_session=True,
+        )
+
     async def test_force_stop_sends_term_then_kill_to_same_identity(self):
         identity = (123, 456.0)
         with tempfile.TemporaryDirectory() as directory:
