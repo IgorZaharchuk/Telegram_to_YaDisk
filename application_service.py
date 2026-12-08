@@ -152,7 +152,7 @@ class ApplicationService:
             finally:
                 release_instance_lock(lock_fd)
 
-    def request_stop_backup(
+    async def request_stop_backup(
         self, pid_file: str | Path, script: str | Path
     ) -> OperationResult:
         """Send SIGTERM only to the validated main.py process."""
@@ -185,7 +185,7 @@ class ApplicationService:
         grace_seconds: float = 3.0,
     ) -> OperationResult:
         """Request graceful shutdown, then kill only the same process if needed."""
-        requested = self.request_stop_backup(pid_file, script)
+        requested = await self.request_stop_backup(pid_file, script)
         if not requested.ok:
             return requested
         return await self.finish_force_stop(
