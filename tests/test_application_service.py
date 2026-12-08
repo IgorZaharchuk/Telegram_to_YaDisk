@@ -46,6 +46,27 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
             start_new_session=True,
         )
 
+    async def test_full_scan_clears_progress_before_launch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Mock()
+            database.clear_scan_progress = AsyncMock()
+            service = self.make_service(directory, database)
+            with patch("application_service.subprocess.Popen") as popen:
+                popen.return_value.pid = 654
+                result = await service.start_full_scan(
+                    ["python", "main.py"], directory, chat_id=123
+                )
+
+        self.assertEqual(result, OperationResult(True, "started", 654))
+        database.clear_scan_progress.assert_awaited_once()
+        popen.assert_called_once_with(
+            ["python", "main.py", "--scan-only", "--full-scan", "--chat-id=123"],
+            cwd=directory,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
     async def test_force_stop_sends_term_then_kill_to_same_identity(self):
         identity = (123, 456.0)
         with tempfile.TemporaryDirectory() as directory:
