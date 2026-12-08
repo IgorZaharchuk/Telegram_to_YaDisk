@@ -1199,6 +1199,40 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(windows, [{"start": "10:00", "end": "18:00"}])
         self.assertEqual(manager._cache["windows"], windows)
 
+    async def test_queue_insertion_uses_file_types_changed_by_web_panel(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, updated_at REAL);
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, chat_id INTEGER, message_id INTEGER,
+                topic_id INTEGER, filename TEXT, remote_dir TEXT, local_path TEXT,
+                compressed_path TEXT, file_size INTEGER, file_type TEXT,
+                status TEXT, attempts INTEGER, max_attempts INTEGER,
+                last_error TEXT, last_attempt_time REAL, created_at REAL,
+                updated_at REAL, metadata TEXT, file_info TEXT
+            );
+            INSERT INTO settings VALUES ('file_types', '{"video":[".mp4"]}', 1);
+        """)
+        manager = self.make_manager(connection)
+        manager._loaded = True
+        manager._cache = {"file_types": {"photo": [".jpg"]}}
+        try:
+            self.assertTrue(await manager.add_queue_item({
+                "chat_id": 10,
+                "message_id": 101,
+                "filename": "clip.mp4",
+                "remote_dir": "/",
+                "status": database.STATUS_PENDING_CHECK,
+            }))
+            cursor = await connection.execute(
+                "SELECT file_type FROM queue_items WHERE key='10:101'"
+            )
+            self.assertEqual((await cursor.fetchone())["file_type"], "video")
+            self.assertEqual(manager._cache["file_types"], {"video": [".mp4"]})
+        finally:
+            await connection.close()
+
     async def test_concurrent_settings_mutations_do_not_overwrite_each_other(self):
         with tempfile.TemporaryDirectory() as directory:
             db_path = str(Path(directory) / "settings.db")
