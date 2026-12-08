@@ -501,6 +501,228 @@ class DatabaseManager:
                 await self._db.execute("PRAGMA wal_checkpoint(TRUNCATE);")
                 logger.debug("✅ Checkpoint выполнен")
     
+    async def _with_read_snapshot(
+        self, operation: Callable[[aiosqlite.Connection], Awaitable[Any]]
+    ) -> Any:
+        """Run related SELECTs against one SQLite read snapshot."""
+        async with self._write_lock:
+            db = await self.get_connection()
+            await db.execute("BEGIN")
+            try:
+                result = await operation(db)
+                await db.commit()
+                return result
+            except BaseException:
+                await db.rollback()
+                raise
+
+    async def get_queue_page(self, page: int = 1, per_page: int = 50) -> dict:
+        """Returns a paginated queue view and its status counts."""
+        page = max(1, int(page))
+        per_page = max(1, min(int(per_page), 500))
+        offset = (page - 1) * per_page
+
+        async def op(db):
+            cursor = await db.execute("SELECT COUNT(*) FROM queue_items")
+            total = (await cursor.fetchone())[0]
+            cursor = await db.execute(
+                """SELECT qi.*, qp.worker_type, ap.progress, ap.speed, ap.stage,
+                          cn.name AS chat_name, t.topic_name
+                   FROM queue_items qi
+                   LEFT JOIN queue_processing qp ON qi.key = qp.key
+                   LEFT JOIN active_progress ap ON qi.key = ap.key
+                   LEFT JOIN chat_names cn ON qi.chat_id = cn.chat_id
+                   LEFT JOIN topics t ON qi.chat_id = t.chat_id AND qi.topic_id = t.topic_id
+                   ORDER BY qi.created_at DESC LIMIT ? OFFSET ?""",
+                (per_page, offset)
+            )
+            items = [dict(item) for item in await cursor.fetchall()]
+            cursor = await db.execute(
+                "SELECT status, COUNT(*) AS cnt FROM queue_items GROUP BY status"
+            )
+            status_counts = {item['status']: item['cnt'] for item in await cursor.fetchall()}
+            return {'total': total, 'items': items, 'status_counts': status_counts}
+        return await self._with_read_snapshot(op)
+
+    async def get_history_page(self, page: int = 1, per_page: int = 50) -> dict:
+        """Returns a paginated history slice using the panel's existing grouping window."""
+        page = max(1, int(page))
+        per_page = max(1, min(int(per_page), 500))
+        offset = (page - 1) * per_page
+
+        async def op(db):
+            cursor = await db.execute("SELECT COUNT(*) FROM history")
+            total = (await cursor.fetchone())[0]
+            cursor = await db.execute(
+                "SELECT * FROM history ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+                (per_page * 3, offset)
+            )
+            return {'total': total, 'items': [dict(item) for item in await cursor.fetchall()]}
+        return await self._with_read_snapshot(op)
+
+    async def get_error_lists(
+        self, file_limit: int = 300, system_limit: int = 100
+    ) -> dict:
+        """Returns file and system errors from one read snapshot."""
+        async def op(db):
+            cursor = await db.execute(
+                "SELECT * FROM file_errors ORDER BY timestamp DESC LIMIT ?",
+                (max(1, min(int(file_limit), 5000)),)
+            )
+            file_errors = [dict(item) for item in await cursor.fetchall()]
+            cursor = await db.execute(
+                "SELECT * FROM system_errors ORDER BY timestamp DESC LIMIT ?",
+                (max(1, min(int(system_limit), 5000)),)
+            )
+            system_errors = [dict(item) for item in await cursor.fetchall()]
+            return {'file_errors': file_errors, 'system_errors': system_errors}
+        return await self._with_read_snapshot(op)
+
+    async def get_chats_overview(self, chat_ids: List[int]) -> List[dict]:
+        """Returns names, statistics, scan progress and topic counts for configured chats."""
+        normalized = list(dict.fromkeys(int(value) for value in chat_ids))
+        if not normalized:
+            return []
+
+        async def op(db):
+            result = []
+            for chat_id in normalized:
+                cursor = await db.execute(
+                    "SELECT name FROM chat_names WHERE chat_id = ?", (chat_id,)
+                )
+                name_row = await cursor.fetchone()
+                cursor = await db.execute(
+                    "SELECT * FROM chat_stats WHERE chat_id = ?", (chat_id,)
+                )
+                stats_row = await cursor.fetchone()
+                cursor = await db.execute(
+                    "SELECT * FROM scan_progress WHERE chat_id = ?", (chat_id,)
+                )
+                scan_row = await cursor.fetchone()
+                cursor = await db.execute(
+                    "SELECT COUNT(*) FROM topics WHERE chat_id = ?", (chat_id,)
+                )
+                topics_count = (await cursor.fetchone())[0]
+                result.append({
+                    'id': chat_id,
+                    'name': name_row['name'] if name_row and name_row['name'] else f"Chat {chat_id}",
+                    'stats': dict(stats_row) if stats_row else {},
+                    'topics_count': topics_count,
+                    'scan': dict(scan_row) if scan_row else {},
+                })
+            return result
+        return await self._with_read_snapshot(op)
+
+    async def get_chat_detail(self, chat_id: int) -> dict:
+        """Returns chat details and topic counts from one read snapshot."""
+        async def op(db):
+            cursor = await db.execute(
+                "SELECT name FROM chat_names WHERE chat_id = ?", (chat_id,)
+            )
+            name_row = await cursor.fetchone()
+            cursor = await db.execute(
+                "SELECT * FROM chat_stats WHERE chat_id = ?", (chat_id,)
+            )
+            stats_row = await cursor.fetchone()
+            cursor = await db.execute(
+                "SELECT * FROM scan_progress WHERE chat_id = ?", (chat_id,)
+            )
+            scan_row = await cursor.fetchone()
+            cursor = await db.execute(
+                """SELECT t.*,
+                          COUNT(f.message_id) AS files_count,
+                          SUM(CASE WHEN f.state = ? THEN 1 ELSE 0 END) AS uploaded_count,
+                          SUM(CASE WHEN f.state = ? THEN 1 ELSE 0 END) AS selected_count,
+                          SUM(CASE WHEN f.state = ? THEN 1 ELSE 0 END) AS error_count
+                   FROM topics t LEFT JOIN files f
+                     ON f.chat_id = t.chat_id AND f.topic_id = t.topic_id
+                   WHERE t.chat_id = ?
+                   GROUP BY t.chat_id, t.topic_id
+                   ORDER BY t.topic_name""",
+                (STATE_UPLOADED, STATE_SELECTED, STATE_ERROR, chat_id)
+            )
+            topics = [dict(item) for item in await cursor.fetchall()]
+            return {
+                'chat_id': chat_id,
+                'name': name_row['name'] if name_row and name_row['name'] else f"Chat {chat_id}",
+                'stats': dict(stats_row) if stats_row else {},
+                'scan': dict(scan_row) if scan_row else {},
+                'topics': topics,
+            }
+        return await self._with_read_snapshot(op)
+
+    async def get_topic_files_page(
+        self, chat_id: int, topic_id: int, type_filter: str = 'all',
+        status_filter: str = 'all', sort_by: str = 'date',
+        sort_order: str = 'desc', page: int = 1, per_page: int = 30
+    ) -> dict:
+        """Returns a filtered, sorted topic page and unfiltered topic statistics."""
+        page = max(1, int(page))
+        per_page = max(1, min(int(per_page), 500))
+        sort_map = {'date': 'timestamp', 'name': 'filename', 'size': 'size'}
+        sort_column = sort_map.get(sort_by, 'timestamp')
+        order = 'DESC' if sort_order == 'desc' else 'ASC'
+        state_map = {
+            'uploaded': STATE_UPLOADED, 'new': STATE_NEW,
+            'selected': STATE_SELECTED, 'error': STATE_ERROR,
+            'skipped': STATE_SKIPPED, 'unloaded': STATE_UNLOADED,
+        }
+        conditions = ["chat_id = ?", "topic_id = ?"]
+        params: List[Any] = [chat_id, topic_id]
+        if type_filter != 'all':
+            conditions.append("file_type = ?")
+            params.append(type_filter)
+        if status_filter in state_map:
+            conditions.append("state = ?")
+            params.append(state_map[status_filter])
+        elif status_filter == 'unuploaded':
+            conditions.append("state IN (?, ?, ?)")
+            params.extend((STATE_UNLOADED, STATE_NEW, STATE_ERROR))
+        where = " AND ".join(conditions)
+
+        async def op(db):
+            cursor = await db.execute(
+                f"SELECT COUNT(*) FROM files WHERE {where}", tuple(params)
+            )
+            total = (await cursor.fetchone())[0]
+            cursor = await db.execute(
+                f"SELECT * FROM files WHERE {where} ORDER BY {sort_column} {order} LIMIT ? OFFSET ?",
+                (*params, per_page, (page - 1) * per_page)
+            )
+            files = [dict(item) for item in await cursor.fetchall()]
+            cursor = await db.execute(
+                """SELECT COUNT(*) AS total,
+                          SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) AS uploaded,
+                          SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) AS selected,
+                          SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) AS error,
+                          SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) AS new,
+                          SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) AS unloaded
+                   FROM files WHERE chat_id = ? AND topic_id = ?""",
+                (STATE_UPLOADED, STATE_SELECTED, STATE_ERROR, STATE_NEW, STATE_UNLOADED,
+                 chat_id, topic_id)
+            )
+            stats_row = await cursor.fetchone()
+            cursor = await db.execute(
+                "SELECT name FROM chat_names WHERE chat_id = ?", (chat_id,)
+            )
+            name_row = await cursor.fetchone()
+            cursor = await db.execute(
+                "SELECT * FROM topics WHERE chat_id = ? AND topic_id = ?",
+                (chat_id, topic_id)
+            )
+            topic_row = await cursor.fetchone()
+            return {
+                'total': total,
+                'files': files,
+                'stats': {key: (stats_row[key] or 0) for key in
+                          ('total', 'uploaded', 'selected', 'error', 'new', 'unloaded')},
+                'chat_name': name_row['name'] if name_row and name_row['name'] else f"Chat {chat_id}",
+                'topic': dict(topic_row) if topic_row else {
+                    'topic_name': f'Topic {topic_id}', 'is_selected': False
+                },
+            }
+        return await self._with_read_snapshot(op)
+
     async def get_topics(self, chat_id: int) -> List[dict]:
         """Возвращает список тем чата."""
         cursor: aiosqlite.Cursor = await self.execute("SELECT topic_id, topic_name, is_selected FROM topics WHERE chat_id = ?", (chat_id,))
