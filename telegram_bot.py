@@ -2203,6 +2203,18 @@ async def handle_add_chat(uid: int, bot: Any, context: ContextTypes.DEFAULT_TYPE
     await safe_edit_or_send(bot, uid, edit_id, "➕ <b>ДОБАВЛЕНИЕ ЧАТА</b>\nОтправьте ID чата или публичную ссылку https://t.me/username:", Keyboard.back("chats"), is_user_action=True)
 
 
+def _parse_window_time_input(value: str) -> Optional[str]:
+    """Принимает время в формате 9, 9:30 или 9.30."""
+    match = re.fullmatch(r"(\\d{1,2})(?:(:|\\.)(\\d{2}))?", value.strip())
+    if match is None:
+        return None
+    hour = int(match.group(1))
+    minute = int(match.group(3) or 0)
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
 async def handle_add_chat_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Проверяет членство Telegram-аккаунта и добавляет чат."""
     uid: int = update.effective_user.id
