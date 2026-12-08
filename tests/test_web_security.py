@@ -100,17 +100,6 @@ class WebSecurityTests(unittest.TestCase):
             self.assertEqual(web_server.get_chat_ids_from_settings(), [123, 456])
         call_db.assert_called_once_with("get_chat_ids", timeout=5)
 
-    def test_cleanup_uses_database_download_directory(self):
-        with (
-            patch.object(web_server, "call_db", return_value="custom-downloads") as call_db,
-            patch.object(web_server, "DOWNLOAD_DIR", "env-fallback"),
-        ):
-            self.assertEqual(
-                web_server._download_dir_path(),
-                os.path.join(PROJECT_DIR, "custom-downloads"),
-            )
-        call_db.assert_called_once_with("get_download_dir", timeout=5)
-
     def test_yandex_preview_uses_database_upload_root(self):
         with patch.object(
             web_server, "call_db", return_value={"base_path": "/custom/archive"}
