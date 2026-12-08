@@ -1019,10 +1019,6 @@ def save_settings():
         for group, key in bool_fields:
             groups[group][key] = request.form.get(f'setting__{group}__{key}') == '1'
 
-        if groups['download']['min_concurrent'] > groups['download']['max_concurrent_max']:
-            raise ValueError('Мин. загрузок не может превышать верхний предел')
-        if groups['download']['max_concurrent'] > groups['download']['max_concurrent_max']:
-            raise ValueError('Макс. загрузок не может превышать верхний предел')
         if groups['telegram_client']['min_concurrent_downloads'] > groups['telegram_client']['max_concurrent_downloads_max']:
             raise ValueError('Мин. загрузок Telegram не может превышать верхний предел')
         if groups['telegram_client']['max_concurrent_downloads'] > groups['telegram_client']['max_concurrent_downloads_max']:
