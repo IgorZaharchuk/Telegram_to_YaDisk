@@ -13,6 +13,7 @@ import logging
 import time
 import re
 import signal
+import math
 from collections import Counter
 from pathlib import Path
 from typing import Optional, Dict, List, Any, Tuple, Set, Callable, Awaitable
@@ -2761,7 +2762,7 @@ class DatabaseManager:
             except (TypeError, ValueError):
                 current = False
             if not isinstance(current, bool):
-                current = str(current).lower() in ('1', 'true', 'yes', 'on')
+                current = False
             updated = not current
             await db_conn.execute(
                 "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
@@ -2816,6 +2817,18 @@ class DatabaseManager:
             raise ValueError("time is outside the 24-hour clock")
         return hour * 60 + minute
     
+    @staticmethod
+    def _status_number(value: Any, default: int | float = 0) -> int | float:
+        """Accept only finite JSON numbers, excluding booleans."""
+        if type(value) not in (int, float) or not math.isfinite(value):
+            return default
+        return value
+
+    @staticmethod
+    def _status_counter(value: Any) -> int:
+        """Return a non-negative integer counter or zero for invalid data."""
+        return value if type(value) is int and value >= 0 else 0
+
     async def get_app_state(self, key: str, default: Any = None) -> Any:
         """Возвращает состояние приложения."""
         cursor: aiosqlite.Cursor = await self.execute("SELECT value FROM app_state WHERE key = ?", (key,))
@@ -2990,7 +3003,7 @@ class DatabaseManager:
         windows = settings.get('windows')
         if not isinstance(windows, list):
             windows = []
-        auto_enabled = bool(settings.get('auto_backup_enabled', False))
+        auto_enabled = settings.get('auto_backup_enabled') is True
         active_files, downloading, compressing, uploading = [], [], [], []
         web_active = []
         for item in active_items:
@@ -3042,6 +3055,10 @@ class DatabaseManager:
         session = app_state.get('session_stats')
         if not isinstance(session, dict):
             session = {}
+        session = {
+            key: self._status_counter(session.get(key))
+            for key in ('uploaded', 'downloaded', 'compressed', 'checked', 'skipped')
+        }
         all_stats = {
             'total_files': total_files,
             'uploaded': file_counts.get(STATE_UPLOADED, 0),
@@ -3077,7 +3094,7 @@ class DatabaseManager:
         }
         return {
             'running': False, 'paused': paused,
-            'start_time': app_state.get('start_time', now),
+            'start_time': self._status_number(app_state.get('start_time'), now),
             'summary': {
                 'total_files': total_files, 'uploaded': session.get('uploaded', 0),
                 'downloaded': session.get('downloaded', 0), 'compressed': session.get('compressed', 0),
@@ -3091,7 +3108,7 @@ class DatabaseManager:
                 'uploaded_bytes': sum(item.get('uploaded_bytes', 0) for item in chat_stats.values()),
                 'pending': pending, 'pending_by_stage': pending_by_stage,
                 'queue_counts': queue_counts,
-                'selected_snapshot': app_state.get('selected_snapshot') or 0,
+                'selected_snapshot': self._status_number(app_state.get('selected_snapshot')),
                 'compress_speed': compress_speed,
             },
             'chat_stats': chat_stats, 'stage_stats': stage_stats,
