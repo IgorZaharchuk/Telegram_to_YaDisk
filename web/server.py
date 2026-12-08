@@ -80,7 +80,6 @@ YA_BASE_PATH = os.getenv("YA_DISK_PATH", "/tg_backup")
 DB_BACKUP_DIR = os.getenv("TG2YA_DB_BACKUP_DIR", os.path.join(PROJECT_DIR, "db_backups"))
 
 MAIN_PY = os.getenv("TG2YA_MAIN_PY", os.path.join(PROJECT_DIR, "main.py"))
-CHAT_RESOLVER = os.path.join(PROJECT_DIR, "resolve_chat.py")
 FILE_EMOJI = {
     'photo': '📸', 'video': '🎬', 'audio': '🎵', 'voice': '🎙️',
     'sticker': '🖼️', 'animation': '🎞️', 'video_note': '📹',
@@ -870,54 +869,19 @@ def add_chat():
     if not raw_chat:
         return redirect(url_for('backup.chats', msg='Укажите ID чата или публичную ссылку t.me'))
 
-    # Accept a numeric ID or one public t.me username URL. Invite links are
-    # intentionally rejected: this workflow must never join a chat.
-    identifier = raw_chat
-    if not re.fullmatch(r'-?\d+', raw_chat):
-        parsed = urlsplit(raw_chat)
-        if (
-            parsed.scheme != 'https'
-            or parsed.netloc.lower() not in {'t.me', 'www.t.me'}
-            or parsed.query or parsed.fragment
-        ):
-            return redirect(url_for('backup.chats', msg='Допустим ID чата или публичная ссылка https://t.me/username'))
-        parts = [part for part in parsed.path.split('/') if part]
-        if len(parts) != 1 or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{4,31}', parts[0]):
-            return redirect(url_for('backup.chats', msg='Пригласительные и некорректные ссылки не поддерживаются'))
-        identifier = parts[0]
-
-    # The resolver takes the same lifetime lock as backup/scan before opening
-    # the user session. The database write takes it again to close the race
-    # where a backup starts after Telegram verification finishes.
-    try:
-        result = subprocess.run(
-            [PYTHON, CHAT_RESOLVER, identifier],
-            cwd=PROJECT_DIR,
-            capture_output=True,
-            text=True,
-            timeout=40,
-            check=False,
-        )
-        payload = json.loads(result.stdout.strip().splitlines()[-1]) if result.stdout.strip() else {}
-    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
-        return redirect(url_for('backup.chats', msg='Не удалось проверить чат в Telegram'))
-
-    if result.returncode != 0 or not payload.get('ok'):
-        message = 'Бэкап или сканирование уже выполняется' if payload.get('error') == 'busy' else 'Аккаунт Telegram не состоит в этом чате или чат недоступен'
-        return redirect(url_for('backup.chats', msg=message))
-
-    chat_id = payload.get('chat_id')
-    if not isinstance(chat_id, int):
-        return redirect(url_for('backup.chats', msg='Telegram вернул некорректный ID чата'))
-
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
-        return redirect(url_for('backup.chats', msg='Бэкап или сканирование уже выполняется; чат не добавлен'))
-    try:
-        call_db("add_chat_id", chat_id)
-    finally:
-        release_instance_lock(lock_fd)
-    return redirect(url_for('backup.chats', msg='Чат добавлен'))
+    result = call_application("resolve_and_add_chat", raw_chat, timeout=50)
+    if not result.ok:
+        messages = {
+            "invalid_input": "Допустим ID чата или публичная ссылка https://t.me/username; пригласительные ссылки не поддерживаются",
+            "running": "Бэкап или сканирование уже выполняется",
+            "busy": "Процесс запускается; чат не добавлен",
+            "credentials_missing": "Не настроены API_ID/API_HASH Telegram",
+            "session_missing": "Не найдена существующая пользовательская Telegram-сессия",
+            "not_member": "Аккаунт Telegram не состоит в этом чате",
+            "telegram_or_database_error": "Не удалось проверить чат или сохранить его",
+        }
+        return redirect(url_for('backup.chats', msg=messages.get(result.code, 'Не удалось добавить чат')))
+    return redirect(url_for('backup.chats', msg=f'Чат {int(result.value)} добавлен'))
 
 
 @backup_bp.route("/yadisk")
