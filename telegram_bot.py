@@ -17,6 +17,7 @@ import subprocess
 import psutil
 import hashlib
 import re
+from html import escape as html_escape
 from pathlib import Path
 from typing import Optional, Dict, List, Tuple, Any, Set, Callable
 from datetime import datetime
@@ -1388,7 +1389,19 @@ class MenuRenderer:
         """Показывает отдельный адресат автоматических отчётов."""
         db: DatabaseManager = await get_db()
         chat_id = await db.get_app_state(REPORT_CHAT_STATE_KEY)
-        destination = f"<code>{chat_id}</code>" if chat_id is not None else "не задан"
+        destination = "не задан"
+        if chat_id is not None:
+            destination = f"<code>{chat_id}</code>"
+            try:
+                report_chat = await _telegram_api_call(self.bot.get_chat, int(chat_id))
+                chat_title = getattr(report_chat, "title", None)
+                if chat_title:
+                    destination = (
+                        f"<b>{html_escape(chat_title)}</b>\\n"
+                        f"<code>{chat_id}</code>"
+                    )
+            except Exception as error:
+                logger.debug("Не удалось получить название чата отчётов %s: %s", chat_id, error)
         text = (
             "📨 <b>ЧАТ ДЛЯ ОТЧЁТОВ</b>\n"
             f"Текущий адресат: {destination}\n\n"
