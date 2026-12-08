@@ -11,7 +11,7 @@ PROJECT_DIR = str(Path(__file__).resolve().parent.parent)
 if PROJECT_DIR not in sys.path:
     sys.path.insert(0, PROJECT_DIR)
 
-from process_control import acquire_instance_lock, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
+from process_control import acquire_instance_lock, get_owned_main_pid, is_instance_locked, release_instance_lock
 from yandex_uploader import PathSanitizer
 from db_backup import create_database_backup, latest_local_backup, local_backup_count
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
@@ -30,7 +30,7 @@ __version__ = "0.19.0"
 Автообновление, прогресс-бары, сессионные счётчики
 """
 
-import json, time, subprocess, signal, re, shutil
+import json, time, subprocess, re, shutil
 from datetime import datetime
 from flask import Flask, abort, render_template, request, redirect, url_for, Blueprint, jsonify
 
