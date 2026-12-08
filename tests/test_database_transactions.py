@@ -1385,3 +1385,48 @@ class QueueJsonRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["metadata"], {})
         self.assertEqual(items[0]["file_info"], {})
+
+
+class SettingsJsonValidationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_load_settings_rejects_valid_json_with_wrong_types(self):
+        class Cursor:
+            async def fetchall(self):
+                return [
+                    {"key": "paths", "value": "[]"},
+                    {"key": "download", "value": '"wrong type"'},
+                    {"key": "upload", "value": "null"},
+                    {"key": "compression", "value": "{}"},
+                    {"key": "queue", "value": "[]"},
+                    {"key": "telegram_client", "value": "{broken"},
+                    {"key": "file_types", "value": "false"},
+                    {"key": "chat_ids", "value": "{}"},
+                    {"key": "windows", "value": '"not a list"'},
+                    {"key": "auto_backup_enabled", "value": '"false"'},
+                ]
+
+        manager = object.__new__(DatabaseManager)
+        manager.execute = AsyncMock(return_value=Cursor())
+
+        await manager._load_settings()
+
+        self.assertEqual(manager._cache["paths"], DatabaseManager.DEFAULT_PATHS)
+        self.assertEqual(manager._cache["download"], DatabaseManager.DEFAULT_DOWNLOAD)
+        self.assertEqual(manager._cache["upload"], DatabaseManager.DEFAULT_UPLOAD)
+        self.assertEqual(manager._cache["queue"], DatabaseManager.DEFAULT_QUEUE)
+        self.assertEqual(manager._cache["telegram_client"], DatabaseManager.DEFAULT_TELEGRAM_CLIENT)
+        self.assertEqual(manager._cache["file_types"], DatabaseManager.DEFAULT_FILE_TYPES)
+        self.assertEqual(manager._cache["chat_ids"], [])
+        self.assertEqual(manager._cache["windows"], [])
+        self.assertIs(manager._cache["auto_backup_enabled"], False)
+
+    async def test_invalid_auto_setting_does_not_enable_scheduler(self):
+        manager = object.__new__(DatabaseManager)
+        manager._get_setting_value = AsyncMock(return_value="false")
+
+        self.assertFalse(await manager.is_auto_enabled())
+
+    async def test_download_dir_must_be_a_nonempty_string(self):
+        manager = object.__new__(DatabaseManager)
+        manager._get_setting_value = AsyncMock(return_value={"download_dir": 123})
+
+        self.assertEqual(await manager.get_download_dir(), "downloads")
