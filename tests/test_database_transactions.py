@@ -1216,6 +1216,29 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await connection.close()
 
+    async def test_get_all_stats_uses_one_consistent_aggregate_query(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE files (state INTEGER);
+            INSERT INTO files VALUES
+                (2), (2), (0), (4), (1), (1), (3), (5), (5), (5);
+        """)
+        manager = self.make_manager(connection)
+        try:
+            self.assertEqual(await manager.get_all_stats(), {
+                "total_files": 10,
+                "uploaded": 2,
+                "new_files": 1,
+                "error_files": 1,
+                "selected_files": 2,
+                "skipped_files": 1,
+                "unloaded_files": 3,
+                "pending": 6,
+            })
+        finally:
+            await connection.close()
+
     async def test_queue_insertion_uses_file_types_changed_by_web_panel(self):
         connection = await aiosqlite.connect(":memory:")
         connection.row_factory = aiosqlite.Row
