@@ -70,7 +70,7 @@ class QueueLifecycleDatabaseTests(unittest.IsolatedAsyncioTestCase):
             INSERT INTO files VALUES (10, 101, 1);
         """)
         await self.connection.commit()
-        self.manager = DatabaseManager.__new__(DatabaseManager)
+        self.manager = object.__new__(DatabaseManager)
         self.manager._write_lock = asyncio.Lock()
         self.manager.get_connection = AsyncMock(return_value=self.connection)
 
@@ -267,7 +267,7 @@ class ScanSnapshotDatabaseTests(unittest.IsolatedAsyncioTestCase):
             INSERT INTO chat_stats VALUES (10, 4, 0, 1000, 0, 1);
         """)
         await self.connection.commit()
-        self.manager = DatabaseManager.__new__(DatabaseManager)
+        self.manager = object.__new__(DatabaseManager)
         self.manager._write_lock = asyncio.Lock()
         self.manager.get_connection = AsyncMock(return_value=self.connection)
 
@@ -349,7 +349,7 @@ class QueueRecoveryDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 (10, 1, 'Selected topic', 1), (10, 2, 'Other topic', 0);
         """)
         await self.connection.commit()
-        self.manager = DatabaseManager.__new__(DatabaseManager)
+        self.manager = object.__new__(DatabaseManager)
         self.manager._write_lock = asyncio.Lock()
         self.manager.get_connection = AsyncMock(return_value=self.connection)
 
@@ -431,7 +431,7 @@ class FileErrorResetQueueConsistencyTests(unittest.IsolatedAsyncioTestCase):
             INSERT INTO chat_stats VALUES (10, 3), (20, 1);
         """)
         await connection.commit()
-        manager = DatabaseManager.__new__(DatabaseManager)
+        manager = object.__new__(DatabaseManager)
         manager._write_lock = asyncio.Lock()
         manager.get_connection = AsyncMock(return_value=connection)
         try:
@@ -545,7 +545,7 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
             INSERT INTO chat_stats VALUES (123, 1);
         """)
         await connection.commit()
-        manager = DatabaseManager.__new__(DatabaseManager)
+        manager = object.__new__(DatabaseManager)
         manager._write_lock = asyncio.Lock()
         manager.get_connection = AsyncMock(return_value=connection)
         try:
@@ -845,7 +845,7 @@ class DatabaseMigrationTests(unittest.IsolatedAsyncioTestCase):
 
 class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
     def make_manager(self, connection):
-        manager = DatabaseManager.__new__(DatabaseManager)
+        manager = object.__new__(DatabaseManager)
         manager._write_lock = asyncio.Lock()
         manager.get_connection = AsyncMock(return_value=connection)
         return manager
@@ -1118,7 +1118,7 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
             INSERT INTO files VALUES (10, 1, 101, 5);
             INSERT INTO files VALUES (10, 1, 102, 0);
         """)
-        manager = DatabaseManager.__new__(DatabaseManager)
+        manager = object.__new__(DatabaseManager)
 
         async def execute(sql, params=()):
             return await connection.execute(sql, params)
@@ -1175,7 +1175,7 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
             async def fetchone(self):
                 return {"value": json.dumps([101, 202])}
 
-        manager = DatabaseManager.__new__(DatabaseManager)
+        manager = object.__new__(DatabaseManager)
         manager._loaded = True
         manager._cache = {"chat_ids": [1, 2]}
         manager.execute = AsyncMock(return_value=Cursor())
@@ -1191,7 +1191,7 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
             async def fetchone(self):
                 return {"value": json.dumps([{"start": "10:00", "end": "18:00"}])}
 
-        manager = DatabaseManager.__new__(DatabaseManager)
+        manager = object.__new__(DatabaseManager)
         manager._loaded = True
         manager._cache = {"windows": [{"start": "01:00", "end": "02:00"}]}
         manager.execute = AsyncMock(return_value=Cursor())
