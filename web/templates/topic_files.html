@@ -24,13 +24,13 @@
     <div class="filters spread-toolbar">
         <strong></strong>
         {% for ft in ['all', 'photo', 'video', 'audio', 'document', 'archive'] %}
-        <a href="?type={{ ft }}&status={{ status_filter }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if type_filter==ft %}active{% endif %}">{{ FILE_EMOJI.get(ft, '') }}{{ TYPE_NAMES.get(ft, TYPE_NAMES['other']) }}</a>
+        <a href="?type={{ ft }}&status={{ status_filter }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if type_filter==ft %}active{% endif %}">{{ FILE_EMOJI.get(ft, '') }}{{ {'document': 'Док.', 'archive': 'Арх.'}.get(ft, TYPE_NAMES.get(ft, TYPE_NAMES['other'])) }}</a>
         {% endfor %}
     </div>
     <div class="filters spread-toolbar">
         <strong></strong>
         {% for fs in ['all', 'unuploaded', 'uploaded', 'new', 'selected', 'error'] %}
-        <a href="?type={{ type_filter }}&status={{ fs }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if status_filter==fs %}active{% endif %}">{{ STATUS_NAMES[fs] }}</a>
+        <a href="?type={{ type_filter }}&status={{ fs }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if status_filter==fs %}active{% endif %}">{{ '☑️ Выбр.' if fs == 'selected' else STATUS_NAMES[fs] }}</a>
         {% endfor %}
     </div>
     <div class="filters actions-toolbar">
@@ -47,7 +47,7 @@
             <input type="hidden" name="status" value="{{ status_filter }}">
             <input type="hidden" name="sort" value="{{ sort_by }}">
             <input type="hidden" name="order" value="{{ sort_order }}">
-            <button type="submit" class="act-btn">☑️ Незагр.</button>
+            <button type="submit" class="act-btn">☑️ Не загр.</button>
         </form>
         <form method="POST" action="{{ url_for('backup.select_all_topic_files', chat_id=chat_id, topic_id=topic_id) }}">
             <input type="hidden" name="type" value="{{ type_filter }}">
@@ -68,7 +68,7 @@
             <input type="hidden" name="status" value="{{ status_filter }}">
             <input type="hidden" name="sort" value="{{ sort_by }}">
             <input type="hidden" name="order" value="{{ sort_order }}">
-            <button type="submit" class="act-btn">🔄 Ошибки</button>
+            <button type="submit" class="act-btn">🔄 Ошиб.</button>
         </form>
     </div>
 
