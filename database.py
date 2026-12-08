@@ -2397,12 +2397,6 @@ class DatabaseManager:
             )
         await self._with_transaction(op)
     
-    async def save_settings(self) -> None:
-        """Сохраняет все настройки."""
-        await self.ensure_loaded()
-        for key, value in self._cache.items():
-            await self._save_key(key, value)
-    
     async def _get_setting_value(self, key: str, default: Any) -> Any:
         """Читает актуальное значение настройки, включая изменения из web-панели."""
         await self.ensure_loaded()
