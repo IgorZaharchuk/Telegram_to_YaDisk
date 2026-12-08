@@ -2658,8 +2658,8 @@ class DatabaseManager:
             )
             skipped = (await cursor.fetchone())[0]
             cursor = await db_conn.execute(
-                "SELECT stage, COUNT(*) AS count FROM file_errors "
-                "WHERE chat_id = ? GROUP BY stage",
+                "SELECT stage, COUNT(*) AS count FROM history "
+                "WHERE chat_id = ? AND status = 'error' GROUP BY stage",
                 (chat_id,)
             )
             failed_by_stage = {
