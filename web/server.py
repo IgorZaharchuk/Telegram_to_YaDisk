@@ -585,7 +585,7 @@ def history():
     
     return render_template('history.html',
         items=items, page=page, total_pages=total_pages,
-        fmt_size=fmt_size)
+        fmt_size=fmt_size, STATUS_NAMES=STATUS_NAMES)
 
 @backup_bp.route('/logs')
 def logs():
