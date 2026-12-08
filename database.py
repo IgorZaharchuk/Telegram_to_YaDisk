@@ -1635,23 +1635,18 @@ class DatabaseManager:
             )
         )
         row = await cursor.fetchone()
-        print("AGG_ROW_DEBUG", type(row), repr(row), getattr(row, "keys", lambda: None)(), tuple(row) if not isinstance(row, dict) else row)
-        (
-            total, uploaded, new_files, error_files,
-            selected_files, skipped_files, unloaded_files,
-        ) = tuple(row.values()) if isinstance(row, dict) else tuple(row)
-        total = total or 0
-        uploaded = uploaded or 0
-        skipped_files = skipped_files or 0
-        error_files = error_files or 0
+        total = row["total"] or 0
+        uploaded = row["uploaded"] or 0
+        skipped_files = row["skipped_files"] or 0
+        error_files = row["error_files"] or 0
         return {
             "total_files": total,
             "uploaded": uploaded,
-            "new_files": new_files or 0,
+            "new_files": row["new_files"] or 0,
             "error_files": error_files,
-            "selected_files": selected_files or 0,
+            "selected_files": row["selected_files"] or 0,
             "skipped_files": skipped_files,
-            "unloaded_files": unloaded_files or 0,
+            "unloaded_files": row["unloaded_files"] or 0,
             "pending": total - uploaded - skipped_files - error_files,
         }
     
@@ -1952,7 +1947,7 @@ class DatabaseManager:
         """Возвращает возраст последнего heartbeat активной обработки."""
         cutoff = time.time() - max(0, max_age)
         cursor = await self.execute(
-            """SELECT MAX(updated_at) AS heartbeat_at FROM (
+            """SELECT MAX(updated_at) FROM (
                    SELECT updated_at FROM queue_processing WHERE updated_at > ?
                    UNION ALL
                    SELECT updated_at FROM active_progress WHERE updated_at > ?
@@ -1960,11 +1955,7 @@ class DatabaseManager:
             (cutoff, cutoff)
         )
         row = await cursor.fetchone()
-        print("HEARTBEAT_ROW_DEBUG", type(row), repr(row), getattr(row, "keys", lambda: None)(), tuple(row) if not isinstance(row, dict) else row)
-        if row is None:
-            return 0.0
-        heartbeat_at = next(iter(row.values())) if isinstance(row, dict) else row[0]
-        return max(0.0, time.time() - heartbeat_at) if heartbeat_at else 0.0
+        return max(0.0, time.time() - row[0]) if row and row[0] else 0.0
 
     async def get_active_items(self) -> List[dict]:
         """Возвращает активные элементы очереди."""
