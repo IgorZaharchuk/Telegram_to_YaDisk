@@ -168,12 +168,15 @@ class WebSecurityTests(unittest.TestCase):
         finally:
             os.unlink(pid_path)
 
-    def test_running_check_uses_configured_lock_file(self):
-        with patch.object(web_server, "LOCK_FILE", "/tmp/custom-backup.lock"):
-            with patch.object(web_server, "is_instance_locked", return_value=True) as locked:
-                with patch.object(web_server, "get_backup_pid", return_value=None):
-                    self.assertTrue(web_server.is_running())
-        locked.assert_called_once_with("/tmp/custom-backup.lock")
+    def test_running_check_uses_configured_process_paths(self):
+        with (
+            patch.object(web_server, "LOCK_FILE", "/tmp/custom-backup.lock"),
+            patch.object(web_server, "is_main_running", return_value=True) as running,
+        ):
+            self.assertTrue(web_server.is_running())
+        running.assert_called_once_with(
+            web_server.PID_FILE, "/tmp/custom-backup.lock", web_server.MAIN_PY
+        )
 
 
     def _mock_yadisk_file_response(self, filename, upstream_content_type):
