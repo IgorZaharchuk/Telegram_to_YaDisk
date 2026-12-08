@@ -160,9 +160,9 @@ def is_backup_running() -> bool:
     """Проверяет lock процесса и его PID, не доверяя одному PID-файлу."""
     return is_instance_locked(LOCK_FILE) or get_owned_main_pid(PID_FILE, Path(__file__).with_name("main.py")) is not None
 
-def get_heartbeat_age() -> float:
-    """Возвращает возраст последнего heartbeat (кэш 2 секунды)."""
-    return _bot_state.get_heartbeat_age()
+async def get_heartbeat_age(db: DatabaseManager) -> float:
+    """Возвращает возраст последнего heartbeat через DatabaseManager."""
+    return await _bot_state.get_heartbeat_age(db)
 
 
 @dataclass
@@ -289,32 +289,17 @@ class BotState:
     _cached_age_time: float = 0
     _last_user_action: float = time.time()
     
-    def get_heartbeat_age(self) -> float:
+    async def get_heartbeat_age(self, db: DatabaseManager) -> float:
         """Возвращает возраст последнего heartbeat (кэш 2 секунды)."""
         now = time.time()
         if now - self._cached_age_time < 2.0:
             return self._cached_age
         self._cached_age_time = now
         try:
-            import sqlite3
-            conn: sqlite3.Connection = sqlite3.connect(DB_FILE)
-            cursor: sqlite3.Cursor = conn.execute(
-                "SELECT MAX(updated_at) FROM ("
-                "  SELECT updated_at FROM queue_processing WHERE started_at > ? "
-                "  UNION ALL "
-                "  SELECT updated_at FROM active_progress WHERE updated_at > ?"
-                ")",
-                (time.time() - 3600, time.time() - 3600)
-            )
-            row: Optional[tuple] = cursor.fetchone()
-            conn.close()
-            if row and row[0]:
-                self._cached_age = min(time.time() - row[0], 999)
-                return self._cached_age
+            self._cached_age = min(await db.get_heartbeat_age(), 999)
         except Exception:
-            pass
-        self._cached_age = 0
-        return 0
+            self._cached_age = 0
+        return self._cached_age
 
 
 _bot_state: BotState = BotState()
@@ -938,7 +923,7 @@ async def _format_main(db: DatabaseManager) -> str:
     """Форматирует главное меню — только сессионные данные."""
     status: dict = await get_cached_bot_status(db)
     is_running: bool = is_backup_running()
-    age: float = get_heartbeat_age() if is_running else 0
+    age: float = await get_heartbeat_age(db) if is_running else 0
 
     age_str = f" {age:.1f}s" if is_running and age > 0 else ""
     lines = [
