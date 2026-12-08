@@ -1338,13 +1338,18 @@ class DatabaseManager:
                  STATUS_COMPLETED, STATUS_FAILED, STATE_ERROR)
             )
             if terminal_ids:
+                keys = [(f"{chat_id}:{message_id}",) for message_id in terminal_ids]
                 await db.executemany(
                     "UPDATE files SET md5 = NULL, force_overwrite = 1 WHERE chat_id = ? AND message_id = ?",
                     [(chat_id, message_id) for message_id in terminal_ids]
                 )
+                for table in ("queue_processing", "active_progress"):
+                    await db.executemany(
+                        f"DELETE FROM {table} WHERE key = ?", keys
+                    )
                 await db.executemany(
                     "UPDATE queue_items SET local_path = '', compressed_path = '' WHERE key = ?",
-                    [(f"{chat_id}:{message_id}",) for message_id in terminal_ids]
+                    keys
                 )
         await self._with_transaction(op)
     
