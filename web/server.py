@@ -81,23 +81,6 @@ DB_BACKUP_DIR = os.getenv("TG2YA_DB_BACKUP_DIR", os.path.join(PROJECT_DIR, "db_b
 
 MAIN_PY = os.getenv("TG2YA_MAIN_PY", os.path.join(PROJECT_DIR, "main.py"))
 CHAT_RESOLVER = os.path.join(PROJECT_DIR, "resolve_chat.py")
-DOWNLOAD_DIR = os.getenv("TG2YA_DOWNLOAD_DIR", os.path.join(PROJECT_DIR, "downloads"))
-
-
-def _download_dir_path():
-    """Returns the download directory through DatabaseManager."""
-    try:
-        configured_dir = call_db("get_download_dir", timeout=5)
-    except Exception:
-        # Keep the environment/default path if the database is unavailable.
-        configured_dir = None
-
-    path = Path(configured_dir or DOWNLOAD_DIR or "downloads").expanduser()
-    if not path.is_absolute():
-        path = Path(PROJECT_DIR) / path
-    return str(path)
-
-
 FILE_EMOJI = {
     'photo': '📸', 'video': '🎬', 'audio': '🎵', 'voice': '🎙️',
     'sticker': '🖼️', 'animation': '🎞️', 'video_note': '📹',
