@@ -42,6 +42,9 @@ class TelegramNotifierTests(unittest.IsolatedAsyncioTestCase):
             clear=False,
         ), patch("telegram_notifications.Bot") as bot_factory:
             bot = bot_factory.return_value
+            bot.initialize = AsyncMock()
+            bot.send_message = AsyncMock()
+            bot.shutdown = AsyncMock()
             db = AsyncMock()
             db.get_app_state = AsyncMock(return_value=None)
 
