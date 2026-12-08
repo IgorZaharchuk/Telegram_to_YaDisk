@@ -1475,6 +1475,11 @@ class DatabaseManager:
                     )
                 if current in (STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED):
                     key = f"{chat_id}:{message_id}"
+                    if current == STATE_ERROR:
+                        await db.execute(
+                            "UPDATE chat_stats SET errors = MAX(0, errors - 1) WHERE chat_id = ?",
+                            (chat_id,)
+                        )
                     await db.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
                     await db.execute("DELETE FROM queue_processing WHERE key = ?", (key,))
                     await db.execute("DELETE FROM active_progress WHERE key = ?", (key,))
