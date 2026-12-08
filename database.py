@@ -1972,7 +1972,7 @@ class DatabaseManager:
         cutoff = time.time() - max(0, max_age)
         cursor = await self.execute(
             """SELECT MAX(updated_at) FROM (
-                   SELECT updated_at FROM queue_processing WHERE started_at > ?
+                   SELECT updated_at FROM queue_processing WHERE updated_at > ?
                    UNION ALL
                    SELECT updated_at FROM active_progress WHERE updated_at > ?
                )""",
