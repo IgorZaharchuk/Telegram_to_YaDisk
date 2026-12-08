@@ -1778,20 +1778,23 @@ async def handle_backup_start(uid: int, bot: Any, edit_id: Optional[int] = None,
 
 
 async def handle_backup_stop(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Останавливает процесс бэкапа."""
-    global _launched_this_window, _launched_identity, _manual_stop_suppressed
+    """Останавливает бэкап через общий сервис."""
+    global _launched_identity, _manual_stop_suppressed
     try:
-        if not signal_owned_main(PID_FILE, Path(__file__).with_name("main.py"), signal.SIGTERM):
+        service = await get_application_service()
+        result = service.request_stop_backup(PID_FILE, MAIN_SCRIPT)
+        if not result.ok:
             await send_temp_message(bot, uid, "⚠️ Не найден принадлежащий этому проекту процесс main.py")
             return
         _manual_stop_suppressed = True
-        # Preserve the one-run-per-window latch after stopping.
         _launched_identity = None
         await send_temp_message(bot, uid, "🛑 Отправлен сигнал остановки")
-        _bot_state.create_background_task(_wait_for_shutdown(uid, bot, edit_id), name=f"backup-shutdown-{uid}")
-    except Exception as e:
-        await send_temp_message(bot, uid, f"❌ Ошибка: {e}")
-
+        _bot_state.create_background_task(
+            _wait_for_shutdown(uid, bot, edit_id),
+            name=f"backup-shutdown-{uid}",
+        )
+    except Exception as error:
+        await send_temp_message(bot, uid, f"❌ Ошибка: {error}")
 
 async def _wait_for_shutdown(uid: int, bot: Any, edit_id: Optional[int] = None) -> None:
     """Ожидает завершения процесса бэкапа."""
@@ -1817,30 +1820,25 @@ async def handle_force_kill(uid: int, bot: Any, edit_id: Optional[int] = None, c
 
 
 async def handle_force_kill_confirm(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Подтверждает принудительное завершение только проверенного main.py."""
-    global _launched_this_window, _launched_identity, _manual_stop_suppressed
-    script = Path(__file__).with_name("main.py")
-    identity = get_owned_main_identity(PID_FILE, script)
-    if identity is None or not signal_owned_main(
-        PID_FILE, script, signal.SIGTERM, expected_identity=identity
-    ):
+    """Подтверждает безопасное принудительное завершение проверенного main.py."""
+    global _launched_identity, _manual_stop_suppressed
+    service = await get_application_service()
+    requested = service.request_stop_backup(PID_FILE, MAIN_SCRIPT)
+    if not requested.ok:
         await send_temp_message(bot, uid, "⚠️ Процесс main.py уже завершён или не принадлежит проекту")
         await show_main(uid, bot, edit_id)
         return
+
     _manual_stop_suppressed = True
-    # Preserve the one-run-per-window latch after stopping.
     _launched_identity = None
     await send_temp_message(bot, uid, "🛑 Отправлен SIGTERM, ожидаю завершения")
-    await asyncio.sleep(3)
-    if signal_owned_main(
-        PID_FILE, script, signal.SIGKILL, expected_identity=identity
-    ):
+    result = await service.finish_force_stop(PID_FILE, MAIN_SCRIPT, requested.value)
+    if result.code == "killed":
         await send_temp_message(bot, uid, "💀 SIGKILL отправлен проверенному процессу")
     else:
         await send_temp_message(bot, uid, "✅ Процесс завершён штатно")
     invalidate_bot_status_cache()
     await show_main(uid, bot, edit_id)
-
 
 async def handle_clear_queue(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Очищает очередь через общий прикладной сервис."""
