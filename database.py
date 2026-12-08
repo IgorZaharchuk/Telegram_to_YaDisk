@@ -2064,10 +2064,6 @@ class DatabaseManager:
         """Записывает событие добавления в очередь."""
         await self._record_event('queued', chat_id=chat_id, topic_id=topic_id, filename=filename, size=size)
     
-    async def record_uploaded(self, chat_id: int, message_id: int, filename: str, size: int, topic_id: Optional[int] = None, compressed_size: int = 0, chat_name: Optional[str] = None, topic_name: Optional[str] = None) -> None:
-        """Записывает событие успешной загрузки."""
-        await self._record_event('uploaded', chat_id=chat_id, topic_id=topic_id, message_id=message_id, filename=filename, size=size, compressed_size=compressed_size, chat_name=chat_name, topic_name=topic_name)
-    
     async def record_downloaded(self, chat_id: int, message_id: int, filename: str, size: int, topic_id: Optional[int] = None, from_cache: bool = False, chat_name: Optional[str] = None, topic_name: Optional[str] = None) -> None:
         """Записывает событие успешного скачивания."""
         await self._record_event('downloaded', chat_id=chat_id, topic_id=topic_id, message_id=message_id, filename=filename, size=size, details={'from_cache': from_cache}, chat_name=chat_name, topic_name=topic_name)
@@ -2075,21 +2071,6 @@ class DatabaseManager:
     async def record_compressed(self, chat_id: int, message_id: int, filename: str, original_size: int, compressed_size: int, compression_type: str, topic_id: Optional[int] = None, chat_name: Optional[str] = None, topic_name: Optional[str] = None) -> None:
         """Записывает событие сжатия файла."""
         await self._record_event('compressed', chat_id=chat_id, topic_id=topic_id, message_id=message_id, filename=filename, size=original_size, compressed_size=compressed_size, details={'type': compression_type}, chat_name=chat_name, topic_name=topic_name)
-    
-    async def set_remote_filename(
-        self, chat_id: int, message_id: int, remote_filename: str
-    ) -> None:
-        """Сохраняет фактическое имя файла на Яндекс.Диске."""
-        async def op(db_conn):
-            await db_conn.execute(
-                "UPDATE files SET remote_filename = ? WHERE chat_id = ? AND message_id = ?",
-                (remote_filename, chat_id, message_id)
-            )
-        await self._with_transaction(op)
-
-    async def record_skipped(self, chat_id: int, message_id: int, filename: str, size: int, reason: str = "", topic_id: Optional[int] = None, chat_name: Optional[str] = None, topic_name: Optional[str] = None) -> None:
-        """Записывает событие пропуска файла."""
-        await self._record_event('skipped', chat_id=chat_id, topic_id=topic_id, message_id=message_id, filename=filename, size=size, details={'reason': reason}, chat_name=chat_name, topic_name=topic_name)
     
     async def complete_queue_event(
         self, key: str, worker_id: str, state: int, remote_filename: str,
