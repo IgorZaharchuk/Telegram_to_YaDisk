@@ -1697,6 +1697,55 @@ class DatabaseManager:
         }
         logger.info("📁 Настройки загружены из БД")
     
+    async def get_settings_snapshot(self) -> Dict[str, Any]:
+        """Returns all persisted settings decoded from one database snapshot."""
+        cursor = await self.execute("SELECT key, value FROM settings")
+        rows = await cursor.fetchall()
+        result: Dict[str, Any] = {}
+        for row in rows:
+            try:
+                result[row['key']] = json.loads(row['value'])
+            except (TypeError, ValueError):
+                result[row['key']] = row['value']
+        return result
+
+    async def update_settings_groups(
+        self, updates: Dict[str, Dict[str, Any]]
+    ) -> Dict[str, Dict[str, Any]]:
+        """Atomically merge and save settings groups without losing concurrent fields."""
+        await self.ensure_loaded()
+        if not isinstance(updates, dict) or any(
+            not isinstance(group, str) or not isinstance(values, dict)
+            for group, values in updates.items()
+        ):
+            raise ValueError("Settings updates must be a mapping of group dictionaries")
+
+        async def op(db_conn):
+            saved: Dict[str, Dict[str, Any]] = {}
+            now = time.time()
+            for group, values in updates.items():
+                cursor = await db_conn.execute(
+                    "SELECT value FROM settings WHERE key = ?", (group,)
+                )
+                row = await cursor.fetchone()
+                try:
+                    current = json.loads(row['value']) if row and row['value'] else {}
+                except (TypeError, ValueError):
+                    current = {}
+                if not isinstance(current, dict):
+                    current = {}
+                current.update(values)
+                await db_conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                    (group, json.dumps(current, ensure_ascii=False), now)
+                )
+                saved[group] = current
+            return saved
+
+        saved = await self._with_transaction(op)
+        self._cache.update(saved)
+        return saved
+
     async def _save_key(self, key: str, value: Any) -> None:
         """Атомарно сохраняет отдельный ключ настроек."""
         async def op(db_conn):
@@ -2120,6 +2169,32 @@ class DatabaseManager:
         await self.ensure_loaded()
         self._cache['auto_backup_enabled'] = enabled
         await self._save_key('auto_backup_enabled', enabled)
+
+    async def toggle_auto_enabled(self) -> bool:
+        """Атомарно переключает автозапуск и возвращает новое состояние."""
+        await self.ensure_loaded()
+
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT value FROM settings WHERE key = 'auto_backup_enabled'"
+            )
+            row = await cursor.fetchone()
+            try:
+                current = json.loads(row['value']) if row and row['value'] else False
+            except (TypeError, ValueError):
+                current = False
+            if not isinstance(current, bool):
+                current = str(current).lower() in ('1', 'true', 'yes', 'on')
+            updated = not current
+            await db_conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                ('auto_backup_enabled', json.dumps(updated), time.time())
+            )
+            return updated
+
+        enabled = await self._with_transaction(op)
+        self._cache['auto_backup_enabled'] = enabled
+        return enabled
     
     async def should_run_now(self) -> bool:
         """Проверяет, нужно ли запускать бэкап сейчас."""
