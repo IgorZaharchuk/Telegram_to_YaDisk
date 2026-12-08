@@ -1497,16 +1497,6 @@ class QueueSystem:
             )
         logger.info("✅ Восстановление завершено")
 
-    @staticmethod
-    def _get_rollback_status(current_status: str) -> str:
-        """Определяет статус для отката."""
-        rollback_map = {
-            STATUS_PENDING_UPLOAD: STATUS_PENDING_COMPRESS,
-            STATUS_PENDING_COMPRESS: STATUS_PENDING_DOWNLOAD,
-            STATUS_PENDING_DOWNLOAD: STATUS_PENDING_CHECK,
-        }
-        return rollback_map.get(current_status, STATUS_PENDING_CHECK)
-
     # =========================================================================
     # ЗАПУСК / ОСТАНОВКА
     # =========================================================================
