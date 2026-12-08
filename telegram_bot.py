@@ -43,7 +43,7 @@ from telegram.ext import (
 from aiolimiter import AsyncLimiter
 from dotenv import load_dotenv
 
-from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, get_owned_main_pid, is_main_running, release_instance_lock, signal_owned_main
+from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, is_main_running, release_instance_lock, signal_owned_main
 from application_service import ApplicationService
 from telegram_notifications import (
     REPORT_CHAT_STATE_KEY,
