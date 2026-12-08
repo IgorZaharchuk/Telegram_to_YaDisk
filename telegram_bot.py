@@ -17,6 +17,7 @@ import subprocess
 import psutil
 import hashlib
 import re
+import secrets
 from html import escape as html_escape
 from pathlib import Path
 from typing import Optional, Dict, List, Tuple, Any, Set, Callable
@@ -2178,8 +2179,8 @@ async def handle_set_report_chat(uid: int, bot: Any, context: ContextTypes.DEFAU
         "📨 <b>ЧАТ ДЛЯ ОТЧЁТОВ</b>\n"
         "Отправьте числовой ID или ссылку Telegram Web вида "
         "https://web.telegram.org/a/#-1001234567890.\n"
-        "Для ссылки-приглашения t.me/+... выполните /setreportchat "
-        "непосредственно в нужной группе.",
+        "Для группы выполните /setreportchat в ней. Для канала отправьте "
+        "/setreportchat боту в личку и опубликуйте выданную команду в канале.",
         Keyboard.back("report_chat"), is_user_action=True
     )
 
@@ -2596,16 +2597,40 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
 
 
+REPORT_CHAT_SETUP_STATE_KEY = "telegram_report_chat_setup"
+REPORT_CHAT_SETUP_TTL = 600
+
+
 async def set_report_chat_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Sets the report destination from inside the target group."""
+    """Starts channel binding in private chat or binds a group directly."""
     user = update.effective_user
     chat = update.effective_chat
     message = update.effective_message
     if user is None or user.id not in ALLOWED_USERS or chat is None or message is None:
         return
-    if chat.type not in ("group", "supergroup"):
-        await message.reply_text("Эту команду нужно выполнить непосредственно в группе, куда отправлять отчёты.")
+
+    if chat.type == "private":
+        token = secrets.token_urlsafe(12)
+        db: DatabaseManager = await get_db()
+        await db.set_app_state(
+            REPORT_CHAT_SETUP_STATE_KEY,
+            {"token": token, "user_id": user.id, "expires_at": time.time() + REPORT_CHAT_SETUP_TTL},
+        )
+        await message.reply_text(
+            "Для привязки канала опубликуйте в нём эту команду в течение 10 минут:\n"
+            f"/setreportchat {token}\n\n"
+            "Бот должен быть администратором канала и иметь право публиковать сообщения. "
+            "После проверки связи канал станет адресатом автоматических отчётов."
+        )
         return
+
+    if chat.type not in ("group", "supergroup"):
+        await message.reply_text(
+            "Для группы выполните команду в самой группе. Для канала сначала отправьте "
+            "/setreportchat в личный диалог с ботом."
+        )
+        return
+
     try:
         await context.bot.send_message(
             chat_id=chat.id,
@@ -2624,6 +2649,49 @@ async def set_report_chat_command(update: Update, context: ContextTypes.DEFAULT_
 
     db: DatabaseManager = await get_db()
     await db.set_app_state(REPORT_CHAT_STATE_KEY, chat.id)
+
+
+async def set_report_chat_channel_command(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    """Completes a one-time, privately authorized channel binding."""
+    message = update.channel_post
+    if message is None or message.chat.type != "channel" or not message.text:
+        return
+    token = parse_report_chat_setup_token(message.text)
+    if token is None:
+        return
+
+    db: DatabaseManager = await get_db()
+    pending = await db.get_app_state(REPORT_CHAT_SETUP_STATE_KEY)
+    if not isinstance(pending, dict):
+        return
+    try:
+        pending_user_id = int(pending.get("user_id"))
+        expires_at = float(pending.get("expires_at"))
+    except (TypeError, ValueError):
+        await db.set_app_state(REPORT_CHAT_SETUP_STATE_KEY, None)
+        return
+    if pending_user_id not in ALLOWED_USERS or expires_at <= time.time():
+        await db.set_app_state(REPORT_CHAT_SETUP_STATE_KEY, None)
+        return
+    if not secrets.compare_digest(str(pending.get("token", "")), token):
+        return
+
+    try:
+        await context.bot.send_message(
+            chat_id=message.chat_id,
+            text=(
+                "✅ Проверка связи: этот канал выбран для автоматических отчётов. "
+                "Уведомления о сканировании, завершении очереди и ошибках будут приходить сюда."
+            ),
+        )
+    except Exception:
+        logger.exception("Failed to verify Telegram report channel %s", message.chat_id)
+        return
+
+    await db.set_app_state(REPORT_CHAT_STATE_KEY, message.chat_id)
+    await db.set_app_state(REPORT_CHAT_SETUP_STATE_KEY, None)
 
 
 async def handle_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2778,6 +2846,12 @@ def main() -> None:
             .build()
         )
         app.add_handler(CommandHandler("start", start))
+        app.add_handler(
+            MessageHandler(
+                filters.UpdateType.CHANNEL_POST & filters.COMMAND,
+                set_report_chat_channel_command,
+            )
+        )
         app.add_handler(CommandHandler("setreportchat", set_report_chat_command))
         app.add_handler(CallbackQueryHandler(callback))
         app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_input))
@@ -2790,7 +2864,7 @@ def main() -> None:
                 poll_interval=1.0,
                 timeout=30,
                 bootstrap_retries=-1,
-                allowed_updates=["message", "callback_query"],
+                allowed_updates=["message", "channel_post", "callback_query"],
                 drop_pending_updates=False,
             )
         except KeyboardInterrupt:
