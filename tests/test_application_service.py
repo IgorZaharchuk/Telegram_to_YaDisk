@@ -67,6 +67,20 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
             start_new_session=True,
         )
 
+    async def test_full_scan_does_not_clear_progress_when_worker_is_running(self):
+        database = Mock()
+        database.clear_scan_progress = AsyncMock()
+        with tempfile.TemporaryDirectory() as directory:
+            service = self.make_service(
+                directory, database, process_running=lambda: True
+            )
+            with patch("application_service.subprocess.Popen") as popen:
+                result = await service.start_full_scan(["python", "main.py"], directory)
+
+        self.assertEqual(result, OperationResult(False, "running"))
+        database.clear_scan_progress.assert_not_awaited()
+        popen.assert_not_called()
+
     async def test_force_stop_sends_term_then_kill_to_same_identity(self):
         identity = (123, 456.0)
         with tempfile.TemporaryDirectory() as directory:
