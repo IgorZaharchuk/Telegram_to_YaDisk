@@ -1,4 +1,6 @@
+import os
 import tempfile
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
@@ -64,6 +66,38 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(result, OperationResult(False, "busy"))
             database.clear_queue.assert_not_awaited()
+
+    async def test_resolve_and_add_chat_checks_membership_before_database_write(self):
+        from pyrogram.enums import ChatMemberStatus
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Mock()
+            database.get_download_dir = AsyncMock(return_value="downloads")
+            database.add_chat_id = AsyncMock()
+            client = Mock()
+            client.is_connected = True
+            client.start = AsyncMock()
+            client.get_chat = AsyncMock(return_value=SimpleNamespace(id=-1001234567890))
+            client.get_chat_member = AsyncMock(return_value=SimpleNamespace(
+                status=ChatMemberStatus.MEMBER, is_member=True
+            ))
+            service = self.make_service(directory, database)
+            with (
+                patch.dict(os.environ, {
+                    "API_ID": "12345",
+                    "API_HASH": "test-hash",
+                    "STRING_SESSION": "test-session",
+                }),
+                patch("pyrogram.Client", return_value=client) as client_factory,
+            ):
+                result = await service.resolve_and_add_chat("https://t.me/Public_Channel")
+
+            self.assertEqual(result, OperationResult(True, "ok", -1001234567890))
+            client_factory.assert_called_once()
+            client.get_chat.assert_awaited_once_with("Public_Channel")
+            client.get_chat_member.assert_awaited_once_with(-1001234567890, "me")
+            database.add_chat_id.assert_awaited_once_with(-1001234567890)
+            client.stop.assert_awaited_once()
 
     async def test_clear_errors_remains_available_while_worker_runs(self):
         database = Mock()
