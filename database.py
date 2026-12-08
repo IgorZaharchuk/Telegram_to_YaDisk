@@ -2762,7 +2762,7 @@ class DatabaseManager:
             except (TypeError, ValueError):
                 current = False
             if not isinstance(current, bool):
-                current = False
+                current = self._is_auto_enabled(current)
             updated = not current
             await db_conn.execute(
                 "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
@@ -2820,9 +2820,17 @@ class DatabaseManager:
     @staticmethod
     def _status_number(value: Any, default: int | float = 0) -> int | float:
         """Accept only finite JSON numbers, excluding booleans."""
-        if type(value) not in (int, float) or not math.isfinite(value):
+        if type(value) not in (int, float):
             return default
-        return value
+        try:
+            return value if math.isfinite(value) else default
+        except OverflowError:
+            return default
+
+    @staticmethod
+    def _is_auto_enabled(value: Any) -> bool:
+        """Only an actual JSON boolean may enable scheduled backups."""
+        return value is True
 
     @staticmethod
     def _status_counter(value: Any) -> int:
@@ -3003,7 +3011,7 @@ class DatabaseManager:
         windows = settings.get('windows')
         if not isinstance(windows, list):
             windows = []
-        auto_enabled = settings.get('auto_backup_enabled') is True
+        auto_enabled = self._is_auto_enabled(settings.get('auto_backup_enabled'))
         active_files, downloading, compressing, uploading = [], [], [], []
         web_active = []
         for item in active_items:
