@@ -11,6 +11,7 @@ import asyncio
 import os
 import re
 import signal
+import subprocess
 from urllib.parse import urlsplit
 from typing import Any, Callable
 
@@ -151,6 +152,24 @@ class ApplicationService:
                 pass
             finally:
                 release_instance_lock(lock_fd)
+
+    async def start_backup(
+        self, command: list[str], cwd: str | Path
+    ) -> OperationResult:
+        """Start the worker once, leaving lifetime ownership to main.py's lock."""
+        if self.process_running():
+            return OperationResult(False, "running")
+        try:
+            process = subprocess.Popen(
+                command,
+                cwd=str(cwd),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError:
+            return OperationResult(False, "launch_error")
+        return OperationResult(True, "started", process.pid)
 
     async def request_stop_backup(
         self, pid_file: str | Path, script: str | Path
