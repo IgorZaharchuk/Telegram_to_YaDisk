@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 import psutil
 import web.server as web_server
+from application_service import OperationResult
 from web.server import PROJECT_DIR, app
 
 
@@ -30,24 +31,20 @@ class WebSecurityTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
-    def test_add_chat_uses_database_manager_after_telegram_resolution(self):
-        with (
-            patch.object(web_server, "call_db") as call_db,
-            patch.object(
-                web_server.subprocess, "run",
-                return_value=Mock(returncode=0, stdout='{"ok": true, "chat_id": 12345}\n'),
-            ),
-            patch.object(web_server, "acquire_instance_lock", return_value=42),
-            patch.object(web_server, "release_instance_lock") as release_lock,
-        ):
+    def test_add_chat_uses_shared_telegram_verification_service(self):
+        with patch.object(
+            web_server, "call_application",
+            return_value=OperationResult(True, "ok", 12345),
+        ) as call_application:
             response = self.client.post(
                 "/backup/settings/add_chat",
-                data={"chat_id": "12345"},
+                data={"chat_id": "https://t.me/Public_Channel"},
                 headers={"Origin": "http://localhost"},
             )
         self.assertEqual(response.status_code, 302)
-        call_db.assert_called_once_with("add_chat_id", 12345)
-        release_lock.assert_called_once_with(42)
+        call_application.assert_called_once_with(
+            "resolve_and_add_chat", "https://t.me/Public_Channel", timeout=50
+        )
 
     def test_select_topic_delegates_to_database_manager(self):
         with patch.object(web_server, "call_db") as call_db:
