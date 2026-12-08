@@ -835,6 +835,9 @@ class TelegramDownloader:
         # сканирования существующие записи БД не удаляем.
         messages: List[Message] = await self._scan_chat(chat_id, 'full', progress_callback)
         new_ids = {msg.id for msg in messages if self._has_file(msg)}
+        total_files: int = await self._save_files_to_db(
+            chat_id, messages, STATE_UNLOADED
+        )
 
         # Reconcile only after Telegram returned a complete message snapshot.
         topics_load_complete = self._topics_load_complete.get(chat_id, False)
