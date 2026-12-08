@@ -279,14 +279,15 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(value=value):
                 self.assertIsNone(_parse_window_time_input(value))
 
-    def test_chat_id_parser_rejects_multiple_signs_and_malformed_values(self):
-        from telegram_bot import _parse_chat_id_input
+    def test_chat_identifier_parser_rejects_malformed_values(self):
+        from application_service import ApplicationService
 
+        normalize = ApplicationService.normalize_chat_identifier
         for value in ("--123", "---100123", "-", "12-3", "abc"):
             with self.subTest(value=value):
-                self.assertIsNone(_parse_chat_id_input(value))
-        self.assertEqual(_parse_chat_id_input("-1001234567890"), -1001234567890)
-        self.assertEqual(_parse_chat_id_input("12345"), 12345)
+                self.assertIsNone(normalize(value))
+        self.assertEqual(normalize("-1001234567890"), "-1001234567890")
+        self.assertEqual(normalize("12345"), "12345")
 
 
     def test_panel_navigation_cancels_pending_text_input(self):
