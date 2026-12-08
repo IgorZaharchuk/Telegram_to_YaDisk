@@ -609,6 +609,8 @@ class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
                 local_path TEXT, compressed_path TEXT
             );
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
             INSERT INTO topics VALUES (10, 1, 0), (10, 2, 0);
             INSERT INTO files VALUES
                 (10, 1, 101, 2, 'uploaded-md5', 0),
@@ -623,6 +625,8 @@ class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
                 ('10:202', 10, 2, 'failed', 3, 'terminal error', 3, 3, '', ''),
                 ('20:301', 20, 1, 'completed', 1, NULL, 1, 1, '/other', '');
             INSERT INTO queue_retry VALUES ('10:101'), ('10:102'), ('10:201');
+            INSERT INTO queue_processing VALUES ('10:101'), ('10:102'), ('10:201');
+            INSERT INTO active_progress VALUES ('10:101'), ('10:102'), ('10:201');
         """)
         await connection.commit()
         manager = object.__new__(DatabaseManager)
@@ -662,6 +666,13 @@ class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
             )
             cursor = await connection.execute("SELECT COUNT(*) FROM queue_retry WHERE key LIKE '10:%'")
             self.assertEqual((await cursor.fetchone())[0], 0)
+            for table in ("queue_processing", "active_progress"):
+                cursor = await connection.execute(
+                    f"SELECT key FROM {table} ORDER BY key"
+                )
+                self.assertEqual(
+                    [row["key"] for row in await cursor.fetchall()], []
+                )
 
             await manager.set_all_topics_selected(10, selected=False)
             cursor = await connection.execute(
