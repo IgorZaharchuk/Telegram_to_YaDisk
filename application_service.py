@@ -154,11 +154,21 @@ class ApplicationService:
                 release_instance_lock(lock_fd)
 
     async def start_backup(
-        self, command: list[str], cwd: str | Path
+        self,
+        command: list[str],
+        cwd: str | Path,
+        reset_scan_progress: bool = False,
     ) -> OperationResult:
         """Start the worker once, leaving lifetime ownership to main.py's lock."""
         if self.process_running():
             return OperationResult(False, "running")
+        if reset_scan_progress:
+            try:
+                await self.database.clear_scan_progress()
+            except Exception:
+                return OperationResult(False, "database_error")
+            if self.process_running():
+                return OperationResult(False, "running")
         try:
             process = subprocess.Popen(
                 command,
@@ -178,13 +188,10 @@ class ApplicationService:
         chat_id: int | None = None,
     ) -> OperationResult:
         """Reset stale scan progress and launch a full scan for one or all chats."""
-        if self.process_running():
-            return OperationResult(False, "running")
-        await self.database.clear_scan_progress()
         scan_command = [*command, "--scan-only", "--full-scan"]
         if chat_id is not None:
             scan_command.append(f"--chat-id={int(chat_id)}")
-        return await self.start_backup(scan_command, cwd)
+        return await self.start_backup(scan_command, cwd, reset_scan_progress=True)
 
     async def request_stop_backup(
         self, pid_file: str | Path, script: str | Path
