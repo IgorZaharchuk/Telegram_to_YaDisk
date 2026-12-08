@@ -148,6 +148,21 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result)
         self.db.release_queue_claim.assert_awaited_once_with("vanished", "worker-1")
 
+    async def test_failed_item_load_releases_claim(self):
+        now = time.time()
+        self.connection.execute(
+            "INSERT INTO queue_items VALUES (?, ?, ?, ?)",
+            ("broken", FileStatus.PENDING_CHECK.value, "video", now),
+        )
+        self.queue._load_item = AsyncMock(side_effect=RuntimeError("invalid queue item"))
+
+        with self.assertRaisesRegex(RuntimeError, "invalid queue item"):
+            await self.queue._get_next_atomic(
+                FileStatus.PENDING_CHECK, "worker-1", "check"
+            )
+
+        self.db.release_queue_claim.assert_awaited_once_with("broken", "worker-1")
+
     async def test_cancelled_item_load_releases_claim(self):
         now = time.time()
         self.connection.execute(
