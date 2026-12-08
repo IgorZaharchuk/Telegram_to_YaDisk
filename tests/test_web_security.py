@@ -162,9 +162,13 @@ class WebSecurityTests(unittest.TestCase):
             process.status.return_value = psutil.STATUS_RUNNING
             process.cwd.return_value = "/tmp/unrelated-project"
             process.cmdline.return_value = ["python", "main.py"]
-            with patch.object(web_server, "PID_FILE", pid_path):
-                with patch("process_control.psutil.Process", return_value=process):
-                    self.assertIsNone(web_server.get_backup_pid())
+            with (
+                patch.object(web_server, "PID_FILE", pid_path),
+                patch.object(web_server, "LOCK_FILE", os.path.join(tempfile.gettempdir(), "unused-backup.lock")),
+                patch("process_control.is_instance_locked", return_value=False),
+                patch("process_control.psutil.Process", return_value=process),
+            ):
+                self.assertFalse(web_server.is_running())
         finally:
             os.unlink(pid_path)
 
