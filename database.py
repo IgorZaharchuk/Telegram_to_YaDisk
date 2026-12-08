@@ -1980,8 +1980,12 @@ class DatabaseManager:
         items: List[dict] = []
         for row in await cursor.fetchall():
             item: dict = dict(row)
-            item['metadata'] = json.loads(item['metadata']) if item['metadata'] else {}
-            item['file_info'] = json.loads(item['file_info']) if item['file_info'] else {}
+            item['metadata'] = self._decode_json_object(
+                item.get('metadata'), 'metadata', item['key']
+            )
+            item['file_info'] = self._decode_json_object(
+                item.get('file_info'), 'file_info', item['key']
+            )
             items.append(item)
         return items
     
