@@ -31,6 +31,26 @@ class WebSecurityTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_settings_window_removal_uses_original_persisted_index(self):
+        settings = {
+            "windows": [
+                {"start": 900, "end": "10:00"},
+                {"start": "09:00", "end": "10:00"},
+            ],
+            "auto_backup_enabled": False,
+        }
+        with (
+            patch.object(web_server, "call_db", return_value=settings),
+            patch.object(web_server, "is_running", return_value=False),
+            patch.object(web_server, "latest_local_backup", return_value=None),
+            patch.object(web_server, "local_backup_count", return_value=0),
+        ):
+            response = self.client.get("/backup/settings")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"/backup/settings/remove_window/1", response.data)
+        self.assertNotIn(b"/backup/settings/remove_window/0", response.data)
+
     def test_add_chat_uses_shared_telegram_verification_service(self):
         with patch.object(
             web_server, "call_application",
