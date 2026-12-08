@@ -321,9 +321,6 @@ class WorkerPool:
             self.target = new_target
             self._last_adjust = now
 
-    def add_processed(self, count: int = 1) -> None:
-        """Добавляет количество обработанных файлов."""
-        self._processed_count += count
 
 
 # =============================================================================
