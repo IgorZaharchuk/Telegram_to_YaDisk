@@ -68,6 +68,7 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
                 key TEXT PRIMARY KEY,
                 retry_at REAL
             );
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
             """
         )
         self.db = type("FakeDB", (), {})()
@@ -97,7 +98,7 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
             return row['key'] if row else None
 
         self.db.claim_next_queue_item = AsyncMock(side_effect=claim_next_queue_item)
-        self.db.remove_processing = AsyncMock()
+        self.db.release_queue_claim = AsyncMock()
         self.queue = QueueSystem.__new__(QueueSystem)
         self.queue.db = self.db
 
@@ -142,24 +143,34 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
         async def cancel_load(key):
             raise asyncio.CancelledError
 
-        async def remove_processing(key):
+        async def release_queue_claim(key, worker_id):
+            row = self.connection.execute(
+                "SELECT worker_id FROM queue_processing WHERE key = ?", (key,)
+            ).fetchone()
+            if not row or row["worker_id"] != worker_id:
+                return False
+            self.connection.execute("DELETE FROM active_progress WHERE key = ?", (key,))
             self.connection.execute(
-                "DELETE FROM queue_processing WHERE key = ?", (key,)
+                "DELETE FROM queue_processing WHERE key = ? AND worker_id = ?",
+                (key, worker_id),
             )
+            return True
 
+        self.connection.execute("INSERT INTO active_progress VALUES ('claimed')")
         self.queue._load_item = cancel_load
-        self.db.remove_processing = AsyncMock(side_effect=remove_processing)
+        self.db.release_queue_claim = AsyncMock(side_effect=release_queue_claim)
 
         with self.assertRaises(asyncio.CancelledError):
             await self.queue._get_next_atomic(
                 FileStatus.PENDING_CHECK, "worker-1", "check"
             )
 
-        self.db.remove_processing.assert_awaited_once_with("claimed")
-        remaining = self.connection.execute(
-            "SELECT COUNT(*) FROM queue_processing WHERE key = ?", ("claimed",)
-        ).fetchone()[0]
-        self.assertEqual(remaining, 0)
+        self.db.release_queue_claim.assert_awaited_once_with("claimed", "worker-1")
+        for table in ("queue_processing", "active_progress"):
+            remaining = self.connection.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE key = ?", ("claimed",)
+            ).fetchone()[0]
+            self.assertEqual(remaining, 0)
 
     async def test_queue_returns_empty_when_only_delayed_retry_exists(self):
         now = time.time()
