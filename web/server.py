@@ -31,7 +31,6 @@ __version__ = "0.19.0"
 """
 
 import json, time, sqlite3, subprocess, signal, re, shutil
-from pathlib import Path
 from datetime import datetime
 from flask import Flask, abort, render_template, request, redirect, url_for, Blueprint, jsonify
 

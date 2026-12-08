@@ -68,7 +68,6 @@ from database import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-load_dotenv()
 
 BOT_TOKEN: str = os.getenv("BOT_TOKEN", "")
 ALLOWED_USERS: List[int] = [int(uid.strip()) for uid in os.getenv("ALLOWED_USERS", "").split(",") if uid.strip()]
