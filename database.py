@@ -74,6 +74,18 @@ CREATE INDEX IF NOT EXISTS idx_history_chat ON history(chat_id);
 """
 
 
+def _is_main_process_alive() -> bool:
+    """Checks the configured PID record against the exact main.py process."""
+    from process_control import get_owned_main_pid
+
+    pid_file = os.getenv(
+        "TG2YA_PID_FILE",
+        str(Path(__file__).resolve().with_name("backup.pid")),
+    )
+    main_script = Path(__file__).resolve().with_name("main.py")
+    return get_owned_main_pid(pid_file, str(main_script)) is not None
+
+
 def fmt_size(b: int) -> str:
     """Форматирует размер в байтах в читаемый вид."""
     if b < 1024:
