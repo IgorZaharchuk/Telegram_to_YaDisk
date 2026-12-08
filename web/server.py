@@ -79,56 +79,6 @@ YA_TOKEN = os.getenv("YA_DISK_TOKEN", "")
 YA_BASE_PATH = os.getenv("YA_DISK_PATH", "/tg_backup")
 DB_BACKUP_DIR = os.getenv("TG2YA_DB_BACKUP_DIR", os.path.join(PROJECT_DIR, "db_backups"))
 
-def find_disk_path(chat_name, topic_name=None, filename=None):
-    """Находит реальный путь на Яндекс.Диске."""
-    if not YA_TOKEN:
-        return None
-    
-    headers = {'Authorization': f'OAuth {YA_TOKEN}'}
-    
-    # Ищем чат
-    chat_path = None
-    try:
-        r = requests.get('https://cloud-api.yandex.net/v1/disk/resources', params={'path': YA_BASE_PATH, 'limit': 100}, headers=headers, timeout=10)
-        if r.status_code == 200:
-            for item in r.json().get('_embedded', {}).get('items', []):
-                if item['type'] == 'dir':
-                    # Нормализуем имена для сравнения
-                    item_name = item['name']
-                    db_name = chat_name.replace(' ', '_')
-                    if item_name == db_name or item_name == chat_name:
-                        chat_path = item['path']
-                        break
-    except (requests.RequestException, ValueError, TypeError, KeyError) as error:
-        app.logger.warning("Не удалось найти чат на Яндекс.Диске: %s", error)
-    
-    if not chat_path or not topic_name:
-        return chat_path
-    
-    # Ищем тему внутри чата
-    topic_path = None
-    try:
-        r = requests.get(
-            'https://cloud-api.yandex.net/v1/disk/resources',
-            params={'path': chat_path, 'limit': 200},
-            headers=headers,
-            timeout=10
-        )
-        if r.status_code == 200:
-            for item in r.json().get('_embedded', {}).get('items', []):
-                if item['type'] == 'dir':
-                    item_name = item['name']
-                    db_name = topic_name.replace(' ', '_')
-                    if item_name == db_name or item_name == topic_name:
-                        topic_path = item['path']
-                        break
-    except (requests.RequestException, ValueError, TypeError, KeyError) as error:
-        app.logger.warning("Не удалось найти тему на Яндекс.Диске: %s", error)
-    
-    if not topic_path or not filename:
-        return topic_path
-    
-    return f"{topic_path}/{filename}"
 MAIN_PY = os.getenv("TG2YA_MAIN_PY", os.path.join(PROJECT_DIR, "main.py"))
 CHAT_RESOLVER = os.path.join(PROJECT_DIR, "resolve_chat.py")
 DOWNLOAD_DIR = os.getenv("TG2YA_DOWNLOAD_DIR", os.path.join(PROJECT_DIR, "downloads"))
