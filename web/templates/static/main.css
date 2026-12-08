@@ -541,15 +541,15 @@ nav a:hover, nav a.active {
     padding-inline: 2px;
     white-space: nowrap;
 }
-.topic-files-page .spread-toolbar > a:first-of-type {
-    flex: 0 0 clamp(34px, 7%, 56px);
-}
 
 /* Compact topic actions on narrow screens without shrinking the text globally. */
 @media (max-width: 600px) {
     .topic-files-page .actions-toolbar {
         gap: 2px;
         padding-inline: 2px;
+    }
+    .topic-files-page .spread-toolbar > a:first-of-type {
+        flex: 0 0 clamp(32px, 8vw, 42px);
     }
     .topic-files-page .actions-toolbar .act-btn {
         padding-inline: 1px;
@@ -569,9 +569,9 @@ nav a:hover, nav a.active {
     width: 100%;
     min-width: 0;
     padding: 3px 2px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--panel);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
     color: #a8b2d1;
     font: inherit;
     font-size: clamp(10px, calc(.95vw + 2px), 15px);
@@ -579,11 +579,11 @@ nav a:hover, nav a.active {
     line-height: 1.35;
     white-space: nowrap;
     cursor: pointer;
+    text-align: center;
 }
 .topic-files-page .actions-toolbar .act-menu:hover {
-    border-color: var(--blue);
-    background: var(--panel-soft);
     color: var(--heading);
+    text-decoration: underline;
 }
 @media (max-width: 600px) {
     .topic-files-page .actions-toolbar {
