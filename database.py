@@ -1343,6 +1343,65 @@ class DatabaseManager:
         cursor: aiosqlite.Cursor = await self.execute("SELECT key FROM queue_processing")
         return {r['key'] for r in await cursor.fetchall()}
     
+    async def get_queue_protected_paths(self) -> List[str]:
+        """Returns local and compressed paths currently referenced by the queue."""
+        cursor = await self.execute(
+            "SELECT local_path, compressed_path FROM queue_items"
+        )
+        paths = set()
+        for row in await cursor.fetchall():
+            paths.update(path for path in (row['local_path'], row['compressed_path']) if path)
+        return list(paths)
+
+    async def prepare_database_backup(
+        self, keep_count: int, queue_max_age: float = 120, scan_max_age: float = 300
+    ) -> Dict[str, Any]:
+        """Checks active work and persists backup retention settings atomically."""
+        async def op(db_conn):
+            now = time.time()
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*) FROM queue_processing WHERE updated_at > ?",
+                (now - queue_max_age,)
+            )
+            active_queue = (await cursor.fetchone())[0]
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*) FROM scan_progress WHERE completed=0 AND updated_at > ?",
+                (now - scan_max_age,)
+            )
+            active_scan = (await cursor.fetchone())[0]
+            cursor = await db_conn.execute(
+                "SELECT value FROM settings WHERE key='upload'"
+            )
+            row = await cursor.fetchone()
+            try:
+                upload_settings = json.loads(row['value']) if row else {}
+            except (TypeError, ValueError):
+                upload_settings = {}
+            if not isinstance(upload_settings, dict):
+                upload_settings = {}
+            cursor = await db_conn.execute(
+                "SELECT value FROM settings WHERE key='db_backup'"
+            )
+            row = await cursor.fetchone()
+            try:
+                backup_settings = json.loads(row['value']) if row else {}
+            except (TypeError, ValueError):
+                backup_settings = {}
+            if not isinstance(backup_settings, dict):
+                backup_settings = {}
+            if backup_settings.get('keep_count') != keep_count:
+                await db_conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                    ('db_backup', json.dumps({'keep_count': keep_count}), now)
+                )
+            return {
+                'active_queue': active_queue,
+                'active_scan': active_scan,
+                'upload_settings': upload_settings,
+            }
+
+        return await self._with_transaction(op)
+
     async def get_heartbeat_age(self, max_age: float = 3600) -> float:
         """Возвращает возраст последнего heartbeat активной обработки."""
         cutoff = time.time() - max(0, max_age)
