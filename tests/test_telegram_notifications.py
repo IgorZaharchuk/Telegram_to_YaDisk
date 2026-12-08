@@ -5,6 +5,7 @@ from telegram_notifications import (
     REPORT_CHAT_STATE_KEY,
     TelegramNotifier,
     parse_report_chat_input,
+    parse_report_chat_setup_token,
 )
 
 
@@ -74,6 +75,19 @@ class TelegramNotifierTests(unittest.IsolatedAsyncioTestCase):
 
             bot.send_message.assert_awaited_once()
             bot.shutdown.assert_awaited_once()
+
+    def test_parse_channel_binding_command_token(self):
+        self.assertEqual(
+            parse_report_chat_setup_token("/setreportchat AbCd_123-xy"),
+            "AbCd_123-xy",
+        )
+        self.assertEqual(
+            parse_report_chat_setup_token("/setreportchat@tg2ya_bot AbCd_123-xy"),
+            "AbCd_123-xy",
+        )
+        self.assertIsNone(parse_report_chat_setup_token("/start AbCd_123-xy"))
+        self.assertIsNone(parse_report_chat_setup_token("/setreportchat"))
+        self.assertIsNone(parse_report_chat_setup_token("/setreportchat bad.token"))
 
     def test_parse_numeric_id_and_web_telegram_link(self):
         self.assertEqual(parse_report_chat_input("-1003836251882"), -1003836251882)
