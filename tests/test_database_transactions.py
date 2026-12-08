@@ -1368,3 +1368,21 @@ class QueueJsonRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item["metadata"], {})
         self.assertEqual(item["file_info"], {"file_id": "abc"})
 
+    async def test_get_active_items_decodes_corrupt_json_without_failing(self):
+        class Cursor:
+            async def fetchall(self):
+                return [{
+                    "key": "10:101",
+                    "metadata": "not-json",
+                    "file_info": "[]",
+                }]
+
+        manager = object.__new__(DatabaseManager)
+        manager.execute = AsyncMock(return_value=Cursor())
+
+        items = await manager.get_active_items()
+
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["metadata"], {})
+        self.assertEqual(items[0]["file_info"], {})
+
