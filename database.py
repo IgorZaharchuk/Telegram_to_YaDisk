@@ -951,7 +951,104 @@ class DatabaseManager:
                 last_error = e
                 raise
         raise last_error or Exception("Max retries exceeded for DB transaction")
-    
+
+    async def claim_next_queue_item(
+        self, status: str, worker_id: str, worker_type: str,
+        file_type: Optional[str] = None
+    ) -> Optional[str]:
+        """Atomically claims the next eligible queue item for one worker."""
+        now = time.time()
+
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                """INSERT OR IGNORE INTO queue_processing
+                       (key, worker_id, worker_type, started_at, updated_at)
+                   SELECT key, ?, ?, ?, ?
+                   FROM queue_items
+                   WHERE status = ?
+                     AND (? IS NULL OR file_type = ?)
+                     AND key NOT IN (SELECT key FROM queue_processing)
+                     AND COALESCE(
+                         (SELECT retry_at FROM queue_retry WHERE queue_retry.key = queue_items.key),
+                         0
+                     ) <= ?
+                   ORDER BY created_at
+                   LIMIT 1
+                   RETURNING key""",
+                (worker_id, worker_type, now, now, status, file_type, file_type, now)
+            )
+            row = await cursor.fetchone()
+            return row['key'] if row else None
+
+        return await self._with_transaction(op)
+
+    async def release_queue_claim(self, key: str, worker_id: str) -> bool:
+        """Releases a worker claim and its progress only while still owned."""
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT worker_id FROM queue_processing WHERE key = ?", (key,)
+            )
+            row = await cursor.fetchone()
+            if not row or row['worker_id'] != worker_id:
+                return False
+            await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (key,))
+            await db_conn.execute(
+                "DELETE FROM queue_processing WHERE key = ? AND worker_id = ?",
+                (key, worker_id)
+            )
+            return True
+
+        return await self._with_transaction(op)
+
+    async def update_queue_item(
+        self, key: str, status: Optional[str], attempts: int,
+        last_error: str, release: bool = True, worker_id: Optional[str] = None
+    ) -> bool:
+        """Updates queue state and optionally releases a claim, checking ownership."""
+        async def op(db_conn):
+            if worker_id and release:
+                cursor = await db_conn.execute(
+                    "SELECT worker_id FROM queue_processing WHERE key = ?", (key,)
+                )
+                row = await cursor.fetchone()
+                if not row or row['worker_id'] != worker_id:
+                    return False
+            if status:
+                await db_conn.execute(
+                    "UPDATE queue_items SET status = ?, attempts = ?, last_error = ?, "
+                    "updated_at = ? WHERE key = ?",
+                    (status, attempts, last_error, time.time(), key)
+                )
+            if release and worker_id:
+                await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (key,))
+                await db_conn.execute(
+                    "DELETE FROM queue_processing WHERE key = ? AND worker_id = ?",
+                    (key, worker_id)
+                )
+            return True
+
+        return await self._with_transaction(op)
+
+    async def complete_queue_item(
+        self, key: str, worker_id: Optional[str] = None
+    ) -> bool:
+        """Deletes a completed queue item only if the optional worker still owns it."""
+        async def op(db_conn):
+            if worker_id:
+                cursor = await db_conn.execute(
+                    "SELECT worker_id FROM queue_processing WHERE key = ?", (key,)
+                )
+                row = await cursor.fetchone()
+                if not row or row['worker_id'] != worker_id:
+                    return False
+            await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (key,))
+            await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
+            await db_conn.execute("DELETE FROM queue_processing WHERE key = ?", (key,))
+            await db_conn.execute("DELETE FROM queue_items WHERE key = ?", (key,))
+            return True
+
+        return await self._with_transaction(op)
+
     async def select_topic(self, chat_id: int, topic_id: int) -> None:
         """Выбирает тему для загрузки."""
         async def op(db: aiosqlite.Connection) -> None:
