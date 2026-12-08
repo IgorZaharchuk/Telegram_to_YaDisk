@@ -67,7 +67,8 @@ class ApplicationService:
         return await self._run_while_stopped(self.database.reset_all_stats)
 
     async def clear_errors(self) -> OperationResult:
-        return await self._run_while_stopped(self.database.clear_errors)
+        value = await self.database.clear_errors()
+        return OperationResult(True, "ok", value)
 
     async def cleanup_temporary_files(self) -> OperationResult:
         async def cleanup() -> int:
