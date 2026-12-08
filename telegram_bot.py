@@ -2485,19 +2485,22 @@ async def schedule_manager(app: Application) -> None:
                     and not _launched_this_window
                 ):
                     logger.info("🕐 Автозапуск бэкапа по расписанию")
-                    process = subprocess.Popen(
-                        [sys.executable, str(MAIN_SCRIPT)], stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR
+                    service = await get_application_service(db)
+                    result = await service.start_backup(
+                        [sys.executable, str(MAIN_SCRIPT)], PROJECT_DIR
                     )
-                    try:
-                        _launched_identity = (
-                            process.pid, psutil.Process(process.pid).create_time()
-                        )
-                    except (psutil.Error, OSError):
-                        _launched_identity = None
-                    invalidate_bot_status_cache()
-                    _launched_this_window = True
-                    _schedule_exit_time.clear()
+                    if result.ok:
+                        try:
+                            _launched_identity = (
+                                result.value, psutil.Process(result.value).create_time()
+                            )
+                        except (psutil.Error, OSError):
+                            _launched_identity = None
+                        invalidate_bot_status_cache()
+                        _launched_this_window = True
+                        _schedule_exit_time.clear()
+                    else:
+                        logger.warning("Не удалось запустить бэкап по расписанию: %s", result.code)
             else:
                 _manual_stop_suppressed = False
                 was_launched = _launched_this_window
