@@ -365,90 +365,51 @@ def dashboard():
 
 @backup_bp.route('/queue')
 def queue():
-    conn = get_db()
-    c = conn.cursor()
-    
     page = request.args.get('page', 1, type=int)
     per_page = 50
-    offset = (page - 1) * per_page
-    
-    total = c.execute("SELECT COUNT(*) FROM queue_items").fetchone()[0]
-    
-    items = []
-    for row in c.execute("""
-        SELECT qi.*, qp.worker_type, ap.progress, ap.speed, ap.stage,
-               cn.name as chat_name, t.topic_name
-        FROM queue_items qi
-        LEFT JOIN queue_processing qp ON qi.key = qp.key
-        LEFT JOIN active_progress ap ON qi.key = ap.key
-        LEFT JOIN chat_names cn ON qi.chat_id = cn.chat_id
-        LEFT JOIN topics t ON qi.chat_id = t.chat_id AND qi.topic_id = t.topic_id
-        ORDER BY qi.created_at DESC
-        LIMIT ? OFFSET ?
-    """, (per_page, offset)):
-        items.append(dict(row))
-    
-    status_counts = {}
-    for row in c.execute("SELECT status, COUNT(*) as cnt FROM queue_items GROUP BY status"):
-        status_counts[row['status']] = row['cnt']
-    
-    conn.close()
+    result = call_db("get_queue_page", page, per_page, timeout=15)
+    total = result['total']
     total_pages = max(1, (total + per_page - 1) // per_page)
-    
     return render_template('queue.html',
-        items=items, status_counts=status_counts,
+        items=result['items'], status_counts=result['status_counts'],
         page=page, total_pages=total_pages, total=total,
         fmt_size=fmt_size)
 
 @backup_bp.route('/history')
 def history():
-    conn = get_db()
-    c = conn.cursor()
-    
     page = request.args.get('page', 1, type=int)
     per_page = 50
-    offset = (page - 1) * per_page
-    
-    total = c.execute("SELECT COUNT(*) FROM history").fetchone()[0]
-    
-    # Группируем по message_id
-    rows = c.execute("SELECT * FROM history ORDER BY timestamp DESC LIMIT ? OFFSET ?", (per_page * 3, offset)).fetchall()
-    
+    result = call_db("get_history_page", page, per_page, timeout=15)
+    total = result['total']
+    rows = result['items']
+
     grouped = {}
     for row in rows:
         item = dict(row)
         key = f"{item['chat_id']}_{item['message_id']}"
         ts = item.get('timestamp')
-        if ts and ts > 1000000000:
-            item['date_str'] = datetime.fromtimestamp(ts).strftime('%d.%m.%Y %H:%M:%S')
-        else:
-            item['date_str'] = str(ts)
-        
+        item['date_str'] = (
+            datetime.fromtimestamp(ts).strftime('%d.%m.%Y %H:%M:%S')
+            if ts and ts > 1000000000 else str(ts)
+        )
         if key not in grouped:
             item['statuses'] = [item['status']]
             grouped[key] = item
         else:
             if item['status'] not in grouped[key]['statuses']:
                 grouped[key]['statuses'].append(item['status'])
-                # Сортируем в порядке: queued -> downloaded -> compressed -> uploaded
                 order = {'queued': 0, 'downloaded': 1, 'compressed': 2, 'uploaded': 3, 'skipped': 4, 'error': 5}
-                grouped[key]['statuses'].sort(key=lambda x: order.get(x, 99))
-            # Берём compressed_size из compressed, остальное — свежее
+                grouped[key]['statuses'].sort(key=lambda value: order.get(value, 99))
             if item['status'] == 'compressed' and item.get('compressed_size', 0) > 0:
                 grouped[key]['compressed_size'] = item['compressed_size']
             if item['timestamp'] > grouped[key]['timestamp']:
-                for field in ['date_str', 'stage', 'error']:
+                for field in ('date_str', 'stage', 'error'):
                     grouped[key][field] = item[field]
-            # size всегда из downloaded/queued (оригинал), compressed_size из compressed
             if item['status'] in ('downloaded', 'queued') and item.get('size', 0) > 0:
                 grouped[key]['size'] = item['size']
-    
-    # Сортируем по времени
-    items = sorted(grouped.values(), key=lambda x: x['timestamp'], reverse=True)[:per_page]
-    
-    conn.close()
+
+    items = sorted(grouped.values(), key=lambda item: item['timestamp'], reverse=True)[:per_page]
     total_pages = max(1, (total + per_page - 1) // per_page)
-    
     return render_template('history.html',
         items=items, page=page, total_pages=total_pages,
         fmt_size=fmt_size, STATUS_NAMES=STATUS_NAMES)
@@ -483,198 +444,90 @@ def logs():
 def errors_view():
     page = request.args.get('page', 1, type=int)
     per_page = 50
-    conn = get_db()
-    c = conn.cursor()
-    file_rows = c.execute("SELECT * FROM file_errors ORDER BY timestamp DESC LIMIT 300").fetchall()
-    sys_errs = [dict(r) for r in c.execute("SELECT * FROM system_errors ORDER BY timestamp DESC LIMIT 100")]
-    
-    # Группируем ошибки файлов, убираем дубликаты
+    result = call_db("get_error_lists", 300, 100, timeout=15)
+    file_rows = result['file_errors']
+    sys_errs = result['system_errors']
+
     grouped_files = {}
     for row in file_rows:
         item = dict(row)
         key = f"{item['chat_id']}_{item['message_id']}"
         ts = item.get('timestamp')
         item['date_str'] = datetime.fromtimestamp(ts).strftime('%d.%m.%Y %H:%M:%S') if ts and ts > 1000000000 else str(ts)
-        err_tuple = (item['stage'], item['error'][:100])  # ключ уникальности
+        err_tuple = (item['stage'], item['error'][:100])
         if key not in grouped_files:
             item['errors'] = [{'stage': item['stage'], 'error': item['error']}]
             item['_seen'] = {err_tuple}
             grouped_files[key] = item
-        else:
-            if err_tuple not in grouped_files[key]['_seen']:
-                grouped_files[key]['_seen'].add(err_tuple)
-                grouped_files[key]['errors'].append({'stage': item['stage'], 'error': item['error']})
-    
-    file_errs = sorted(grouped_files.values(), key=lambda x: x['timestamp'], reverse=True)
+        elif err_tuple not in grouped_files[key]['_seen']:
+            grouped_files[key]['_seen'].add(err_tuple)
+            grouped_files[key]['errors'].append({'stage': item['stage'], 'error': item['error']})
+
+    file_errs = sorted(grouped_files.values(), key=lambda item: item['timestamp'], reverse=True)
     total = len(file_errs)
     total_pages = max(1, (total + per_page - 1) // per_page)
     offset = (page - 1) * per_page
     file_errs = file_errs[offset:offset + per_page]
-    for f in file_errs: f.pop('_seen', None)
-    conn.close()
+    for item in file_errs:
+        item.pop('_seen', None)
     return render_template('errors.html', file_errs=file_errs, sys_errs=sys_errs, page=page, total_pages=total_pages)
 
 @backup_bp.route('/chats')
 def chats():
-    conn = get_db()
-    c = conn.cursor()
     chat_ids = get_chat_ids_from_settings()
-    
-    chat_data = []
-    for cid in chat_ids:
-        name_row = c.execute("SELECT name FROM chat_names WHERE chat_id=?", (cid,)).fetchone()
-        name = name_row['name'] if name_row else f"Chat {cid}"
-        stats = dict(c.execute("SELECT * FROM chat_stats WHERE chat_id=?", (cid,)).fetchone() or {})
-        
-        scan = dict(c.execute("SELECT * FROM scan_progress WHERE chat_id=?", (cid,)).fetchone() or {})
-        
-        chat_data.append({
-            'id': cid, 'name': name, 'stats': stats, 'topics_count': c.execute('SELECT COUNT(*) FROM topics WHERE chat_id=?', (cid,)).fetchone()[0], 'scan': scan
-        })
-    
-    conn.close()
+    chat_data = call_db("get_chats_overview", chat_ids, timeout=15)
     return render_template('chats.html', chats=chat_data, fmt_size=fmt_size, running=is_running())
 
 @backup_bp.route('/chat/<path:chat_id>')
 def chat_detail(chat_id):
     chat_id = int(chat_id)
-    conn = get_db()
-    c = conn.cursor()
-    
-    name_row = c.execute("SELECT name FROM chat_names WHERE chat_id=?", (chat_id,)).fetchone()
-    name = name_row['name'] if name_row else f"Chat {chat_id}"
-    stats = dict(c.execute("SELECT * FROM chat_stats WHERE chat_id=?", (chat_id,)).fetchone() or {})
-    
-    topic_rows = list(c.execute("SELECT * FROM topics WHERE chat_id=? ORDER BY topic_name", (chat_id,)))
-    topics = []
-    for t in topic_rows:
-        t = dict(t)
-        tid = t['topic_id']
-        t['files_count'] = c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=?", (chat_id, tid)).fetchone()[0]
-        t['uploaded_count'] = c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?", (chat_id, tid, STATE_UPLOADED)).fetchone()[0]
-        t['selected_count'] = c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?", (chat_id, tid, STATE_SELECTED)).fetchone()[0]
-        t['error_count'] = c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?", (chat_id, tid, STATE_ERROR)).fetchone()[0]
-        topics.append(t)
-    
-    scan = dict(c.execute("SELECT * FROM scan_progress WHERE chat_id=?", (chat_id,)).fetchone() or {})
-    
-    conn.close()
+    details = call_db("get_chat_detail", chat_id, timeout=15)
     return render_template('chat_detail.html',
-        chat_id=chat_id, name=name, stats=stats, topics=topics,
-        scan=scan, fmt_size=fmt_size)
+        chat_id=chat_id, name=details['name'], stats=details['stats'],
+        topics=details['topics'], scan=details['scan'], fmt_size=fmt_size)
 
 @backup_bp.route('/api/chat/<path:chat_id>/status')
 def chat_status(chat_id):
     """Live status for one chat detail page; read-only polling endpoint."""
     chat_id = int(chat_id)
-    conn = get_db()
-    c = conn.cursor()
-
-    name_row = c.execute("SELECT name FROM chat_names WHERE chat_id=?", (chat_id,)).fetchone()
-    name = name_row['name'] if name_row else f"Chat {chat_id}"
-    stats = dict(c.execute("SELECT * FROM chat_stats WHERE chat_id=?", (chat_id,)).fetchone() or {})
-    scan = dict(c.execute("SELECT * FROM scan_progress WHERE chat_id=?", (chat_id,)).fetchone() or {})
-
-    topics = []
-    topic_rows = list(c.execute(
-        "SELECT * FROM topics WHERE chat_id=? ORDER BY topic_name", (chat_id,)
-    ))
-    for row in topic_rows:
-        topic = dict(row)
-        topic_id = topic['topic_id']
-        topic['files_count'] = c.execute(
-            "SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=?", (chat_id, topic_id)
-        ).fetchone()[0]
-        topic['uploaded_count'] = c.execute(
-            "SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?",
-            (chat_id, topic_id, STATE_UPLOADED)
-        ).fetchone()[0]
-        topic['selected_count'] = c.execute(
-            "SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?",
-            (chat_id, topic_id, STATE_SELECTED)
-        ).fetchone()[0]
-        topic['error_count'] = c.execute(
-            "SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?",
-            (chat_id, topic_id, STATE_ERROR)
-        ).fetchone()[0]
-        topics.append(topic)
-
-    conn.close()
+    details = call_db("get_chat_detail", chat_id, timeout=10)
+    scan = details['scan']
     return jsonify({
         'chat_id': chat_id,
-        'name': name,
-        'stats': stats,
+        'name': details['name'],
+        'stats': details['stats'],
         'scan': scan,
         'scan_active': bool(scan) and not bool(scan.get('completed')),
-        'topics': topics
+        'topics': details['topics']
     })
 
 
 @backup_bp.route('/chat/<path:chat_id>/topic/<int:topic_id>')
 def topic_files(chat_id, topic_id):
     chat_id = int(chat_id)
-    conn = get_db()
-    c = conn.cursor()
-    
-    name_row = c.execute("SELECT name FROM chat_names WHERE chat_id=?", (chat_id,)).fetchone()
-    chat_name = name_row['name'] if name_row else f"Chat {chat_id}"
-    topic = dict(c.execute("SELECT * FROM topics WHERE chat_id=? AND topic_id=?", (chat_id, topic_id)).fetchone() or {'topic_name': f'Topic {topic_id}', 'is_selected': False})
-    
     type_filter = request.form.get('type', request.args.get('type', 'all'))
     status_filter = request.form.get('status', request.args.get('status', 'all'))
     sort_by = request.form.get('sort', request.args.get('sort', 'date'))
     sort_order = request.form.get('order', request.args.get('order', 'desc'))
     page = request.args.get('page', 1, type=int)
     per_page = 30
-    
-    query = "SELECT * FROM files WHERE chat_id=? AND topic_id=?"
-    params = [chat_id, topic_id]
-    
-    if type_filter != 'all':
-        query += " AND file_type=?"
-        params.append(type_filter)
-    
-    state_map = {'uploaded': STATE_UPLOADED, 'new': STATE_NEW, 'selected': STATE_SELECTED, 'error': STATE_ERROR, 'skipped': STATE_SKIPPED, 'unloaded': STATE_UNLOADED}
-    if status_filter in state_map:
-        query += " AND state=?"
-        params.append(state_map[status_filter])
-    elif status_filter == 'unuploaded':
-        query += " AND state IN (?,?,?)"
-        params.extend([STATE_UNLOADED, STATE_NEW, STATE_ERROR])
-    
-    sort_map = {'date': 'timestamp', 'name': 'filename', 'size': 'size'}
-    order = 'DESC' if sort_order == 'desc' else 'ASC'
-    query += f" ORDER BY {sort_map.get(sort_by, 'timestamp')} {order}"
-    
-    total = c.execute(f"SELECT COUNT(*) FROM ({query})", params).fetchone()[0]
-    total_pages = max(1, (total + per_page - 1) // per_page)
-    offset = (page - 1) * per_page
-    
-    files = [dict(row) for row in c.execute(query + " LIMIT ? OFFSET ?", params + [per_page, offset])]
-    
-    stats = {
-        'total': c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=?", (chat_id, topic_id)).fetchone()[0],
-        'uploaded': c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?", (chat_id, topic_id, STATE_UPLOADED)).fetchone()[0],
-        'selected': c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?", (chat_id, topic_id, STATE_SELECTED)).fetchone()[0],
-        'error': c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?", (chat_id, topic_id, STATE_ERROR)).fetchone()[0],
-        'new': c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?", (chat_id, topic_id, STATE_NEW)).fetchone()[0],
-        'unloaded': c.execute("SELECT COUNT(*) FROM files WHERE chat_id=? AND topic_id=? AND state=?", (chat_id, topic_id, STATE_UNLOADED)).fetchone()[0],
-    }
-    
-    conn.close()
-    
-    # Ищем реальный путь на диске
-    # Match the exact path normalization used by YandexUploader; otherwise
-    # names containing reserved characters or long names produce broken links.
-    disk_path = _build_topic_disk_path(
-        chat_name, topic.get('topic_name')
+
+    result = call_db(
+        "get_topic_files_page", chat_id, topic_id, type_filter, status_filter,
+        sort_by, sort_order, page, per_page, timeout=15
     )
+    files = result['files']
+    chat_name = result['chat_name']
+    topic = result['topic']
+    stats = result['stats']
+    total_pages = max(1, (result['total'] + per_page - 1) // per_page)
+
+    disk_path = _build_topic_disk_path(chat_name, topic.get('topic_name'))
     disk_paths = [
         f"{disk_path}/{file.get('remote_filename') or file['filename']}"
         for file in files
         if file['state'] in (STATE_UPLOADED, STATE_SKIPPED)
     ]
-
     return render_template('topic_files.html',
         chat_id=chat_id, topic_id=topic_id,
         chat_name=chat_name, topic=topic, files=files,
