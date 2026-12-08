@@ -43,7 +43,8 @@ class DatabaseBridgeTests(unittest.TestCase):
             return 4
 
         FakeDatabaseManager.clear_queue = clear_queue
-        with tempfile.TemporaryDirectory() as directory, (
+        with (
+            tempfile.TemporaryDirectory() as directory,
             patch.object(db_bridge, "DatabaseManager", FakeDatabaseManager),
             patch("process_control.is_instance_locked", return_value=False),
             patch("process_control.get_owned_main_pid", return_value=None),
