@@ -1410,6 +1410,28 @@ class ChatIdNormalizationTests(unittest.TestCase):
                 self.assertEqual(DatabaseManager._normalize_chat_ids(value), [])
 
 
+class ChatIdQueryNormalizationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chat_overview_ignores_invalid_ids_without_querying_database(self):
+        manager = object.__new__(DatabaseManager)
+        manager._with_read_snapshot = AsyncMock()
+
+        result = await manager.get_chats_overview([True, 12.7, None])
+
+        self.assertEqual(result, [])
+        manager._with_read_snapshot.assert_not_awaited()
+
+    async def test_select_new_files_uses_strict_chat_id_normalization(self):
+        manager = object.__new__(DatabaseManager)
+        manager._with_transaction = AsyncMock(return_value=[])
+
+        result = await manager.select_new_files_in_selected_topics(
+            [True, 12.7, None]
+        )
+
+        self.assertEqual(result, [])
+        manager._with_transaction.assert_awaited_once()
+
+
 class SettingsJsonValidationTests(unittest.IsolatedAsyncioTestCase):
     async def test_load_settings_rejects_valid_json_with_wrong_types(self):
         class Cursor:
