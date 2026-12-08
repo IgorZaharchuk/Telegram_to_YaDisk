@@ -1473,95 +1473,28 @@ class QueueSystem:
     # =========================================================================
 
     async def _recover_from_crash(self) -> None:
-        """Атомарно восстанавливает зависшие задачи после аварийного завершения."""
+        """Атомарно восстанавливает зависшие задачи через DatabaseManager."""
         logger.info("🔍 Восстановление после краша...")
-
-        async def recover(db_conn):
-            cursor = await db_conn.execute(
-                """SELECT qi.key, qi.chat_id, qi.message_id, qi.filename,
-                          qi.status, qi.attempts, qi.max_attempts,
-                          f.state AS file_state
-                   FROM queue_items qi
-                   JOIN queue_processing qp ON qi.key = qp.key
-                   LEFT JOIN files f
-                     ON f.chat_id = qi.chat_id AND f.message_id = qi.message_id
-                   WHERE qp.updated_at < ?""",
-                (time.time() - STUCK_TASK_TIMEOUT,)
+        result = await self.db.recover_stuck_queue_items(
+            time.time() - STUCK_TASK_TIMEOUT
+        )
+        for filename, old_status, rollback_status in result['recovered']:
+            logger.info(
+                "🔄 [%s] Восстановлен: %s → %s",
+                filename, old_status, rollback_status
             )
-            stuck_rows = await cursor.fetchall()
-            stuck_count = 0
-
-            for row in stuck_rows:
-                attempts = row['attempts'] or 0
-                max_attempts = row['max_attempts'] if row['max_attempts'] else 3
-
-                await db_conn.execute(
-                    "DELETE FROM queue_processing WHERE key = ?", (row['key'],)
-                )
-                await db_conn.execute(
-                    "DELETE FROM active_progress WHERE key = ?", (row['key'],)
-                )
-                await db_conn.execute(
-                    "DELETE FROM queue_retry WHERE key = ?", (row['key'],)
-                )
-
-                # A deselection (or file deletion) must survive a process crash.
-                # Do not resurrect its queue item or turn it into STATE_ERROR.
-                if row['file_state'] != STATE_SELECTED:
-                    await db_conn.execute(
-                        "DELETE FROM queue_items WHERE key = ?", (row['key'],)
-                    )
-                    continue
-
-                if attempts >= max_attempts:
-                    await db_conn.execute(
-                        """UPDATE queue_items
-                           SET status = ?, attempts = ?, last_error = ?, updated_at = ?
-                           WHERE key = ?""",
-                        (
-                            STATUS_FAILED, attempts, "Recovery: max attempts exceeded",
-                            time.time(), row['key']
-                        )
-                    )
-                    await db_conn.execute(
-                        "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
-                        (STATE_ERROR, row['chat_id'], row['message_id'])
-                    )
-                else:
-                    rollback_status = self._get_rollback_status(row['status'])
-                    await db_conn.execute(
-                        """UPDATE queue_items
-                           SET status = ?, attempts = ?, last_error = ?, updated_at = ?
-                           WHERE key = ?""",
-                        (
-                            rollback_status, attempts,
-                            f"Recovered from {row['status']} after crash",
-                            time.time(), row['key']
-                        )
-                    )
-                    logger.info(
-                        f"🔄 [{row['filename']}] Восстановлен: "
-                        f"{row['status']} → {rollback_status}"
-                    )
-                    stuck_count += 1
-
-            cursor = await db_conn.execute(
-                "DELETE FROM queue_processing WHERE key NOT IN (SELECT key FROM queue_items)"
+        if result['stuck_count']:
+            logger.info("   🔄 Откачено %s зависших задач", result['stuck_count'])
+        if result['orphan_processing']:
+            logger.info(
+                "   🗑️ Удалено %s осиротевших processing записей",
+                result['orphan_processing']
             )
-            orphan_processing = cursor.rowcount
-            cursor = await db_conn.execute(
-                "DELETE FROM active_progress WHERE key NOT IN (SELECT key FROM queue_items)"
+        if result['orphan_progress']:
+            logger.info(
+                "   🗑️ Удалено %s осиротевших progress записей",
+                result['orphan_progress']
             )
-            orphan_progress = cursor.rowcount
-            return stuck_count, orphan_processing, orphan_progress
-
-        stuck_count, orphan_processing, orphan_progress = await self.db._with_transaction(recover)
-        if stuck_count:
-            logger.info(f"   🔄 Откачено {stuck_count} зависших задач")
-        if orphan_processing:
-            logger.info(f"   🗑️ Удалено {orphan_processing} осиротевших processing записей")
-        if orphan_progress:
-            logger.info(f"   🗑️ Удалено {orphan_progress} осиротевших progress записей")
         logger.info("✅ Восстановление завершено")
 
     @staticmethod
@@ -2098,29 +2031,14 @@ class QueueSystem:
         return total_found
 
     async def _mark_new_files_as_selected(self, chat_ids: List[int]) -> None:
-        """Атомарно переводит новые файлы в выбранных темах в статус SELECTED."""
+        """Переводит новые файлы выбранных тем в SELECTED через DatabaseManager."""
         logger.info("📌 Перевод новых файлов в выбранных темах в статус SELECTED...")
-
-        async def op(db_conn):
-            for chat_id in chat_ids:
-                cursor = await db_conn.execute(
-                    "SELECT topic_id, topic_name FROM topics "
-                    "WHERE chat_id = ? AND is_selected = 1",
-                    (chat_id,)
-                )
-                for topic in await cursor.fetchall():
-                    updated = await db_conn.execute(
-                        """UPDATE files SET state = ?
-                           WHERE chat_id = ? AND topic_id = ? AND state = ?""",
-                        (STATE_SELECTED, chat_id, topic['topic_id'], STATE_NEW)
-                    )
-                    if updated.rowcount > 0:
-                        logger.info(
-                            f"   ✅ Тема '{topic['topic_name']}': "
-                            f"{updated.rowcount} новых файлов выбрано"
-                        )
-
-        await self.db._with_transaction(op)
+        updated_topics = await self.db.select_new_files_in_selected_topics(chat_ids)
+        for _chat_id, topic_name, count in updated_topics:
+            logger.info(
+                "   ✅ Тема '%s': %s новых файлов выбрано",
+                topic_name, count
+            )
 
     async def process_selected_files(self) -> int:
         """Главный метод обработки выбранных файлов."""
