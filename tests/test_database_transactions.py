@@ -331,7 +331,7 @@ class QueueRecoveryDatabaseTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE queue_processing (key TEXT PRIMARY KEY, updated_at REAL);
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
-            CREATE TABLE files (chat_id INTEGER, message_id INTEGER, state INTEGER);
+            CREATE TABLE files (chat_id INTEGER, topic_id INTEGER, message_id INTEGER, state INTEGER);
             CREATE TABLE topics (
                 chat_id INTEGER, topic_id INTEGER, topic_name TEXT, is_selected INTEGER
             );
@@ -344,7 +344,7 @@ class QueueRecoveryDatabaseTests(unittest.IsolatedAsyncioTestCase):
             INSERT INTO queue_retry VALUES ('10:101'), ('10:102'), ('10:103');
             INSERT INTO active_progress VALUES ('10:101'), ('10:102'), ('10:103'), ('10:999');
             INSERT INTO files VALUES
-                (10, 101, 1), (10, 102, 1), (10, 103, 5);
+                (10, 1, 101, 1), (10, 1, 102, 1), (10, 2, 103, 5);
             INSERT INTO topics VALUES
                 (10, 1, 'Selected topic', 1), (10, 2, 'Other topic', 0);
         """)
@@ -379,7 +379,7 @@ class QueueRecoveryDatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_new_files_are_selected_only_inside_selected_topics(self):
         await self.connection.executescript("""
-            INSERT INTO files VALUES (10, 201, 0), (10, 202, 0);
+            INSERT INTO files VALUES (10, 3, 201, 0), (10, 4, 202, 0);
             INSERT INTO topics VALUES (10, 3, 'New selected', 1), (10, 4, 'New unselected', 0);
         """)
         await self.connection.commit()
