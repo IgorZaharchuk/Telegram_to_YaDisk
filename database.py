@@ -1343,6 +1343,20 @@ class DatabaseManager:
         cursor: aiosqlite.Cursor = await self.execute("SELECT key FROM queue_processing")
         return {r['key'] for r in await cursor.fetchall()}
     
+    async def get_heartbeat_age(self, max_age: float = 3600) -> float:
+        """Возвращает возраст последнего heartbeat активной обработки."""
+        cutoff = time.time() - max(0, max_age)
+        cursor = await self.execute(
+            """SELECT MAX(updated_at) FROM (
+                   SELECT updated_at FROM queue_processing WHERE started_at > ?
+                   UNION ALL
+                   SELECT updated_at FROM active_progress WHERE updated_at > ?
+               )""",
+            (cutoff, cutoff)
+        )
+        row = await cursor.fetchone()
+        return max(0.0, time.time() - row[0]) if row and row[0] else 0.0
+
     async def get_active_items(self) -> List[dict]:
         """Возвращает активные элементы очереди."""
         cursor: aiosqlite.Cursor = await self.execute("SELECT qi.*, qp.worker_id, qp.worker_type, qp.started_at, qp.updated_at as qp_updated_at, ap.stage, ap.progress, ap.speed, ap.eta, ap.downloaded, ap.uploaded, ap.total_size, ap.updated_at as ap_updated_at FROM queue_items qi JOIN queue_processing qp ON qi.key = qp.key LEFT JOIN active_progress ap ON qi.key = ap.key")
