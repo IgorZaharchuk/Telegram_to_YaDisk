@@ -27,7 +27,7 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(result, OperationResult(True, "ok", 7))
             database.clear_queue.assert_awaited_once()
-            self.assertFalse(Path(directory, "backup.lock").exists() is False)
+            self.assertTrue(Path(directory, "backup.lock").exists())
 
     async def test_maintenance_is_rejected_when_worker_is_running(self):
         with tempfile.TemporaryDirectory() as directory:
