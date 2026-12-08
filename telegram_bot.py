@@ -1411,7 +1411,7 @@ class MenuRenderer:
         """Рендерит меню окон работы."""
         db: DatabaseManager = await get_db()
         status: dict = await get_cached_bot_status(db)
-        windows: List[Dict[str, str]] = status.get('windows', [])
+        windows = _visible_schedule_windows(status.get('windows', []))
         auto: bool = status.get('auto_enabled', False)
         
         lines: List[str] = [f"🕐 ОКНА РАБОТЫ\n", f"🤖 Автозапуск: {'✅ Вкл' if auto else '❌ Выкл'}\n"]
@@ -2198,6 +2198,21 @@ async def handle_add_chat(uid: int, bot: Any, context: ContextTypes.DEFAULT_TYPE
     await safe_edit_or_send(bot, uid, edit_id, "➕ <b>ДОБАВЛЕНИЕ ЧАТА</b>\nОтправьте ID чата или публичную ссылку https://t.me/username:", Keyboard.back("chats"), is_user_action=True)
 
 
+def _visible_schedule_windows(value: Any) -> List[Dict[str, Any]]:
+    """Возвращает корректно отображаемые окна с исходными индексами в настройке."""
+    if not isinstance(value, list):
+        return []
+    visible: List[Dict[str, Any]] = []
+    for index, window in enumerate(value):
+        if not isinstance(window, dict):
+            continue
+        start = window.get('start')
+        end = window.get('end')
+        if isinstance(start, str) and isinstance(end, str):
+            visible.append({'index': index, 'start': start, 'end': end})
+    return visible
+
+
 def _parse_window_time_input(value: str) -> Optional[str]:
     """Принимает время в формате 9, 9:30 или 9.30."""
     match = re.fullmatch(r"([0-9]{1,2})(?:(:|[.])([0-9]{2}))?", value.strip())
@@ -2308,11 +2323,14 @@ async def handle_remove_window(uid: int, bot: Any, context: ContextTypes.DEFAULT
     """Показывает список окон для удаления."""
     db: DatabaseManager = await get_db()
     status: dict = await get_cached_bot_status(db)
-    windows: List[Dict[str, str]] = status.get('windows', [])
+    windows = _visible_schedule_windows(status.get('windows', []))
     if not windows:
         await send_temp_message(bot, uid, "❌ Нет окон для удаления")
         return
-    kb: List[List[InlineKeyboardButton]] = [[Keyboard._btn(f"❌ {w['start']} – {w['end']}", f"remove_window_idx:{i}")] for i, w in enumerate(windows)]
+    kb: List[List[InlineKeyboardButton]] = [
+        [Keyboard._btn(f"❌ {w['start']} – {w['end']}", f"remove_window_idx:{w['index']}")]
+        for w in windows
+    ]
     kb.append([Keyboard._btn("◀️ Назад", "windows")])
     await safe_edit_or_send(bot, uid, edit_id, "🕐 ВЫБЕРИТЕ ОКНО ДЛЯ УДАЛЕНИЯ\n", InlineKeyboardMarkup(kb), is_user_action=True)
 
@@ -2339,7 +2357,7 @@ async def handle_toggle_auto(uid: int, bot: Any, edit_id: Optional[int] = None, 
     """Переключает автозапуск."""
     db: DatabaseManager = await get_db()
     status: dict = await get_cached_bot_status(db)
-    windows: List[Dict[str, str]] = status.get('windows', [])
+    windows = _visible_schedule_windows(status.get('windows', []))
     if not windows:
         await send_temp_message(bot, uid, "⚠️ Сначала добавьте окна работы")
         await show_windows(uid, bot, edit_id)
