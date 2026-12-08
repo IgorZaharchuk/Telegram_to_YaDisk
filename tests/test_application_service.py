@@ -17,6 +17,15 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
             **kwargs,
         )
 
+    def test_chat_identifier_normalization_is_strict(self):
+        normalize = ApplicationService.normalize_chat_identifier
+        self.assertEqual(normalize("-1001234567890"), "-1001234567890")
+        self.assertEqual(normalize("https://t.me/Public_Channel"), "Public_Channel")
+        self.assertIsNone(normalize("https://t.me/+invite-token"))
+        self.assertIsNone(normalize("https://t.me/Public_Channel/123"))
+        self.assertIsNone(normalize("http://t.me/Public_Channel"))
+        self.assertIsNone(normalize("@Public_Channel"))
+
     async def test_clear_queue_runs_under_shared_lock(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Mock()
