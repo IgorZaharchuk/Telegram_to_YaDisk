@@ -619,42 +619,19 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(windows, [{"start": "10:00", "end": "18:00"}])
         self.assertEqual(manager._cache["windows"], windows)
 
-    async def test_bot_status_refreshes_settings_changed_by_web_panel(self):
-        # Bypass DatabaseManager.__new__ so this test cannot mutate the shared singleton.
-        manager = object.__new__(DatabaseManager)
-        manager._cache = {
-            "chat_ids": [1],
-            "windows": [{"start": "01:00", "end": "02:00"}],
-            "auto_backup_enabled": False,
+    async def test_generate_bot_status_delegates_to_shared_snapshot(self):
+        expected = {
+            "chat_ids": [101, 202],
+            "windows": [{"start": "10:00", "end": "18:00"}],
+            "auto_enabled": True,
         }
-        manager.ensure_loaded = AsyncMock()
-        manager.get_all_stats = AsyncMock(return_value={
-            "total_files": 0, "uploaded": 0, "skipped_files": 0,
-            "new_files": 0, "unloaded_files": 0, "error_files": 0,
-        })
-        manager.get_chat_stats = AsyncMock(return_value={})
-        manager.get_stage_stats = AsyncMock(return_value={})
-        manager.get_error_counts = AsyncMock(return_value=(0, 0))
-        manager.count_pending = AsyncMock(return_value=0)
-        manager.get_queue_counts = AsyncMock(return_value={})
-        manager.get_active_items = AsyncMock(return_value=[])
-        manager.get_app_state = AsyncMock(side_effect=lambda key, default=None: {
-            "selected_snapshot": 0,
-            "session_stats": {},
-            "start_time": 123,
-        }.get(key, default))
-        manager.get_chat_ids = AsyncMock(return_value=[101, 202])
-        manager.get_windows = AsyncMock(return_value=[{"start": "10:00", "end": "18:00"}])
-        manager.is_auto_enabled = AsyncMock(return_value=True)
-        manager.get_chat_name = AsyncMock(return_value="Chat")
-        manager.get_chat_topics_status = AsyncMock(return_value=[])
+        manager = object.__new__(DatabaseManager)
+        manager.generate_status_snapshot = AsyncMock(return_value=expected)
 
-        with patch("database._is_main_process_alive", return_value=False):
-            status = await manager.generate_bot_status()
+        status = await manager.generate_bot_status()
 
-        self.assertEqual(status["chat_ids"], [101, 202])
-        self.assertEqual(status["windows"], [{"start": "10:00", "end": "18:00"}])
-        self.assertTrue(status["auto_enabled"])
+        self.assertEqual(status, expected)
+        manager.generate_status_snapshot.assert_awaited_once()
 
     async def test_concurrent_settings_mutations_do_not_overwrite_each_other(self):
         with tempfile.TemporaryDirectory() as directory:
