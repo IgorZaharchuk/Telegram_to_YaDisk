@@ -581,7 +581,7 @@ class DatabaseManager:
 
     async def get_chats_overview(self, chat_ids: List[int]) -> List[dict]:
         """Returns names, statistics, scan progress and topic counts for configured chats."""
-        normalized = list(dict.fromkeys(int(value) for value in chat_ids))
+        normalized = self._normalize_chat_ids(chat_ids)
         if not normalized:
             return []
 
@@ -1261,7 +1261,7 @@ class DatabaseManager:
         self, chat_ids: List[int]
     ) -> List[Tuple[int, str, int]]:
         """Selects NEW files in selected topics and returns per-topic update counts."""
-        normalized = list(dict.fromkeys(int(value) for value in chat_ids))
+        normalized = self._normalize_chat_ids(chat_ids)
 
         async def op(db_conn):
             updated_topics = []
