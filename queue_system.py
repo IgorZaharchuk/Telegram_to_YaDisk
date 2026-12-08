@@ -1184,37 +1184,10 @@ class QueueSystem:
 
     async def _get_next_atomic(self, status: FileStatus, worker_id: str,
                                pool_name: str, file_type: Optional[str] = None) -> Optional[QueueItem]:
-        """Атомарно получает и блокирует следующую задачу.
-        
-        Использует INSERT OR IGNORE для атомарного захвата без BEGIN IMMEDIATE,
-        чтобы избежать ошибки вложенных транзакций в aiosqlite.
-        """
-        async def claim(db_conn):
-            cursor = await db_conn.execute(
-                """INSERT OR IGNORE INTO queue_processing
-                       (key, worker_id, worker_type, started_at, updated_at)
-                   SELECT key, ?, ?, ?, ?
-                   FROM queue_items
-                   WHERE status = ?
-                     AND (? IS NULL OR file_type = ?)
-                     AND key NOT IN (SELECT key FROM queue_processing)
-                     AND COALESCE(
-                         (SELECT retry_at FROM queue_retry WHERE queue_retry.key = queue_items.key),
-                         0
-                     ) <= ?
-                   ORDER BY created_at
-                   LIMIT 1
-                   RETURNING key""",
-                (
-                    worker_id, pool_name, time.time(), time.time(),
-                    status.value, file_type, file_type, time.time()
-                )
-            )
-            row = await cursor.fetchone()
-            return row['key'] if row else None
-
-        # The claim and its commit share the same serialized SQLite transaction.
-        key = await self.db._with_transaction(claim)
+        """Атомарно получает и блокирует следующую задачу."""
+        key = await self.db.claim_next_queue_item(
+            status.value, worker_id, pool_name, file_type
+        )
         if not key:
             return None
 
@@ -1229,43 +1202,9 @@ class QueueSystem:
             try:
                 await self.db.remove_processing(key)
             except Exception:
-                logger.exception(
-                    "Не удалось освободить блокировку задания %s после отмены",
-                    key
-                )
-            raise
-        except Exception:
-            try:
-                await self.db.remove_processing(key)
-            except Exception:
-                logger.exception(
-                    "Не удалось освободить блокировку задания %s после ошибки загрузки",
-                    key
-                )
+                logger.exception("Failed to release queue claim after worker cancellation")
             raise
 
-        if item is None:
-            # Do not leave a permanent processing lock if the queue row vanished.
-            await self.db.remove_processing(key)
-            return None
-
-        # Migrate legacy pending jobs before dispatching them to a stage worker.
-        # This also handles jobs recovered directly into download/compress/upload.
-        processor = getattr(self, 'processor', None)
-        if isinstance(item, QueueItem) and processor is not None:
-            try:
-                if await processor._ensure_message_scoped_paths(item):
-                    await self._update_item(
-                        item, FileStatus.PENDING_CHECK, release=True, worker_id=worker_id
-                    )
-                    return None
-            except asyncio.CancelledError:
-                await self.db.remove_processing(key)
-                raise
-            except Exception as error:
-                logger.exception("Не удалось мигрировать локальные пути задания %s", key)
-                await self._fail_item(item, f"legacy path migration: {error}", worker_id)
-                return None
         return item
 
     async def _load_item(self, key: str) -> Optional[QueueItem]:
@@ -1309,50 +1248,29 @@ class QueueSystem:
 
     async def _update_item(self, item: QueueItem, new_status: Optional[FileStatus] = None,
                            release: bool = True, worker_id: str = None) -> None:
-        """Обновляет статус элемента с проверкой владения."""
-        async def op(db_conn):
-            # Проверяем, что элемент всё ещё принадлежит этому воркеру
-            if worker_id and release:
-                cursor = await db_conn.execute(
-                    "SELECT worker_id FROM queue_processing WHERE key = ?", (item.key,)
-                )
-                row = await cursor.fetchone()
-                if not row or row['worker_id'] != worker_id:
-                    return  # Владелец отсутствует или изменился — не трогаем
-            if new_status:
-                item.status = new_status
-                await db_conn.execute(
-                    "UPDATE queue_items SET status = ?, attempts = ?, last_error = ?, updated_at = ? WHERE key = ?",
-                    (item.status.value, item.attempts, item.last_error, time.time(), item.key)
-                )
-            item.updated_at = time.time()
-            if release and worker_id:
-                await db_conn.execute(
-                    "DELETE FROM active_progress WHERE key = ?", (item.key,)
-                )
-                await db_conn.execute(
-                    "DELETE FROM queue_processing WHERE key = ? AND worker_id = ?",
-                    (item.key, worker_id)
-                )
-        await self.db._with_transaction(op)
+        """Обновляет статус элемента через DatabaseManager."""
+        updated = await self.db.update_queue_item(
+            item.key,
+            new_status.value if new_status else None,
+            item.attempts,
+            item.last_error,
+            release,
+            worker_id,
+        )
+        if not updated:
+            return
+        if new_status:
+            item.status = new_status
+        item.updated_at = time.time()
 
     async def _complete_item(self, item: QueueItem, worker_id: str = None) -> None:
-        """Завершает обработку элемента — только если он принадлежит этому воркеру."""
-        async def op(db_conn):
-            # Проверяем владение
-            if worker_id:
-                cursor = await db_conn.execute(
-                    "SELECT worker_id FROM queue_processing WHERE key = ?", (item.key,)
-                )
-                row = await cursor.fetchone()
-                if not row or row['worker_id'] != worker_id:
-                    logger.debug(f"🔄 Элемент {item.key} больше не принадлежит воркеру {worker_id}, пропускаем complete")
-                    return
-            await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (item.key,))
-            await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (item.key,))
-            await db_conn.execute("DELETE FROM queue_processing WHERE key = ?", (item.key,))
-            await db_conn.execute("DELETE FROM queue_items WHERE key = ?", (item.key,))
-        await self.db._with_transaction(op)
+        """Завершает обработку элемента через DatabaseManager."""
+        completed = await self.db.complete_queue_item(item.key, worker_id)
+        if not completed:
+            logger.debug(
+                "🔄 Элемент %s больше не принадлежит воркеру %s, пропускаем complete",
+                item.key, worker_id
+            )
 
     async def _fail_item(self, item: QueueItem, error: str, worker_id: str = None) -> None:
         """Обрабатывает ошибку элемента с проверкой владения."""
@@ -1501,21 +1419,7 @@ class QueueSystem:
 
     async def _release_cancelled_claim(self, item: QueueItem, worker_id: str) -> None:
         """Atomically release a cancelled worker's claim and progress, if still owned."""
-        async def op(db_conn):
-            cursor = await db_conn.execute(
-                "SELECT worker_id FROM queue_processing WHERE key = ?", (item.key,)
-            )
-            row = await cursor.fetchone()
-            if not row or row['worker_id'] != worker_id:
-                return
-            await db_conn.execute(
-                "DELETE FROM active_progress WHERE key = ?", (item.key,)
-            )
-            await db_conn.execute(
-                "DELETE FROM queue_processing WHERE key = ? AND worker_id = ?",
-                (item.key, worker_id)
-            )
-        await self.db._with_transaction(op)
+        await self.db.release_queue_claim(item.key, worker_id)
 
     async def _run_claimed(
         self, item: QueueItem, worker_id: str, operation
