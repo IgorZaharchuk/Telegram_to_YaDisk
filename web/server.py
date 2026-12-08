@@ -742,7 +742,11 @@ def delete_chat(chat_id):
         chat_id = int(chat_id)
     except (TypeError, ValueError):
         abort(404)
-    result = call_application("delete_chat", chat_id)
+    try:
+        result = call_application("delete_chat", chat_id)
+    except Exception:
+        logger.exception("Не удалось удалить чат %s", chat_id)
+        return redirect(url_for('backup.chats', msg='Не удалось удалить чат'))
     if not result.ok:
         message = 'Остановите резервное копирование перед удалением чата' if result.code == 'running' else 'Процесс запускается; удаление отменено'
         return redirect(url_for('backup.chats', msg=message))
