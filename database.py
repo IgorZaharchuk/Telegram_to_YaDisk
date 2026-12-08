@@ -1635,6 +1635,7 @@ class DatabaseManager:
             )
         )
         row = await cursor.fetchone()
+        print("AGG_ROW_DEBUG", type(row), repr(row), getattr(row, "keys", lambda: None)(), tuple(row) if not isinstance(row, dict) else row)
         (
             total, uploaded, new_files, error_files,
             selected_files, skipped_files, unloaded_files,
@@ -1959,6 +1960,7 @@ class DatabaseManager:
             (cutoff, cutoff)
         )
         row = await cursor.fetchone()
+        print("HEARTBEAT_ROW_DEBUG", type(row), repr(row), getattr(row, "keys", lambda: None)(), tuple(row) if not isinstance(row, dict) else row)
         if row is None:
             return 0.0
         heartbeat_at = next(iter(row.values())) if isinstance(row, dict) else row[0]
