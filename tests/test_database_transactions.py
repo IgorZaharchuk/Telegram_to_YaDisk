@@ -931,7 +931,7 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
             );
             CREATE TABLE history (
                 timestamp REAL, chat_id INTEGER, status TEXT, details TEXT,
-                size INTEGER, compressed_size INTEGER
+                size INTEGER, compressed_size INTEGER, stage TEXT
             );
             CREATE TABLE file_errors (
                 timestamp REAL, chat_id INTEGER, chat_name TEXT, topic_id INTEGER,
@@ -959,6 +959,11 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
                 (2, 10, 'A', 1, 'T', 2, 'b', 'download', 'e2'),
                 (3, 10, 'A', 1, 'T', 3, 'c', 'compress', 'e3'),
                 (4, 20, 'B', 1, 'T', 4, 'd', 'download', 'e4');
+            INSERT INTO history VALUES
+                (1, 10, 'error', '{}', 0, 0, 'download'),
+                (2, 10, 'error', '{}', 0, 0, 'download'),
+                (3, 10, 'error', '{}', 0, 0, 'compress'),
+                (4, 20, 'error', '{}', 0, 0, 'download');
             INSERT INTO stage_stats VALUES
                 ('download', 5, 0, 0, 0, 3, 0, 1),
                 ('compress', 4, 0, 0, 0, 2, 0, 1),
