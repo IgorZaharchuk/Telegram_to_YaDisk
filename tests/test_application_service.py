@@ -1,4 +1,5 @@
 import os
+import signal
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -27,6 +28,22 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(normalize("https://t.me/Public_Channel/123"))
         self.assertIsNone(normalize("http://t.me/Public_Channel"))
         self.assertIsNone(normalize("@Public_Channel"))
+
+    async def test_force_stop_sends_term_then_kill_to_same_identity(self):
+        identity = (123, 456.0)
+        with tempfile.TemporaryDirectory() as directory:
+            service = self.make_service(directory, Mock())
+            with (
+                patch("application_service.get_owned_main_identity", return_value=identity),
+                patch("application_service.signal_owned_main", side_effect=[True, True]) as signal_main,
+                patch("application_service.asyncio.sleep", new=AsyncMock()) as sleep,
+            ):
+                result = await service.force_stop_backup("backup.pid", "main.py")
+
+        self.assertEqual(result, OperationResult(True, "killed", identity))
+        self.assertEqual([call.args[2] for call in signal_main.call_args_list], [signal.SIGTERM, signal.SIGKILL])
+        self.assertTrue(all(call.kwargs["expected_identity"] == identity for call in signal_main.call_args_list))
+        sleep.assert_awaited_once_with(3.0)
 
     async def test_clear_queue_runs_under_shared_lock(self):
         with tempfile.TemporaryDirectory() as directory:
