@@ -737,17 +737,10 @@ def topic_files(chat_id, topic_id):
 
 @backup_bp.route('/settings')
 def settings():
-    conn = get_db()
-    c = conn.cursor()
     windows = []
     auto = False
-    settings_dict = {}
     try:
-        for row in c.execute("SELECT key, value FROM settings"):
-            try:
-                settings_dict[row['key']] = json.loads(row['value'])
-            except (TypeError, ValueError):
-                settings_dict[row['key']] = row['value']
+        settings_dict = call_db("get_settings_snapshot", timeout=10)
         raw_windows = settings_dict.get('windows', [])
         windows = [
             window for window in raw_windows
@@ -757,10 +750,9 @@ def settings():
         ] if isinstance(raw_windows, list) else []
         raw_auto = settings_dict.get('auto_backup_enabled', False)
         auto = raw_auto if isinstance(raw_auto, bool) else str(raw_auto).lower() in ('1', 'true', 'yes', 'on')
-    except sqlite3.Error:
+    except Exception:
+        settings_dict = {}
         app.logger.exception("Не удалось загрузить настройки веб-панели")
-    finally:
-        conn.close()
     editable_fields = [
         ('paths', 'download_dir', 'Папка загрузок', 'text', None, None),
         ('upload', 'base_path', 'Путь на Яндекс.Диске', 'text', None, None),
@@ -945,27 +937,16 @@ def save_settings():
         ('telegram_client', 'max_concurrent_downloads'): (1, 16),
         ('telegram_client', 'max_concurrent_downloads_max'): (1, 24),
     }
-    text_fields = {
-        ('paths', 'download_dir'),
-        ('upload', 'base_path'),
-    }
+    text_fields = {('paths', 'download_dir'), ('upload', 'base_path')}
     bool_fields = {
         ('compression', 'photo_compression_enabled'), ('compression', 'video_compression_enabled'),
         ('compression', 'convert_heic'), ('compression', 'use_cpulimit'),
         ('compression', 'skip_efficient_codecs'), ('compression', 'low_priority'),
     }
-    conn = None
     try:
-        conn = get_db()
-        conn.execute("BEGIN IMMEDIATE")
-        groups = {}
+        updates = {}
         for group, key in text_fields | set(numeric_ranges) | bool_fields:
-            row = conn.execute("SELECT value FROM settings WHERE key=?", (group,)).fetchone()
-            try:
-                current = json.loads(row['value']) if row else {}
-            except (TypeError, ValueError):
-                current = {}
-            groups[group] = current if isinstance(current, dict) else {}
+            updates.setdefault(group, {})
 
         for group, key in text_fields:
             value = request.form.get(f'setting__{group}__{key}', '').strip()
@@ -973,44 +954,33 @@ def save_settings():
                 raise ValueError('Некорректное значение пути')
             if group == 'upload' and ('..' in value.split('/') or not value.startswith('/')):
                 raise ValueError('Путь на Яндекс.Диске должен быть абсолютным и без ..')
-            groups[group][key] = value
+            updates[group][key] = value
 
         for (group, key), (minimum, maximum) in numeric_ranges.items():
-            raw = request.form.get(f'setting__{group}__{key}', '').strip()
-            value = int(raw)
+            value = int(request.form.get(f'setting__{group}__{key}', '').strip())
             if not minimum <= value <= maximum:
                 raise ValueError(f'Недопустимое значение параметра {key}')
-            groups[group][key] = value
+            updates[group][key] = value
 
         for group, key in bool_fields:
-            groups[group][key] = request.form.get(f'setting__{group}__{key}') == '1'
+            updates[group][key] = request.form.get(f'setting__{group}__{key}') == '1'
 
-        if groups['telegram_client']['min_concurrent_downloads'] > groups['telegram_client']['max_concurrent_downloads_max']:
+        telegram_settings = updates['telegram_client']
+        if telegram_settings['min_concurrent_downloads'] > telegram_settings['max_concurrent_downloads_max']:
             raise ValueError('Мин. загрузок Telegram не может превышать верхний предел')
-        if groups['telegram_client']['max_concurrent_downloads'] > groups['telegram_client']['max_concurrent_downloads_max']:
+        if telegram_settings['max_concurrent_downloads'] > telegram_settings['max_concurrent_downloads_max']:
             raise ValueError('Макс. загрузок Telegram не может превышать верхний предел')
 
-        now = time.time()
-        for group, values in groups.items():
-            conn.execute(
-                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
-                (group, json.dumps(values), now)
-            )
-        conn.commit()
-    except (ValueError, TypeError):
-        if conn is not None:
-            conn.rollback()
+        call_db("update_settings_groups", updates, timeout=15)
+    except (ValueError, TypeError, KeyError):
         return redirect(url_for('backup.settings', msg='Настройки не сохранены: проверьте значения и допустимые диапазоны'))
     except Exception:
-        if conn is not None:
-            conn.rollback()
         logger.exception("Не удалось сохранить настройки")
         return redirect(url_for('backup.settings', msg='Не удалось сохранить настройки'))
     finally:
-        if conn is not None:
-            conn.close()
         release_instance_lock(lock_fd)
     return redirect(url_for('backup.settings', msg='Настройки сохранены'))
+
 
 # ==================== ДЕЙСТВИЯ ====================
 
@@ -1258,27 +1228,9 @@ def clear_windows():
 
 @backup_bp.route('/settings/toggle_auto', methods=['POST'])
 def toggle_auto():
-    conn = get_db()
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT value FROM settings WHERE key='auto_backup_enabled'").fetchone()
-        try:
-            current = json.loads(row['value']) if row else False
-        except (TypeError, ValueError):
-            current = False
-        if not isinstance(current, bool):
-            current = str(current).lower() in ('1', 'true', 'yes', 'on')
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('auto_backup_enabled', ?, ?)",
-            (json.dumps(not current), time.time())
-        )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+    call_db("toggle_auto_enabled")
     return redirect(url_for('backup.settings'))
+
 
 @backup_bp.route('/settings/add_chat', methods=['POST'])
 def add_chat():
