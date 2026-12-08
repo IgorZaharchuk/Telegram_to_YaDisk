@@ -1,0 +1,97 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
+
+from application_service import ApplicationService, OperationResult
+from process_control import acquire_instance_lock, release_instance_lock
+
+
+class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
+    def make_service(self, directory, database, **kwargs):
+        return ApplicationService(
+            database,
+            Path(directory) / "backup.lock",
+            kwargs.pop("process_running", lambda: False),
+            download_base_dir=directory,
+            **kwargs,
+        )
+
+    async def test_clear_queue_runs_under_shared_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Mock()
+            database.clear_queue = AsyncMock(return_value=7)
+            service = self.make_service(directory, database)
+
+            result = await service.clear_queue()
+
+            self.assertEqual(result, OperationResult(True, "ok", 7))
+            database.clear_queue.assert_awaited_once()
+            self.assertFalse(Path(directory, "backup.lock").exists() is False)
+
+    async def test_maintenance_is_rejected_when_worker_is_running(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Mock()
+            database.clear_queue = AsyncMock()
+            service = self.make_service(
+                directory, database, process_running=lambda: True
+            )
+
+            result = await service.clear_queue()
+
+            self.assertEqual(result, OperationResult(False, "running"))
+            database.clear_queue.assert_not_awaited()
+
+    async def test_maintenance_is_rejected_when_lock_is_busy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Mock()
+            database.clear_queue = AsyncMock()
+            service = self.make_service(directory, database)
+            lock_fd = acquire_instance_lock(service.lock_path)
+            try:
+                result = await service.clear_queue()
+            finally:
+                release_instance_lock(lock_fd)
+
+            self.assertEqual(result, OperationResult(False, "busy"))
+            database.clear_queue.assert_not_awaited()
+
+    async def test_cleanup_fails_closed_when_protected_paths_cannot_be_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Mock()
+            database.get_download_dir = AsyncMock(return_value="downloads")
+            database.get_queue_protected_paths = AsyncMock(
+                side_effect=RuntimeError("database unavailable")
+            )
+            cleanup = Mock()
+            service = self.make_service(directory, database, cleanup=cleanup)
+
+            result = await service.cleanup_temporary_files()
+
+            self.assertEqual(
+                result, OperationResult(False, "database_or_cleanup_error")
+            )
+            cleanup.assert_not_called()
+
+    async def test_cleanup_uses_database_paths_and_queue_protection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Mock()
+            database.get_download_dir = AsyncMock(return_value="custom-downloads")
+            database.get_queue_protected_paths = AsyncMock(
+                return_value=["custom-downloads/active.part"]
+            )
+            cleanup = Mock(return_value=3)
+            service = self.make_service(directory, database, cleanup=cleanup)
+
+            result = await service.cleanup_temporary_files()
+
+            self.assertEqual(result, OperationResult(True, "ok", 3))
+            cleanup.assert_called_once_with(
+                "custom-downloads",
+                ["custom-downloads/active.part"],
+                base_dir=Path(directory),
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
