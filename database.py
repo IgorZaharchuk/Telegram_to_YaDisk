@@ -1004,13 +1004,6 @@ class DatabaseManager:
 
         await self._with_transaction(op)
 
-    async def update_file_state(self, chat_id: int, message_id: int, state: int) -> bool:
-        """Обновляет статус файла."""
-        async def op(db_conn):
-            cursor = await db_conn.execute("UPDATE files SET state = ?, attempts = 0, last_error = NULL WHERE chat_id = ? AND message_id = ?", (state, chat_id, message_id))
-            return cursor.rowcount > 0
-        return await self._with_transaction(op)
-    
     async def _with_transaction(self, operation: Callable[[aiosqlite.Connection], Awaitable[Any]], max_retries: int = 5) -> Any:
         """Выполняет операцию в транзакции с retry при блокировках."""
         last_error = None
@@ -1826,12 +1819,6 @@ class DatabaseManager:
                 await db_conn.execute(f"UPDATE queue_items SET {', '.join(updates)} WHERE key = ?", tuple(params))
             await self._with_transaction(do_update)
     
-    async def delete_queue_item(self, key: str) -> None:
-        """Удаляет элемент из очереди."""
-        async def op(db_conn):
-            await db_conn.execute("DELETE FROM queue_items WHERE key = ?", (key,))
-        await self._with_transaction(op)
-    
     async def clear_queue(self) -> None:
         """Атомарно очищает все очереди."""
         async def op(db_conn):
@@ -1992,18 +1979,6 @@ class DatabaseManager:
             items.append(item)
         return items
     
-    async def add_retry(self, key: str, delay: float) -> None:
-        """Добавляет задачу на повторную попытку."""
-        async def op(db_conn):
-            await db_conn.execute("INSERT OR REPLACE INTO queue_retry (key, retry_at) VALUES (?, ?)", (key, time.time() + delay))
-        await self._with_transaction(op)
-    
-    async def cancel_retry(self, key: str) -> None:
-        """Отменяет повторную попытку."""
-        async def op(db_conn):
-            await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
-        await self._with_transaction(op)
-    
     async def update_progress(self, key: str, data: dict, worker_id: Optional[str] = None) -> bool:
         """Обновляет прогресс и heartbeat только у текущего владельца задания."""
         now = time.time()
@@ -2031,12 +2006,6 @@ class DatabaseManager:
         except Exception as error:
             logger.debug("Не удалось обновить прогресс %s: %s", key, error)
             return False
-    
-    async def clear_progress(self, key: str) -> None:
-        """Очищает прогресс элемента."""
-        async def op(db_conn):
-            await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (key,))
-        await self._with_transaction(op)
     
     async def add_history(self, entry: dict) -> None:
         """Добавляет запись в историю."""
@@ -3116,32 +3085,6 @@ class DatabaseManager:
             'chat_summary': chat_summary, 'timestamp': now, 'web': web,
         }
 
-    async def mark_file_failed(self, chat_id: int, message_id: int, error: str, max_attempts: int = 3) -> bool:
-        """Атомарно увеличивает счётчик ошибок файла."""
-        async def op(db_conn):
-            cursor = await db_conn.execute(
-                "SELECT attempts FROM files WHERE chat_id = ? AND message_id = ?",
-                (chat_id, message_id)
-            )
-            row = await cursor.fetchone()
-            if not row:
-                return False
-            attempts = (row['attempts'] or 0) + 1
-            if attempts >= max_attempts:
-                await db_conn.execute(
-                    "UPDATE files SET state = ?, attempts = ?, last_error = ? "
-                    "WHERE chat_id = ? AND message_id = ?",
-                    (STATE_ERROR, attempts, error[:200], chat_id, message_id)
-                )
-            else:
-                await db_conn.execute(
-                    "UPDATE files SET attempts = ?, last_error = ? "
-                    "WHERE chat_id = ? AND message_id = ?",
-                    (attempts, error[:200], chat_id, message_id)
-                )
-            return True
-        return await self._with_transaction(op)
-    
 
 
 _db_manager: Optional[DatabaseManager] = None
