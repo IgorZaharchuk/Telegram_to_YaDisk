@@ -137,12 +137,13 @@ class ApplicationService:
         except Exception:
             return OperationResult(False, "telegram_or_database_error")
         finally:
-            if client is not None and client.is_connected:
-                try:
+            try:
+                if client is not None and client.is_connected:
                     await client.stop()
-                except Exception:
-                    pass
-            release_instance_lock(lock_fd)
+            except Exception:
+                pass
+            finally:
+                release_instance_lock(lock_fd)
 
     async def clear_queue(self) -> OperationResult:
         return await self._run_while_stopped(self.database.clear_queue)
