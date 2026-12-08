@@ -617,16 +617,18 @@ class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
                 (10, 1, 102, 3, 'skipped-md5', 0),
                 (10, 2, 201, 5, NULL, 0),
                 (10, 2, 202, 4, NULL, 0),
+                (10, 1, 203, 1, NULL, 0),
                 (20, 1, 301, 2, 'other-chat', 0);
             INSERT INTO queue_items VALUES
                 ('10:101', 10, 1, 'completed', 2, NULL, 1, 1, '/old/101', '/old/101-c'),
                 ('10:102', 10, 1, 'completed', 2, NULL, 1, 1, '/old/102', '/old/102-c'),
                 ('10:201', 10, 2, 'failed', 3, 'error', 2, 2, '', ''),
                 ('10:202', 10, 2, 'failed', 3, 'terminal error', 3, 3, '', ''),
+                ('10:203', 10, 1, 'pending_upload', 0, NULL, 1, 1, '/active/203', ''),
                 ('20:301', 20, 1, 'completed', 1, NULL, 1, 1, '/other', '');
             INSERT INTO queue_retry VALUES ('10:101'), ('10:102'), ('10:201');
-            INSERT INTO queue_processing VALUES ('10:101'), ('10:102'), ('10:201');
-            INSERT INTO active_progress VALUES ('10:101'), ('10:102'), ('10:201');
+            INSERT INTO queue_processing VALUES ('10:101'), ('10:102'), ('10:201'), ('10:203');
+            INSERT INTO active_progress VALUES ('10:101'), ('10:102'), ('10:201'), ('10:203');
         """)
         await connection.commit()
         manager = object.__new__(DatabaseManager)
@@ -662,6 +664,7 @@ class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
                     ("10:102", "pending_check", 0, "", ""),
                     ("10:201", "pending_check", 0, "", ""),
                     ("10:202", "failed", 3, "", ""),
+                    ("10:203", "pending_upload", 0, "/active/203", ""),
                 ],
             )
             cursor = await connection.execute("SELECT COUNT(*) FROM queue_retry WHERE key LIKE '10:%'")
@@ -671,7 +674,7 @@ class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
                     f"SELECT key FROM {table} ORDER BY key"
                 )
                 self.assertEqual(
-                    [row["key"] for row in await cursor.fetchall()], []
+                    [row["key"] for row in await cursor.fetchall()], ["10:203"]
                 )
 
             await manager.set_all_topics_selected(10, selected=False)
