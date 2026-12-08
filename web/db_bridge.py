@@ -14,6 +14,7 @@ from concurrent.futures import TimeoutError as FutureTimeoutError
 from typing import Any
 
 from database import DatabaseManager
+from pathlib import Path
 
 
 _state_lock = threading.Lock()
@@ -76,6 +77,45 @@ async def _invoke(method: str, args: tuple[Any, ...], kwargs: dict[str, Any]) ->
     if not asyncio.iscoroutine(result) and not hasattr(result, "__await__"):
         raise TypeError(f"DatabaseManager.{method} did not return an awaitable")
     return await result
+
+
+async def _invoke_application(method: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+    """Run one shared application operation on this worker's DB event loop."""
+    global _manager
+    if _manager is None:
+        _manager = DatabaseManager()
+    from application_service import ApplicationService
+    from process_control import get_owned_main_pid, is_instance_locked
+
+    project_dir = Path(__file__).resolve().parents[1]
+    lock_path = Path(os.getenv("TG2YA_LOCK_FILE", str(project_dir / "backup.lock")))
+    pid_path = Path(os.getenv("TG2YA_PID_FILE", str(project_dir / "backup.pid")))
+    main_script = project_dir / "main.py"
+
+    def process_running() -> bool:
+        return is_instance_locked(lock_path) or get_owned_main_pid(pid_path, main_script) is not None
+
+    service = ApplicationService(_manager, lock_path, process_running, project_dir)
+    operation = getattr(service, method, None)
+    if operation is None or not callable(operation):
+        raise AttributeError(f"Unknown application service operation: {method}")
+    return await operation(*args, **kwargs)
+
+
+def call_application(
+    method: str,
+    *args: Any,
+    timeout: float | None = 30,
+    **kwargs: Any,
+) -> Any:
+    """Call an ApplicationService operation from a synchronous Flask route."""
+    loop = _get_loop()
+    future = asyncio.run_coroutine_threadsafe(_invoke_application(method, args, kwargs), loop)
+    try:
+        return future.result(timeout=timeout)
+    except FutureTimeoutError:
+        future.cancel()
+        raise TimeoutError(f"ApplicationService.{method} timed out") from None
 
 
 def call_db(
