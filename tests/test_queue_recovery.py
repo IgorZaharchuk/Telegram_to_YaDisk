@@ -437,18 +437,19 @@ class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
         )
 
         class DB:
-            async def _with_transaction(self, operation):
-                class Connection:
-                    async def execute(self, sql, params=()):
-                        cursor = connection.execute(sql, params)
-                        class Result:
-                            async def fetchone(self):
-                                row = cursor.fetchone()
-                                return dict(row) if row else None
-                        return Result()
-                result = await operation(Connection())
+            async def release_queue_claim(self, key, worker_id):
+                row = connection.execute(
+                    "SELECT worker_id FROM queue_processing WHERE key = ?", (key,)
+                ).fetchone()
+                if not row or row["worker_id"] != worker_id:
+                    return False
+                connection.execute("DELETE FROM active_progress WHERE key = ?", (key,))
+                connection.execute(
+                    "DELETE FROM queue_processing WHERE key = ? AND worker_id = ?",
+                    (key, worker_id)
+                )
                 connection.commit()
-                return result
+                return True
 
         queue = QueueSystem.__new__(QueueSystem)
         queue.db = DB()
