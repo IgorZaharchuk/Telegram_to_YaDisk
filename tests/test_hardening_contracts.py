@@ -33,7 +33,7 @@ class HardeningContractTests(unittest.TestCase):
                 self.assertIn('__version__ = "0.19.0"', source)
 
     def test_project_python_minimum_is_consistent(self):
-        self.assertEqual(MIN_PYTHON_VERSION, (3, 10))
+        self.assertEqual(MIN_PYTHON_VERSION, (3, 14))
 
     def test_scheduler_uses_database_always_on_policy_for_empty_windows(self):
         source = (ROOT / "telegram_bot.py").read_text(encoding="utf-8")
