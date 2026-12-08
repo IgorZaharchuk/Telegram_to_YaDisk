@@ -1049,6 +1049,68 @@ class DatabaseManager:
 
         return await self._with_transaction(op)
 
+    async def fail_queue_item(
+        self, key: str, chat_id: int, message_id: int,
+        worker_id: Optional[str], error: str, status: str,
+        attempts: int, last_attempt_time: float,
+        retry_delay: Optional[float] = None,
+        compressed_path: Optional[str] = None,
+    ) -> str:
+        """Atomically records a worker failure without resurrecting deselected files."""
+        async def op(db_conn):
+            if worker_id:
+                cursor = await db_conn.execute(
+                    "SELECT worker_id FROM queue_processing WHERE key = ?", (key,)
+                )
+                row = await cursor.fetchone()
+                if not row or row['worker_id'] != worker_id:
+                    return "ignored"
+
+            cursor = await db_conn.execute(
+                "SELECT state FROM files WHERE chat_id = ? AND message_id = ?",
+                (chat_id, message_id)
+            )
+            state_row = await cursor.fetchone()
+            if not state_row or state_row['state'] != STATE_SELECTED:
+                for table in ('queue_retry', 'active_progress', 'queue_processing', 'queue_items'):
+                    await db_conn.execute(
+                        "DELETE FROM " + table + " WHERE key = ?", (key,)
+                    )
+                return "deselected"
+
+            await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
+            await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (key,))
+            await db_conn.execute("DELETE FROM queue_processing WHERE key = ?", (key,))
+
+            if compressed_path:
+                await db_conn.execute(
+                    "UPDATE queue_items SET compressed_path = ? WHERE key = ?",
+                    (compressed_path, key)
+                )
+
+            now = time.time()
+            await db_conn.execute(
+                """UPDATE queue_items SET status = ?, attempts = ?,
+                   last_error = ?, last_attempt_time = ?, updated_at = ? WHERE key = ?""",
+                (status, attempts, error, last_attempt_time, now, key)
+            )
+
+            if status == STATUS_FAILED:
+                await db_conn.execute(
+                    "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
+                    (STATE_ERROR, chat_id, message_id)
+                )
+                return "failed"
+
+            if retry_delay is not None:
+                await db_conn.execute(
+                    "INSERT OR REPLACE INTO queue_retry (key, retry_at) VALUES (?, ?)",
+                    (key, time.time() + retry_delay)
+                )
+            return "retry"
+
+        return await self._with_transaction(op)
+
     async def select_topic(self, chat_id: int, topic_id: int) -> None:
         """Выбирает тему для загрузки."""
         async def op(db: aiosqlite.Connection) -> None:
