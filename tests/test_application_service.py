@@ -56,6 +56,18 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result, OperationResult(False, "busy"))
             database.clear_queue.assert_not_awaited()
 
+    async def test_clear_errors_remains_available_while_worker_runs(self):
+        database = Mock()
+        database.clear_errors = AsyncMock(return_value=2)
+        with tempfile.TemporaryDirectory() as directory:
+            service = self.make_service(
+                directory, database, process_running=lambda: True
+            )
+            result = await service.clear_errors()
+
+        self.assertEqual(result, OperationResult(True, "ok", 2))
+        database.clear_errors.assert_awaited_once()
+
     async def test_cleanup_fails_closed_when_protected_paths_cannot_be_read(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Mock()
