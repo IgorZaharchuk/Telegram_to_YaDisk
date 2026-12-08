@@ -912,6 +912,98 @@ class DatabaseManager:
             return stale_paths
         return await self._with_transaction(op)
 
+    async def reconcile_full_scan_snapshot(
+        self, chat_id: int, new_message_ids: Set[int],
+        actual_topic_ids: Set[int], topics_load_complete: bool
+    ) -> List[Tuple[int, str]]:
+        """Removes stale files and topics after a verified complete Telegram scan."""
+        new_ids = {int(value) for value in new_message_ids}
+        actual_ids = {int(value) for value in actual_topic_ids}
+        removed_topics: List[Tuple[int, str]] = []
+
+        async def op(db_conn):
+            if topics_load_complete:
+                cursor = await db_conn.execute(
+                    "SELECT topic_id, topic_name FROM topics WHERE chat_id = ?",
+                    (chat_id,)
+                )
+                db_topics = await cursor.fetchall()
+                for topic in db_topics:
+                    topic_id = int(topic['topic_id'])
+                    if topic_id not in actual_ids and topic_id != 0:
+                        for table in ("queue_retry", "active_progress", "queue_processing"):
+                            await db_conn.execute(
+                                "DELETE FROM " + table + " WHERE key IN "
+                                "(SELECT key FROM queue_items WHERE chat_id = ? AND topic_id = ?)",
+                                (chat_id, topic_id)
+                            )
+                        await db_conn.execute(
+                            "DELETE FROM queue_items WHERE chat_id = ? AND topic_id = ?",
+                            (chat_id, topic_id)
+                        )
+                        await db_conn.execute(
+                            "DELETE FROM topics WHERE chat_id = ? AND topic_id = ?",
+                            (chat_id, topic_id)
+                        )
+                        await db_conn.execute(
+                            "DELETE FROM files WHERE chat_id = ? AND topic_id = ?",
+                            (chat_id, topic_id)
+                        )
+                        removed_topics.append((topic_id, topic['topic_name']))
+
+            cursor = await db_conn.execute(
+                "SELECT message_id FROM files WHERE chat_id = ?", (chat_id,)
+            )
+            existing_ids = {row['message_id'] for row in await cursor.fetchall()}
+            for message_id in existing_ids - new_ids:
+                key = f"{chat_id}:{message_id}"
+                for table in ("queue_retry", "active_progress", "queue_processing", "queue_items"):
+                    await db_conn.execute(
+                        "DELETE FROM " + table + " WHERE key = ?", (key,)
+                    )
+                await db_conn.execute(
+                    "DELETE FROM files WHERE chat_id = ? AND message_id = ?",
+                    (chat_id, message_id)
+                )
+
+            cursor = await db_conn.execute(
+                "SELECT key, message_id FROM queue_items WHERE chat_id = ?",
+                (chat_id,)
+            )
+            for queued in await cursor.fetchall():
+                if queued['message_id'] not in new_ids:
+                    for table in ("queue_retry", "active_progress", "queue_processing", "queue_items"):
+                        await db_conn.execute(
+                            "DELETE FROM " + table + " WHERE key = ?", (queued['key'],)
+                        )
+            return removed_topics
+
+        return await self._with_transaction(op)
+
+    async def recalculate_chat_file_stats(self, chat_id: int) -> None:
+        """Recalculates the chat's file totals after a full scan reconciliation."""
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE chat_id = ?",
+                (chat_id,)
+            )
+            row = await cursor.fetchone()
+            actual_total, actual_bytes = row[0], row[1] or 0
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files "
+                "WHERE chat_id = ? AND state IN (?, ?)",
+                (chat_id, STATE_UPLOADED, STATE_SKIPPED)
+            )
+            uploaded_row = await cursor.fetchone()
+            actual_uploaded, uploaded_bytes = uploaded_row[0], uploaded_row[1] or 0
+            await db_conn.execute(
+                "UPDATE chat_stats SET total = ?, uploaded = ?, total_bytes = ?, "
+                "uploaded_bytes = ?, updated_at = ? WHERE chat_id = ?",
+                (actual_total, actual_uploaded, actual_bytes, uploaded_bytes, time.time(), chat_id)
+            )
+
+        await self._with_transaction(op)
+
     async def update_file_state(self, chat_id: int, message_id: int, state: int) -> bool:
         """Обновляет статус файла."""
         async def op(db_conn):
