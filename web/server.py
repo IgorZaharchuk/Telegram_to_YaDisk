@@ -30,7 +30,7 @@ __version__ = "0.19.0"
 Автообновление, прогресс-бары, сессионные счётчики
 """
 
-import json, time, subprocess, re, shutil
+import json, time, shutil
 from datetime import datetime
 from flask import Flask, abort, render_template, request, redirect, url_for, Blueprint, jsonify
 
