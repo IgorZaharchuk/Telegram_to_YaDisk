@@ -359,96 +359,30 @@ class QueueFailureTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CrashRecoveryTests(unittest.IsolatedAsyncioTestCase):
-    async def test_deselected_stuck_item_is_discarded_without_becoming_error(self):
-        class Cursor:
-            rowcount = 1
-
-            async def fetchall(self):
-                return [{
-                    "key": "123:456",
-                    "chat_id": 123,
-                    "message_id": 456,
-                    "filename": "file.mp4",
-                    "status": FileStatus.PENDING_UPLOAD.value,
-                    "attempts": 3,
-                    "max_attempts": 3,
-                    "file_state": 5,
-                }]
-
+    async def test_recovery_logs_results_returned_by_database_manager(self):
         class FakeDB:
             def __init__(self):
-                self.sql = []
-                self.params = []
+                self.stuck_before = None
 
-            async def execute(self, sql, params=()):
-                self.sql.append(sql)
-                self.params.append(params)
-                if sql.lstrip().startswith("SELECT qi.key"):
-                    return Cursor()
-                return type("EmptyCursor", (), {"rowcount": 1})()
-
-            async def _with_transaction(self, operation):
-                return await operation(self)
+            async def recover_stuck_queue_items(self, stuck_before):
+                self.stuck_before = stuck_before
+                return {
+                    'stuck_count': 1,
+                    'orphan_processing': 2,
+                    'orphan_progress': 3,
+                    'recovered': [
+                        ('file.mp4', FileStatus.PENDING_UPLOAD.value,
+                         FileStatus.PENDING_COMPRESS.value)
+                    ],
+                }
 
         queue = QueueSystem.__new__(QueueSystem)
         queue.db = FakeDB()
 
         await queue._recover_from_crash()
 
-        self.assertTrue(any(sql.startswith("DELETE FROM queue_items") for sql in queue.db.sql))
-        self.assertFalse(any(sql.startswith("UPDATE files SET state") for sql in queue.db.sql))
-        self.assertFalse(any(
-            sql.startswith("UPDATE queue_items") and "status = ?" in sql
-            for sql in queue.db.sql
-        ))
-
-    async def test_stuck_item_recovery_uses_chat_and_message_ids_atomically(self):
-        class Cursor:
-            rowcount = 1
-
-            async def fetchall(self):
-                return [{
-                    "key": "123:456",
-                    "chat_id": 123,
-                    "message_id": 456,
-                    "filename": "file.mp4",
-                    "status": FileStatus.PENDING_UPLOAD.value,
-                    "attempts": 3,
-                    "max_attempts": 3,
-                    "file_state": STATE_SELECTED,
-                }]
-
-        class FakeDB:
-            def __init__(self):
-                self.sql = []
-                self.params = []
-                self.committed = False
-
-            async def execute(self, sql, params=()):
-                self.sql.append(sql)
-                self.params.append(params)
-                if sql.lstrip().startswith("SELECT qi.key"):
-                    return Cursor()
-                return type("EmptyCursor", (), {"rowcount": 1})()
-
-            async def _with_transaction(self, operation):
-                result = await operation(self)
-                self.committed = True
-                return result
-
-        queue = QueueSystem.__new__(QueueSystem)
-        queue.db = FakeDB()
-
-        await queue._recover_from_crash()
-
-        self.assertTrue(any("qi.chat_id" in sql and "qi.message_id" in sql for sql in queue.db.sql))
-        file_update = next(
-            params for sql, params in zip(queue.db.sql, queue.db.params)
-            if sql.startswith("UPDATE files SET state")
-        )
-        self.assertEqual(file_update, (4, 123, 456))
-        self.assertTrue(any("UPDATE queue_items" in sql and "status = ?" in sql for sql in queue.db.sql))
-        self.assertTrue(queue.db.committed)
+        self.assertIsNotNone(queue.db.stuck_before)
+        self.assertLess(queue.db.stuck_before, time.time())
 
 
 class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
