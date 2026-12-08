@@ -2634,15 +2634,17 @@ class DatabaseManager:
                         updated_chat_ids.append(value)
 
             cursor = await db_conn.execute(
-                "SELECT uploaded, compressed, saved_bytes, total_bytes "
-                "FROM chat_stats WHERE chat_id = ?",
+                "SELECT COUNT(*) FROM history WHERE chat_id = ? AND status = 'uploaded'",
                 (chat_id,)
             )
-            row = await cursor.fetchone()
-            uploaded, compressed, saved_bytes, total_bytes = (
-                (row['uploaded'], row['compressed'], row['saved_bytes'], row['total_bytes'])
-                if row else (0, 0, 0, 0)
+            uploaded = (await cursor.fetchone())[0]
+            cursor = await db_conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(size - COALESCE(compressed_size, 0)), 0) "
+                "FROM history WHERE chat_id = ? AND status = 'compressed' "
+                "AND size > 0 AND ((size - COALESCE(compressed_size, 0)) * 100.0 / size) >= 5",
+                (chat_id,)
             )
+            compressed, saved_bytes = await cursor.fetchone()
 
             cursor = await db_conn.execute(
                 "SELECT COUNT(*) FROM history WHERE chat_id = ? AND status = 'downloaded'", (chat_id,)
