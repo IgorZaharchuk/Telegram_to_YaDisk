@@ -1634,7 +1634,7 @@ class DatabaseManager:
                 STATE_SKIPPED, STATE_UNLOADED,
             )
         )
-        row = await cursor.fetchone()
+        row = dict(await cursor.fetchone())
         total = row["total"] or 0
         uploaded = row["uploaded"] or 0
         skipped_files = row["skipped_files"] or 0
@@ -1947,7 +1947,7 @@ class DatabaseManager:
         """Возвращает возраст последнего heartbeat активной обработки."""
         cutoff = time.time() - max(0, max_age)
         cursor = await self.execute(
-            """SELECT MAX(updated_at) FROM (
+            """SELECT MAX(updated_at) AS heartbeat_at FROM (
                    SELECT updated_at FROM queue_processing WHERE updated_at > ?
                    UNION ALL
                    SELECT updated_at FROM active_progress WHERE updated_at > ?
@@ -1955,7 +1955,8 @@ class DatabaseManager:
             (cutoff, cutoff)
         )
         row = await cursor.fetchone()
-        return max(0.0, time.time() - row[0]) if row and row[0] else 0.0
+        heartbeat_at = dict(row)["heartbeat_at"] if row else None
+        return max(0.0, time.time() - heartbeat_at) if heartbeat_at else 0.0
 
     async def get_active_items(self) -> List[dict]:
         """Возвращает активные элементы очереди."""
