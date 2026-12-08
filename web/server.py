@@ -680,15 +680,12 @@ def save_settings():
 
 @backup_bp.route('/start', methods=['POST'])
 def start_backup():
-    if not is_running():
-        subprocess.Popen(
-            [PYTHON, MAIN_PY],
-            cwd=PROJECT_DIR,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+    result = call_application("start_backup", [PYTHON, MAIN_PY], PROJECT_DIR)
+    if not result.ok:
+        message = 'Резервное копирование уже запущено' if result.code == 'running' else 'Не удалось запустить резервное копирование'
+        return redirect(url_for('backup.dashboard', msg=message))
     return redirect(url_for('backup.dashboard'))
+
 
 @backup_bp.route('/stop', methods=['POST'])
 def stop_backup():
