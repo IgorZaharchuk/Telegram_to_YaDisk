@@ -1644,19 +1644,6 @@ class DatabaseManager:
             return len(error_ids)
         return await self._with_transaction(op)
 
-    async def get_stats(self, chat_id: int, topic_id: Optional[int] = None) -> dict:
-        """Возвращает статистику по чату/теме."""
-        if topic_id is not None:
-            cursor: aiosqlite.Cursor = await self.execute("SELECT COUNT(*) as total, SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) as uploaded, SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) as new_count, SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) as error_count, SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) as selected_count, SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) as unloaded_count FROM files WHERE chat_id = ? AND topic_id = ?", (STATE_UPLOADED, STATE_NEW, STATE_ERROR, STATE_SELECTED, STATE_UNLOADED, chat_id, topic_id))
-        else:
-            cursor = await self.execute("SELECT COUNT(*) as total, SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) as uploaded, SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) as new_count, SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) as error_count, SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) as selected_count, SUM(CASE WHEN state = ? THEN 1 ELSE 0 END) as unloaded_count FROM files WHERE chat_id = ?", (STATE_UPLOADED, STATE_NEW, STATE_ERROR, STATE_SELECTED, STATE_UNLOADED, chat_id))
-        row: Optional[aiosqlite.Row] = await cursor.fetchone()
-        if not row:
-            return {'total': 0, 'uploaded': 0, 'new': 0, 'error': 0, 'selected': 0, 'unloaded': 0, 'pending': 0}
-        total: int = row['total'] or 0
-        uploaded: int = row['uploaded'] or 0
-        return {'total': total, 'uploaded': uploaded, 'new': row['new_count'] or 0, 'error': row['error_count'] or 0, 'selected': row['selected_count'] or 0, 'unloaded': row['unloaded_count'] or 0, 'pending': total - uploaded}
-    
     async def get_all_stats(self) -> dict:
         """Возвращает общую статистику."""
         cursor: aiosqlite.Cursor = await self.execute("SELECT COUNT(*) as total FROM files")
@@ -1818,35 +1805,6 @@ class DatabaseManager:
         cursor: aiosqlite.Cursor = await self.execute(sql, params)
         return [dict(r) for r in await cursor.fetchall()]
     
-    async def get_next_queue_item(self, status: str, file_type: Optional[str] = None, exclude_keys: Optional[List[str]] = None) -> Optional[dict]:
-        """Возвращает следующий элемент очереди для обработки."""
-        sql, params = "SELECT * FROM queue_items WHERE status = ?", [status]
-        if file_type:
-            sql += " AND file_type = ?"
-            params.append(file_type)
-        if exclude_keys:
-            placeholders: str = ','.join('?' * len(exclude_keys))
-            sql += f" AND key NOT IN ({placeholders})"
-            params.extend(exclude_keys)
-        sql += " ORDER BY created_at LIMIT 1"
-        cursor: aiosqlite.Cursor = await self.execute(sql, tuple(params))
-        row: Optional[aiosqlite.Row] = await cursor.fetchone()
-        if not row:
-            return None
-        item: dict = dict(row)
-        item['metadata'] = json.loads(item['metadata']) if item['metadata'] else {}
-        item['file_info'] = json.loads(item['file_info']) if item['file_info'] else {}
-        return item
-    
-    async def update_queue_status(self, key: str, status: str, attempts: Optional[int] = None, last_error: Optional[str] = None) -> None:
-        """Обновляет статус элемента очереди."""
-        async def op(db_conn):
-            if attempts is not None:
-                await db_conn.execute("UPDATE queue_items SET status = ?, attempts = ?, last_error = ?, updated_at = ? WHERE key = ?", (status, attempts, last_error, time.time(), key))
-            else:
-                await db_conn.execute("UPDATE queue_items SET status = ?, updated_at = ? WHERE key = ?", (status, time.time(), key))
-        await self._with_transaction(op)
-    
     async def update_queue_item_paths(self, key: str, local_path: Optional[str] = None, compressed_path: Optional[str] = None, file_size: Optional[int] = None) -> None:
         """Атомарно обновляет пути и размер элемента очереди."""
         updates: List[str] = []
@@ -1932,17 +1890,6 @@ class DatabaseManager:
         row: aiosqlite.Row = await cursor.fetchone()
         return (row[0] or 0) > 0
 
-    async def add_processing(self, key: str, worker_id: int, worker_type: str) -> bool:
-        """Добавляет запись о обработке элемента."""
-        try:
-            async def op(db_conn):
-                now: float = time.time()
-                cursor = await db_conn.execute("INSERT OR IGNORE INTO queue_processing (key, worker_id, worker_type, started_at, updated_at) VALUES (?, ?, ?, ?, ?)", (key, worker_id, worker_type, now, now))
-                return cursor.rowcount == 1
-            return await self._with_transaction(op)
-        except Exception:
-            return False
-    
     async def remove_processing(self, key: str) -> None:
         """Удаляет запись о обработке элемента."""
         async def op(db_conn):
@@ -3221,41 +3168,6 @@ class DatabaseManager:
             'chat_summary': chat_summary, 'timestamp': now, 'web': web,
         }
 
-    async def generate_bot_status(self) -> dict:
-        """Compatibility alias for the shared bot/web status snapshot."""
-        return await self.generate_status_snapshot()
-
-    async def has_selected_with_pending(self, chat_ids: Optional[List[int]] = None) -> bool:
-        """Проверяет, есть ли выбранные файлы для обработки."""
-        if chat_ids:
-            placeholders: str = ','.join('?' * len(chat_ids))
-            cursor: aiosqlite.Cursor = await self.execute(f"""SELECT COUNT(*) FROM files f JOIN topics t ON f.chat_id = t.chat_id AND f.topic_id = t.topic_id WHERE t.is_selected = 1 AND f.state NOT IN (?, ?) AND f.chat_id IN ({placeholders})""", (STATE_UPLOADED, STATE_SKIPPED, *chat_ids))
-        else:
-            cursor = await self.execute("""SELECT COUNT(*) FROM files f JOIN topics t ON f.chat_id = t.chat_id AND f.topic_id = t.topic_id WHERE t.is_selected = 1 AND f.state NOT IN (?, ?)""", (STATE_UPLOADED, STATE_SKIPPED))
-        row: aiosqlite.Row = await cursor.fetchone()
-        return (row[0] or 0) > 0
-    
-    async def get_retry_items(self) -> List[dict]:
-        """Возвращает просроченные повторы и атомарно снимает их расписание."""
-        async def op(db_conn):
-            cursor = await db_conn.execute(
-                "SELECT key FROM queue_retry WHERE retry_at <= ?", (time.time(),)
-            )
-            keys = [row['key'] for row in await cursor.fetchall()]
-            if keys:
-                await db_conn.executemany(
-                    "DELETE FROM queue_retry WHERE key = ?", [(key,) for key in keys]
-                )
-            return keys
-
-        keys = await self._with_transaction(op)
-        items = []
-        for key in keys:
-            item = await self.get_queue_item(key)
-            if item:
-                items.append(item)
-        return items
-    
     async def mark_file_failed(self, chat_id: int, message_id: int, error: str, max_attempts: int = 3) -> bool:
         """Атомарно увеличивает счётчик ошибок файла."""
         async def op(db_conn):
@@ -3282,16 +3194,6 @@ class DatabaseManager:
             return True
         return await self._with_transaction(op)
     
-    async def get_selected_topics(self, chat_id: int) -> List[int]:
-        """Возвращает ID выбранных тем."""
-        cursor: aiosqlite.Cursor = await self.execute("SELECT topic_id FROM topics WHERE chat_id = ? AND is_selected = 1", (chat_id,))
-        return [r['topic_id'] for r in await cursor.fetchall()]
-    
-    async def get_progress(self, key: str) -> Optional[dict]:
-        """Возвращает прогресс элемента."""
-        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM active_progress WHERE key = ?", (key,))
-        row: Optional[aiosqlite.Row] = await cursor.fetchone()
-        return dict(row) if row else None
 
 
 _db_manager: Optional[DatabaseManager] = None
