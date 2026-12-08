@@ -2200,35 +2200,11 @@ async def handle_add_chat(uid: int, bot: Any, context: ContextTypes.DEFAULT_TYPE
     """Начинает добавление чата."""
     context.user_data['state'] = 'add_chat'
     context.user_data['current_edit_id'] = edit_id
-    await safe_edit_or_send(bot, uid, edit_id, "➕ <b>ДОБАВЛЕНИЕ ЧАТА</b>\nОтправьте ID чата (-1001234567890):", Keyboard.back("chats"), is_user_action=True)
-
-
-def _parse_chat_id_input(value: str) -> Optional[int]:
-    """Принимает ID с единственным необязательным минусом."""
-    value = value.strip()
-    if not re.fullmatch(r"-?\d+", value):
-        return None
-    try:
-        return int(value)
-    except ValueError:
-        return None
-
-
-def _parse_window_time_input(value: str) -> Optional[str]:
-    """Разбирает пользовательское время без молчаливой очистки некорректного ввода."""
-    value = value.strip()
-    match = re.fullmatch(r"(\d{1,2})(?:(:|\.)(\d{2}))?", value)
-    if match is None:
-        return None
-    hour = int(match.group(1))
-    minute = int(match.group(3) or 0)
-    if not (0 <= hour <= 23 and 0 <= minute <= 59):
-        return None
-    return f"{hour:02d}:{minute:02d}"
+    await safe_edit_or_send(bot, uid, edit_id, "➕ <b>ДОБАВЛЕНИЕ ЧАТА</b>\nОтправьте ID чата или публичную ссылку https://t.me/username:", Keyboard.back("chats"), is_user_action=True)
 
 
 async def handle_add_chat_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Обрабатывает ввод ID чата."""
+    """Проверяет членство Telegram-аккаунта и добавляет чат."""
     uid: int = update.effective_user.id
     if uid not in ALLOWED_USERS:
         return
@@ -2237,15 +2213,26 @@ async def handle_add_chat_input(update: Update, context: ContextTypes.DEFAULT_TY
         await _telegram_api_call(update.message.delete)
     except Exception:
         pass
-    chat_id = _parse_chat_id_input(text)
-    if chat_id is None:
-        await send_temp_message(context.bot, uid, "❌ Неверный формат. Введите ID чата (-1001234567890)")
+
+    service = await get_application_service()
+    result = await service.resolve_and_add_chat(text)
+    if not result.ok:
+        messages = {
+            "invalid_input": "❌ Введите ID чата или публичную ссылку https://t.me/username. Пригласительные ссылки не поддерживаются",
+            "running": "⚠️ Сначала дождитесь завершения backup или сканирования",
+            "busy": "⚠️ Процесс запускается. Добавление чата отменено",
+            "credentials_missing": "❌ Не настроены API_ID/API_HASH Telegram",
+            "session_missing": "❌ Не найдена существующая пользовательская Telegram-сессия",
+            "not_member": "❌ Аккаунт Telegram не состоит в этом чате",
+            "telegram_or_database_error": "❌ Не удалось проверить чат или сохранить его",
+        }
+        await send_temp_message(bot=context.bot, uid=uid, text=messages.get(result.code, "❌ Не удалось добавить чат"))
         await show_chats(uid, context.bot, context.user_data.get('current_edit_id'))
         return
+
+    chat_id = int(result.value)
     if chat_id > 0:
         await send_temp_message(context.bot, uid, "⚠️ ID чата обычно начинается с -100", 4)
-    db: DatabaseManager = await get_db()
-    await db.add_chat_id(chat_id)
     invalidate_bot_status_cache()
     context.user_data.pop('state', None)
     await send_temp_message(context.bot, uid, f"✅ Чат {chat_id} добавлен")
