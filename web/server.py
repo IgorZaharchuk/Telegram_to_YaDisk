@@ -460,7 +460,8 @@ def settings():
         settings_dict = call_db("get_settings_snapshot", timeout=10)
         raw_windows = settings_dict.get('windows', [])
         windows = [
-            window for window in raw_windows
+            {**window, 'index': index}
+            for index, window in enumerate(raw_windows)
             if isinstance(window, dict)
             and isinstance(window.get('start'), str)
             and isinstance(window.get('end'), str)
