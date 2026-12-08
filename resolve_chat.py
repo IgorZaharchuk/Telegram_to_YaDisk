@@ -9,7 +9,6 @@ import os
 import sqlite3
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 from pyrogram import Client

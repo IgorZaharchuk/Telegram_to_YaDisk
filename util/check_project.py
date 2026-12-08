@@ -198,14 +198,6 @@ def main() -> None:
                 if path.exists():
                     size = path.stat().st_size
                     if file == '.env':
-                        with open(path, 'r') as f:
-                            content = f.read()
-                        values = {}
-                        for line in content.splitlines():
-                            if '=' in line and not line.lstrip().startswith('#'):
-                                key, value = line.split('=', 1)
-                                values[key.strip()] = value.strip().strip('"').strip("'")
-                        bot_configured = is_bot_configured(env_values)
                         session_path = get_local_session_path(project_root)
                         session_available = session_path.is_file() and session_path.stat().st_size > 0
                         configured = is_env_configured(env_values, session_available=session_available)

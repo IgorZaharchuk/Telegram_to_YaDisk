@@ -7,9 +7,7 @@ Telegram клиент для скачивания файлов с поддерж
 __version__ = "0.19.0"
 
 import os
-import sys
 import asyncio
-import json
 import time
 import uuid
 import re
