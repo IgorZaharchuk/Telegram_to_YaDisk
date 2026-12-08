@@ -7,6 +7,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import os
+import re
+from urllib.parse import urlsplit
 from typing import Any, Callable
 
 from file_cleanup import cleanup_temp_files
@@ -53,6 +56,92 @@ class ApplicationService:
             value = await operation()
             return OperationResult(True, "ok", value)
         finally:
+            release_instance_lock(lock_fd)
+
+    @staticmethod
+    def normalize_chat_identifier(raw: str) -> str | None:
+        """Accept only numeric IDs or a single public t.me username URL."""
+        value = str(raw or "").strip()
+        if re.fullmatch(r"-?\\d+", value):
+            return value
+        try:
+            parsed = urlsplit(value)
+        except ValueError:
+            return None
+        if (
+            parsed.scheme != "https"
+            or parsed.netloc.lower() not in {"t.me", "www.t.me"}
+            or parsed.query or parsed.fragment
+        ):
+            return None
+        parts = [part for part in parsed.path.split("/") if part]
+        if len(parts) != 1 or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", parts[0]):
+            return None
+        return parts[0]
+
+    async def resolve_and_add_chat(self, raw_identifier: str) -> OperationResult:
+        """Verify existing Telegram membership and add the chat under backup.lock."""
+        identifier = self.normalize_chat_identifier(raw_identifier)
+        if identifier is None:
+            return OperationResult(False, "invalid_input")
+        if self.process_running():
+            return OperationResult(False, "running")
+        lock_fd = acquire_instance_lock(self.lock_path)
+        if lock_fd is None:
+            return OperationResult(False, "busy")
+
+        client = None
+        try:
+            api_id = int(os.getenv("API_ID", "0"))
+            api_hash = os.getenv("API_HASH", "")
+            if not api_id or not api_hash:
+                return OperationResult(False, "credentials_missing")
+
+            download_dir = await self.database.get_download_dir()
+            workdir = Path(download_dir or "downloads").expanduser()
+            if not workdir.is_absolute():
+                workdir = self.download_base_dir / workdir
+            workdir.mkdir(parents=True, exist_ok=True)
+            session_string = os.getenv("STRING_SESSION", "")
+            if not session_string and not (workdir / "user_session.session").is_file():
+                return OperationResult(False, "session_missing")
+
+            from pyrogram import Client
+            from pyrogram.enums import ChatMemberStatus
+
+            client_kwargs = {
+                "name": "user_session",
+                "api_id": api_id,
+                "api_hash": api_hash,
+                "workdir": str(workdir),
+                "in_memory": False,
+            }
+            if session_string:
+                client_kwargs["session_string"] = session_string
+            client = Client(**client_kwargs)
+            await client.start()
+            chat = await client.get_chat(identifier)
+            member = await client.get_chat_member(chat.id, "me")
+            allowed = {
+                ChatMemberStatus.OWNER,
+                ChatMemberStatus.ADMINISTRATOR,
+                ChatMemberStatus.MEMBER,
+            }
+            if member.status not in allowed and not (
+                member.status == ChatMemberStatus.RESTRICTED and member.is_member
+            ):
+                return OperationResult(False, "not_member")
+            chat_id = int(chat.id)
+            await self.database.add_chat_id(chat_id)
+            return OperationResult(True, "ok", chat_id)
+        except Exception:
+            return OperationResult(False, "telegram_or_database_error")
+        finally:
+            if client is not None and client.is_connected:
+                try:
+                    await client.stop()
+                except Exception:
+                    pass
             release_instance_lock(lock_fd)
 
     async def clear_queue(self) -> OperationResult:
