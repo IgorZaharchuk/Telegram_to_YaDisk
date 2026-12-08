@@ -1477,12 +1477,13 @@ class StatusSnapshotJsonValidationTests(unittest.TestCase):
 
         self.assertEqual(DatabaseManager._status_counter(12), 12)
 
-    def test_auto_enabled_status_requires_a_json_boolean(self):
+    def test_auto_enabled_requires_an_actual_boolean_true(self):
         for value in ("false", "true", 1, 0, None, []):
             with self.subTest(value=value):
-                self.assertIsNot(value is True, True)
+                self.assertFalse(DatabaseManager._is_auto_enabled(value))
 
-        self.assertIs(True is True, True)
+        self.assertTrue(DatabaseManager._is_auto_enabled(True))
+        self.assertFalse(DatabaseManager._is_auto_enabled(False))
 
 
 class FileTypeSettingsValidationTests(unittest.IsolatedAsyncioTestCase):
