@@ -163,7 +163,7 @@ class WebSecurityTests(unittest.TestCase):
             process.cwd.return_value = "/tmp/unrelated-project"
             process.cmdline.return_value = ["python", "main.py"]
             with patch.object(web_server, "PID_FILE", pid_path):
-                with patch.object(web_server.psutil, "Process", return_value=process):
+                with patch("process_control.psutil.Process", return_value=process):
                     self.assertIsNone(web_server.get_backup_pid())
         finally:
             os.unlink(pid_path)
