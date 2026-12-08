@@ -466,7 +466,7 @@ def settings():
             and isinstance(window.get('end'), str)
         ] if isinstance(raw_windows, list) else []
         raw_auto = settings_dict.get('auto_backup_enabled', False)
-        auto = raw_auto if isinstance(raw_auto, bool) else str(raw_auto).lower() in ('1', 'true', 'yes', 'on')
+        auto = DatabaseManager._is_auto_enabled(raw_auto)
     except Exception:
         settings_dict = {}
         app.logger.exception("Не удалось загрузить настройки веб-панели")
