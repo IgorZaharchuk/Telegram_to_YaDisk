@@ -1782,7 +1782,7 @@ async def handle_backup_stop(uid: int, bot: Any, edit_id: Optional[int] = None, 
     global _launched_identity, _manual_stop_suppressed
     try:
         service = await get_application_service()
-        result = service.request_stop_backup(PID_FILE, MAIN_SCRIPT)
+        result = await service.request_stop_backup(PID_FILE, MAIN_SCRIPT)
         if not result.ok:
             await send_temp_message(bot, uid, "⚠️ Не найден принадлежащий этому проекту процесс main.py")
             return
@@ -1823,7 +1823,7 @@ async def handle_force_kill_confirm(uid: int, bot: Any, edit_id: Optional[int] =
     """Подтверждает безопасное принудительное завершение проверенного main.py."""
     global _launched_identity, _manual_stop_suppressed
     service = await get_application_service()
-    requested = service.request_stop_backup(PID_FILE, MAIN_SCRIPT)
+    requested = await service.request_stop_backup(PID_FILE, MAIN_SCRIPT)
     if not requested.ok:
         await send_temp_message(bot, uid, "⚠️ Процесс main.py уже завершён или не принадлежит проекту")
         await show_main(uid, bot, edit_id)
