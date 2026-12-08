@@ -44,6 +44,102 @@ class ScheduleTimeValidationTests(unittest.TestCase):
                     DatabaseManager._time_to_minutes(value)
 
 
+class QueueLifecycleDatabaseTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.connection = await aiosqlite.connect(":memory:")
+        self.connection.row_factory = aiosqlite.Row
+        await self.connection.executescript("""
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, chat_id INTEGER, message_id INTEGER,
+                filename TEXT, file_type TEXT, status TEXT, attempts INTEGER,
+                last_error TEXT, updated_at REAL, created_at REAL
+            );
+            CREATE TABLE queue_processing (
+                key TEXT PRIMARY KEY, worker_id TEXT, worker_type TEXT,
+                started_at REAL, updated_at REAL
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY, retry_at REAL);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
+            INSERT INTO queue_items VALUES
+                ('10:101', 10, 101, 'photo.jpg', 'photo', 'pending_check',
+                 0, '', 1, 1);
+        """)
+        await self.connection.commit()
+        self.manager = DatabaseManager.__new__(DatabaseManager)
+        self.manager._write_lock = asyncio.Lock()
+        self.manager.get_connection = AsyncMock(return_value=self.connection)
+
+    async def asyncTearDown(self):
+        await self.connection.close()
+
+    async def test_claim_is_atomic_and_respects_existing_claim(self):
+        self.assertEqual(
+            await self.manager.claim_next_queue_item(
+                'pending_check', 'worker-a', 'check'
+            ),
+            '10:101',
+        )
+        self.assertIsNone(
+            await self.manager.claim_next_queue_item(
+                'pending_check', 'worker-b', 'check'
+            )
+        )
+        cursor = await self.connection.execute(
+            "SELECT worker_id, worker_type FROM queue_processing WHERE key='10:101'"
+        )
+        row = await cursor.fetchone()
+        self.assertEqual((row['worker_id'], row['worker_type']), ('worker-a', 'check'))
+
+    async def test_release_and_update_require_current_worker_ownership(self):
+        await self.manager.claim_next_queue_item(
+            'pending_check', 'worker-a', 'check'
+        )
+        self.assertFalse(
+            await self.manager.release_queue_claim('10:101', 'worker-b')
+        )
+        self.assertFalse(
+            await self.manager.update_queue_item(
+                '10:101', 'pending_download', 1, 'retry', True, 'worker-b'
+            )
+        )
+        self.assertTrue(
+            await self.manager.update_queue_item(
+                '10:101', 'pending_download', 1, 'retry', True, 'worker-a'
+            )
+        )
+        cursor = await self.connection.execute(
+            "SELECT status, attempts, last_error FROM queue_items WHERE key='10:101'"
+        )
+        row = await cursor.fetchone()
+        self.assertEqual(
+            (row['status'], row['attempts'], row['last_error']),
+            ('pending_download', 1, 'retry'),
+        )
+        cursor = await self.connection.execute(
+            "SELECT COUNT(*) FROM queue_processing WHERE key='10:101'"
+        )
+        self.assertEqual((await cursor.fetchone())[0], 0)
+
+    async def test_completion_checks_owner_before_deleting_queue_item(self):
+        await self.manager.claim_next_queue_item(
+            'pending_check', 'worker-a', 'check'
+        )
+        self.assertFalse(
+            await self.manager.complete_queue_item('10:101', 'worker-b')
+        )
+        cursor = await self.connection.execute(
+            "SELECT COUNT(*) FROM queue_items WHERE key='10:101'"
+        )
+        self.assertEqual((await cursor.fetchone())[0], 1)
+        self.assertTrue(
+            await self.manager.complete_queue_item('10:101', 'worker-a')
+        )
+        cursor = await self.connection.execute(
+            "SELECT COUNT(*) FROM queue_items WHERE key='10:101'"
+        )
+        self.assertEqual((await cursor.fetchone())[0], 0)
+
+
 class FileErrorResetQueueConsistencyTests(unittest.IsolatedAsyncioTestCase):
     async def test_chat_and_topic_error_reset_remove_terminal_queue_rows(self):
         connection = await aiosqlite.connect(":memory:")
