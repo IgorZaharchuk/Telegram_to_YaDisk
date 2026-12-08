@@ -1459,3 +1459,27 @@ class AppStateJsonValidationTests(unittest.IsolatedAsyncioTestCase):
         manager.execute = AsyncMock(return_value=Cursor())
 
         self.assertEqual(await manager.get_app_state("report_chat_id"), 123)
+
+
+class FileTypeSettingsValidationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_get_file_types_validates_nested_extension_lists(self):
+        manager = object.__new__(DatabaseManager)
+        manager._get_setting_value = AsyncMock(return_value={
+            "photo": [".jpg", 123, None],
+            "video": "not-a-list",
+            "audio": [],
+        })
+
+        file_types = await manager.get_file_types()
+
+        self.assertEqual(file_types["photo"], [".jpg"])
+        self.assertEqual(file_types["video"], DatabaseManager.DEFAULT_FILE_TYPES["video"])
+        self.assertEqual(file_types["audio"], [])
+        self.assertEqual(file_types["document"], DatabaseManager.DEFAULT_FILE_TYPES["document"])
+
+    async def test_is_photo_ignores_malformed_extension_entries(self):
+        manager = object.__new__(DatabaseManager)
+        manager.get_file_types = AsyncMock(return_value={"photo": [".jpg"]})
+
+        self.assertTrue(await manager.is_photo("image.jpg"))
+        self.assertFalse(await manager.is_photo("video.mp4"))
