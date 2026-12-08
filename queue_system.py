@@ -11,7 +11,6 @@ import asyncio
 import logging
 import time
 import signal
-import shutil
 import json
 from dataclasses import dataclass, field
 from typing import Optional, Dict, List, Any, Set, Callable, Tuple
