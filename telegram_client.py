@@ -114,9 +114,6 @@ class RateLimiter:
         
         return wait_time
 
-    def get_stats(self) -> dict:
-        """Возвращает статистику ограничителя."""
-        return self.stats.copy()
 
 
 from pyrogram import Client
