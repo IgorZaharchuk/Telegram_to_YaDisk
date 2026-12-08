@@ -1761,15 +1761,17 @@ async def show_files(uid: int, bot: Any, chat_id: int, topic_id: str, page: int 
 
 
 async def handle_backup_start(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Запускает процесс бэкапа."""
+    """Запускает процесс бэкапа через общий прикладной сервис."""
     global _launched_this_window, _launched_identity, _manual_stop_suppressed
-    if is_backup_running():
-        await send_temp_message(bot, uid, "⚠️ Бэкап уже запущен")
+    service = await get_application_service()
+    result = await service.start_backup([sys.executable, str(MAIN_SCRIPT)], PROJECT_DIR)
+    if not result.ok:
+        message = "⚠️ Бэкап уже запущен" if result.code == "running" else "❌ Не удалось запустить бэкап"
+        await send_temp_message(bot, uid, message)
         return
     _launched_identity = None  # ручной процесс не должен останавливаться планировщиком
     _manual_stop_suppressed = False
     _schedule_exit_time.clear()
-    subprocess.Popen([sys.executable, str(MAIN_SCRIPT)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR)
     _launched_this_window = True  # не перезапускать вручную запущенный бэкап в этом окне
     await asyncio.sleep(2)
     invalidate_bot_status_cache()
