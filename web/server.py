@@ -831,11 +831,6 @@ def settings():
     editable_fields = [
         ('paths', 'download_dir', 'Папка загрузок', 'text', None, None),
         ('upload', 'base_path', 'Путь на Яндекс.Диске', 'text', None, None),
-        ('download', 'max_concurrent', 'Макс. загрузок', 'number', 1, 8),
-        ('download', 'min_concurrent', 'Мин. загрузок', 'number', 1, 8),
-        ('download', 'max_concurrent_max', 'Предел загрузок', 'number', 1, 12),
-        ('download', 'rate_limit_calls', 'Запросов Telegram за интервал', 'number', 1, 1000),
-        ('download', 'rate_limit_period', 'Интервал Telegram (сек)', 'number', 1, 3600),
         ('upload', 'max_concurrent_uploads', 'Макс. выгрузок', 'number', 1, 16),
         ('upload', 'min_free_space_mb', 'Свободное место (MB)', 'number', 0, 1048576),
         ('upload', 'rate_limit_calls', 'Запросов Яндекс.Диска', 'number', 1, 1000),
@@ -991,11 +986,6 @@ def save_settings():
         return redirect(url_for('backup.settings', msg='Настройки нельзя менять во время бэкапа или сканирования'))
 
     numeric_ranges = {
-        ('download', 'max_concurrent'): (1, 8),
-        ('download', 'min_concurrent'): (1, 8),
-        ('download', 'max_concurrent_max'): (1, 12),
-        ('download', 'rate_limit_calls'): (1, 1000),
-        ('download', 'rate_limit_period'): (1, 3600),
         ('upload', 'max_concurrent_uploads'): (1, 16),
         ('upload', 'min_free_space_mb'): (0, 1048576),
         ('upload', 'rate_limit_calls'): (1, 1000),
