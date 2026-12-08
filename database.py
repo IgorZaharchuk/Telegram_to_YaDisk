@@ -1872,12 +1872,6 @@ class DatabaseManager:
         row: aiosqlite.Row = await cursor.fetchone()
         return (row[0] or 0) > 0
 
-    async def remove_processing(self, key: str) -> None:
-        """Удаляет запись о обработке элемента."""
-        async def op(db_conn):
-            await db_conn.execute("DELETE FROM queue_processing WHERE key = ?", (key,))
-        await self._with_transaction(op)
-    
     async def clear_processing(self) -> None:
         """Атомарно очищает блокировки и прогресс незавершённых воркеров."""
         async def op(db_conn):
