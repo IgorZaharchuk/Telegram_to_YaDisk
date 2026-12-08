@@ -15,7 +15,7 @@
 </div>
     <p>
         <span class="tag tag-green counter-tag">Всего: {{ stats.total }}</span>
-        <span class="tag tag-green counter-tag">Загруж.: {{ stats.uploaded }}</span>
+        <span class="tag tag-green counter-tag">Загр.: {{ stats.uploaded }}</span>
         <span class="tag tag-blue counter-tag">Выбрано: {{ stats.selected }}</span>
         <span class="tag">Новых: {{ stats.new }}</span>
         <span class="tag tag-red counter-tag">Ошибок: {{ stats.error }}</span>
@@ -30,7 +30,7 @@
     <div class="filters spread-toolbar">
         <strong></strong>
         {% for fs in ['all', 'unuploaded', 'uploaded', 'new', 'selected', 'error'] %}
-        <a href="?type={{ type_filter }}&status={{ fs }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if status_filter==fs %}active{% endif %}">{{ '☑️ Выбр.' if fs == 'selected' else STATUS_NAMES[fs] }}</a>
+        <a href="?type={{ type_filter }}&status={{ fs }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if status_filter==fs %}active{% endif %}">{{ '☑️ Выбр.' if fs == 'selected' else {'uploaded': '✅ Загр.', 'new': '🆕 Нов.'}.get(fs, STATUS_NAMES[fs]) }}</a>
         {% endfor %}
     </div>
     <div class="filters actions-toolbar">
@@ -40,7 +40,7 @@
             <input type="hidden" name="status" value="{{ status_filter }}">
             <input type="hidden" name="sort" value="{{ sort_by }}">
             <input type="hidden" name="order" value="{{ sort_order }}">
-            <button type="submit" class="act-btn">⬜ Снять</button>
+            <button type="submit" class="act-menu">⬜ Снять</button>
         </form>
         <form method="POST" action="{{ url_for('backup.select_unuploaded_files', chat_id=chat_id, topic_id=topic_id) }}">
             <input type="hidden" name="type" value="{{ type_filter }}">
@@ -61,7 +61,7 @@
             <input type="hidden" name="status" value="{{ status_filter }}">
             <input type="hidden" name="sort" value="{{ sort_by }}">
             <input type="hidden" name="order" value="{{ sort_order }}">
-            <button type="submit" class="act-btn">🆕 Новые</button>
+            <button type="submit" class="act-btn">🆕 Нов.</button>
         </form>
         <form method="POST" action="{{ url_for('backup.reset_topic_errors', chat_id=chat_id, topic_id=topic_id) }}">
             <input type="hidden" name="type" value="{{ type_filter }}">
