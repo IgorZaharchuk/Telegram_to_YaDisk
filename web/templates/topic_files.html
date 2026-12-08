@@ -23,14 +23,14 @@
 
     <div class="filters spread-toolbar">
         <strong></strong>
-        {% for ft, label in [('all','Все'),('photo','📸Фото'),('video','🎬Видео'),('audio','🎵Аудио'),('document','📄Докум.'),('archive','🗜️Арх.')] %}
-        <a href="?type={{ ft }}&status={{ status_filter }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if type_filter==ft %}active{% endif %}">{{ label }}</a>
+        {% for ft in ['all', 'photo', 'video', 'audio', 'document', 'archive'] %}
+        <a href="?type={{ ft }}&status={{ status_filter }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if type_filter==ft %}active{% endif %}">{{ FILE_EMOJI.get(ft, '') }}{{ TYPE_NAMES.get(ft, TYPE_NAMES['other']) }}</a>
         {% endfor %}
     </div>
     <div class="filters spread-toolbar">
         <strong></strong>
-        {% for fs, label in [('all','Все'),('unuploaded','⬜Незагр.'),('uploaded','✅Загруж.'),('new','🆕Новые'),('selected','☑️Выбрано'),('error','❌Ошиб.')] %}
-        <a href="?type={{ type_filter }}&status={{ fs }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if status_filter==fs %}active{% endif %}">{{ label }}</a>
+        {% for fs in ['all', 'unuploaded', 'uploaded', 'new', 'selected', 'error'] %}
+        <a href="?type={{ type_filter }}&status={{ fs }}&sort={{ sort_by }}&order={{ sort_order }}" class="{% if status_filter==fs %}active{% endif %}">{{ STATUS_NAMES[fs] }}</a>
         {% endfor %}
     </div>
     <div class="filters actions-toolbar">
@@ -93,13 +93,11 @@
         <div class="file-info">
             <div class="file-name">{{ FILE_EMOJI.get(f.file_type, '📄') }} {{ f.filename[:55] }}</div>
             <div class="file-meta">
-                {{ f.file_type }} • {{ fmt_size(f.size) }}
-                {% if f.state == 2 %}<span class="tag tag-green">✅ Загружен</span>
-                {% elif f.state == 1 %}<span class="tag tag-blue">☑️ Выбран</span>
-                {% elif f.state == 4 %}<span class="tag tag-red">❌ Ошибка</span>
-                {% elif f.state == 0 %}<span class="tag">🆕 Новый</span>
-                {% elif f.state == 3 %}<span class="tag">⏭️ Пропущен</span>
-                {% else %}<span class="tag">⬜ Не скачан</span>{% endif %}
+                {{ TYPE_NAMES.get(f.file_type, TYPE_NAMES['other']) }} • {{ fmt_size(f.size) }}
+                {% if f.state == 2 %}<span class="tag tag-green">{{ STATUS_NAMES[f.state] }}</span>
+                {% elif f.state == 1 %}<span class="tag tag-blue">{{ STATUS_NAMES[f.state] }}</span>
+                {% elif f.state == 4 %}<span class="tag tag-red">{{ STATUS_NAMES[f.state] }}</span>
+                {% else %}<span class="tag">{{ STATUS_NAMES.get(f.state, STATUS_NAMES[5]) }}</span>{% endif %}
             </div>
         </div>
         <div class="file-actions">
