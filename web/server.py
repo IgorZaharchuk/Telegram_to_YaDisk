@@ -220,57 +220,36 @@ def get_chat_ids_from_settings():
 
 @backup_bp.route('/api/status')
 def api_status():
-    conn = get_db()
-    c = conn.cursor()
-    
+    snapshot = call_db("generate_status_snapshot", timeout=20)
+    web_status = snapshot['web']
     running = is_running()
     age = get_heartbeat_age() if running else 0
-    
-    # Только основные цифры
-    total = c.execute("SELECT COUNT(*) FROM files").fetchone()[0]
-    uploaded = c.execute("SELECT COUNT(*) FROM files WHERE state=?", (STATE_UPLOADED,)).fetchone()[0]
-    new_files = c.execute("SELECT COUNT(*) FROM files WHERE state=?", (STATE_NEW,)).fetchone()[0]
-    errors = c.execute("SELECT COUNT(*) FROM files WHERE state=?", (STATE_ERROR,)).fetchone()[0]
-    selected = c.execute("SELECT COUNT(*) FROM files WHERE state=?", (STATE_SELECTED,)).fetchone()[0]
-    skipped = c.execute("SELECT COUNT(*) FROM files WHERE state=?", (STATE_SKIPPED,)).fetchone()[0]
-    unloaded = c.execute("SELECT COUNT(*) FROM files WHERE state=?", (STATE_UNLOADED,)).fetchone()[0]
-    
-    queue_counts = {}
-    for row in c.execute("SELECT status, COUNT(*) as cnt FROM queue_items GROUP BY status"):
-        queue_counts[row['status']] = row['cnt']
-    pending = sum(queue_counts.get(s, 0) for s in (STATUS_PENDING_CHECK, STATUS_PENDING_DOWNLOAD, STATUS_PENDING_COMPRESS, STATUS_PENDING_UPLOAD))
-    
-    active = []
-    for row in c.execute("SELECT qi.filename, qi.file_size, qp.worker_type, ap.progress, ap.speed, ap.eta FROM queue_items qi JOIN queue_processing qp ON qi.key = qp.key LEFT JOIN active_progress ap ON qi.key = ap.key"):
-        active.append(dict(row))
-    
-    downloading = [a for a in active if a['worker_type'] == 'download']
-    compressing = [a for a in active if a['worker_type'] in ('compress_photo', 'compress_video')]
-    uploading = [a for a in active if a['worker_type'] == 'upload']
-    
-    cs = c.execute("SELECT * FROM stage_stats WHERE stage='compress'").fetchone()
-    saved_bytes = cs['saved_bytes'] if cs else 0
-    compressed_count = cs['processed'] if cs else 0
-    
-    session = get_session_stats()
-    
-    scan_progress = {}
-    for row in c.execute("SELECT * FROM scan_progress WHERE completed=0"):
-        scan_progress[str(row['chat_id'])] = dict(row)
-    
-    file_err_count = c.execute("SELECT COUNT(*) FROM file_errors").fetchone()[0]
-    sys_err_count = c.execute("SELECT COUNT(*) FROM system_errors").fetchone()[0]
-    
-    chat_stats = []
-    for row in c.execute("SELECT cs.*, cn.name FROM chat_stats cs LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id ORDER BY cs.uploaded DESC LIMIT 10"):
-        chat_stats.append(dict(row))
-    
-    chat_overview = [dict(row) for row in c.execute(
-        "SELECT cs.chat_id, cn.name, cs.total, cs.uploaded, cs.errors, cs.compressed, cs.uploaded_bytes, cs.total_bytes "
-        "FROM chat_stats cs LEFT JOIN chat_names cn ON cs.chat_id=cn.chat_id"
-    )]
+    stats = web_status['file_counts']
+    total = stats['total']
+    uploaded = stats['uploaded']
+    new_files = stats['new_files']
+    errors = stats['errors']
+    selected = stats['selected']
+    skipped = stats['skipped']
+    unloaded = stats['unloaded']
+    queue_counts = snapshot['summary']['queue_counts']
+    pending = snapshot['summary']['pending']
+    active = web_status['active']
+    downloading = [item for item in active if item['worker_type'] == 'download']
+    compressing = [item for item in active if item['worker_type'] in ('compress_photo', 'compress_video')]
+    uploading = [item for item in active if item['worker_type'] == 'upload']
+    compressed_count = web_status['compressed_count']
+    saved_bytes = web_status['saved_bytes']
+    session = {
+        key: snapshot['summary'].get(key, 0)
+        for key in ('uploaded', 'downloaded', 'compressed', 'checked', 'skipped')
+    }
+    scan_progress = web_status['scan_progress']
+    file_err_count = web_status['file_err_count']
+    sys_err_count = web_status['sys_err_count']
+    chat_stats = web_status['chat_stats']
+    chat_overview = web_status['chat_overview']
 
-    conn.close()
     # Cache system metrics before reading procfs or disk metadata.
     global _sys_cache
     now = time.time()
@@ -363,55 +342,26 @@ def index():
 
 @backup_bp.route('/dashboard')
 def dashboard():
-    conn = get_db()
-    c = conn.cursor()
-    
+    snapshot = call_db("generate_status_snapshot", timeout=20)
+    web_status = snapshot['web']
     running = is_running()
     age = get_heartbeat_age() if running else 0
-    
-    total = c.execute("SELECT COUNT(*) FROM files").fetchone()[0]
-    uploaded = c.execute("SELECT COUNT(*) FROM files WHERE state=?", (STATE_UPLOADED,)).fetchone()[0]
-    new_files = c.execute("SELECT COUNT(*) FROM files WHERE state=?", (STATE_NEW,)).fetchone()[0]
-    errors = c.execute("SELECT COUNT(*) FROM files WHERE state=?", (STATE_ERROR,)).fetchone()[0]
-    selected = c.execute("SELECT COUNT(*) FROM files WHERE state=?", (STATE_SELECTED,)).fetchone()[0]
-    skipped = c.execute("SELECT COUNT(*) FROM files WHERE state=?", (STATE_SKIPPED,)).fetchone()[0]
-    unloaded = c.execute("SELECT COUNT(*) FROM files WHERE state=?", (STATE_UNLOADED,)).fetchone()[0]
-    
-    queue_counts = {}
-    for row in c.execute("SELECT status, COUNT(*) as cnt FROM queue_items GROUP BY status"):
-        queue_counts[row['status']] = row['cnt']
-    pending = sum(queue_counts.get(s, 0) for s in (STATUS_PENDING_CHECK, STATUS_PENDING_DOWNLOAD, STATUS_PENDING_COMPRESS, STATUS_PENDING_UPLOAD))
-    
-    active = []
-    for row in c.execute("SELECT qi.filename, qi.file_size, qp.worker_type, ap.progress, ap.speed, ap.eta FROM queue_items qi JOIN queue_processing qp ON qi.key = qp.key LEFT JOIN active_progress ap ON qi.key = ap.key"):
-        active.append(dict(row))
-    
-    cs = c.execute("SELECT * FROM stage_stats WHERE stage='compress'").fetchone()
-    saved_bytes = cs['saved_bytes'] if cs else 0
-    compressed_count = cs['processed'] if cs else 0
-    
-    session = get_session_stats()
-    
-    scan_progress = {}
-    for row in c.execute("SELECT * FROM scan_progress WHERE completed=0"):
-        scan_progress[str(row['chat_id'])] = dict(row)
-    
-    file_err_count = c.execute("SELECT COUNT(*) FROM file_errors").fetchone()[0]
-    sys_err_count = c.execute("SELECT COUNT(*) FROM system_errors").fetchone()[0]
-    
-    chat_stats = []
-    for row in c.execute("SELECT cs.*, cn.name FROM chat_stats cs LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id ORDER BY cs.uploaded DESC"):
-        chat_stats.append(dict(row))
-    
-    conn.close()
-    
+    stats = web_status['file_counts']
     return render_template('dashboard.html',
         running=running, heartbeat_age=age,
-        stats={'total': total, 'uploaded': uploaded, 'new_files': new_files, 'errors': errors, 'selected': selected, 'skipped': skipped, 'unloaded': unloaded, 'pending': pending},
-        session=session, active=active, scan_progress=scan_progress,
-        chat_stats=chat_stats, compressed_count=compressed_count,
-        saved_bytes=saved_bytes, file_err_count=file_err_count,
-        sys_err_count=sys_err_count, fmt_size=fmt_size, fmt_bar=fmt_bar, FILE_EMOJI=FILE_EMOJI)
+        stats={**stats, 'pending': snapshot['summary']['pending']},
+        session={
+            key: snapshot['summary'].get(key, 0)
+            for key in ('uploaded', 'downloaded', 'compressed', 'checked', 'skipped')
+        },
+        active=web_status['active'], scan_progress=web_status['scan_progress'],
+        chat_stats=web_status['chat_stats_all'],
+        compressed_count=web_status['compressed_count'],
+        saved_bytes=web_status['saved_bytes'],
+        file_err_count=web_status['file_err_count'],
+        sys_err_count=web_status['sys_err_count'],
+        fmt_size=fmt_size, fmt_bar=fmt_bar, FILE_EMOJI=FILE_EMOJI)
+
 
 @backup_bp.route('/queue')
 def queue():
