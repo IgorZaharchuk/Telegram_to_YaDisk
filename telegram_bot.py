@@ -43,7 +43,7 @@ from telegram.ext import (
 from aiolimiter import AsyncLimiter
 from dotenv import load_dotenv
 
-from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
+from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, get_owned_main_pid, is_main_running, release_instance_lock, signal_owned_main
 from application_service import ApplicationService
 from telegram_notifications import (
     REPORT_CHAT_STATE_KEY,
@@ -166,7 +166,7 @@ def invalidate_bot_status_cache() -> None:
 
 def is_backup_running() -> bool:
     """Проверяет lock процесса и его PID, не доверяя одному PID-файлу."""
-    return is_instance_locked(LOCK_FILE) or get_owned_main_pid(PID_FILE, Path(__file__).with_name("main.py")) is not None
+    return is_main_running(PID_FILE, LOCK_FILE, Path(__file__).with_name("main.py"))
 
 async def get_heartbeat_age(db: DatabaseManager) -> float:
     """Возвращает возраст последнего heartbeat через DatabaseManager."""
