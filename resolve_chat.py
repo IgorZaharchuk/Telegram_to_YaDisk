@@ -6,7 +6,6 @@ import argparse
 import asyncio
 import json
 import os
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -18,19 +17,18 @@ PROJECT_DIR = Path(__file__).resolve().parent
 load_dotenv(PROJECT_DIR / ".env")
 
 
-def _download_dir() -> Path:
-    from database import DB_FILE
-    configured = "downloads"
+async def _download_dir() -> Path:
+    from database import DatabaseManager
+
+    db = DatabaseManager()
     try:
-        with sqlite3.connect(DB_FILE, timeout=2) as conn:
-            row = conn.execute("SELECT value FROM settings WHERE key='paths'").fetchone()
-        if row:
-            paths = json.loads(row[0])
-            if isinstance(paths, dict) and isinstance(paths.get("download_dir"), str):
-                configured = paths["download_dir"].strip() or configured
-    except (sqlite3.Error, ValueError, TypeError):
-        pass
-    path = Path(configured).expanduser()
+        configured = await db.get_download_dir()
+    except Exception:
+        configured = "downloads"
+    finally:
+        await db.close()
+
+    path = Path(configured or "downloads").expanduser()
     return path if path.is_absolute() else PROJECT_DIR / path
 
 
@@ -40,7 +38,7 @@ async def _resolve(identifier: str) -> int:
     if not api_id or not api_hash:
         raise RuntimeError("Telegram API credentials are not configured")
 
-    workdir = _download_dir()
+    workdir = await _download_dir()
     workdir.mkdir(parents=True, exist_ok=True)
     session_string = os.getenv("STRING_SESSION", "")
     if not session_string and not (workdir / "user_session.session").is_file():
