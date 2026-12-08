@@ -1039,26 +1039,16 @@ def force_kill():
 @backup_bp.route('/clear_queue', methods=['POST'])
 def clear_queue():
     if is_running():
-        return redirect(url_for(
-            'backup.dashboard',
-            msg='Остановите резервное копирование перед очисткой очереди'
-        ))
+        return redirect(url_for('backup.dashboard', msg='Остановите резервное копирование перед очисткой очереди'))
     lock_fd = acquire_instance_lock(LOCK_FILE)
     if lock_fd is None:
         return redirect(url_for('backup.dashboard', msg='Процесс запускается; очистка отменена'))
     try:
-        conn = get_db()
-        try:
-            conn.execute("DELETE FROM queue_items")
-            conn.execute("DELETE FROM queue_processing")
-            conn.execute("DELETE FROM queue_retry")
-            conn.execute("DELETE FROM active_progress")
-            conn.commit()
-        finally:
-            conn.close()
+        call_db("clear_queue")
     finally:
         release_instance_lock(lock_fd)
     return redirect(url_for('backup.dashboard'))
+
 
 def _normalize_project_path(path):
     if not path:
@@ -1117,49 +1107,28 @@ def cleanup_temp():
 
 @backup_bp.route('/clear_errors', methods=['POST'])
 def clear_errors():
-    conn = get_db()
-    conn.execute("DELETE FROM file_errors")
-    conn.execute("DELETE FROM system_errors")
-    conn.commit()
-    conn.close()
+    call_db("clear_errors")
     return redirect(url_for('backup.errors_view'))
+
 
 @backup_bp.route('/reset_all_stats', methods=['POST'])
 def reset_all_stats():
     if is_running():
-        return redirect(url_for(
-            'backup.dashboard',
-            msg='Остановите резервное копирование перед полным сбросом'
-        ))
+        return redirect(url_for('backup.dashboard', msg='Остановите резервное копирование перед полным сбросом'))
     lock_fd = acquire_instance_lock(LOCK_FILE)
     if lock_fd is None:
         return redirect(url_for('backup.dashboard', msg='Процесс запускается; сброс отменён'))
     try:
-        conn = get_db()
-        try:
-            tables = ['chat_names', 'topics', 'files', 'chat_stats', 'scan_progress', 'history', 'file_errors', 'system_errors', 'stage_stats', 'queue_items', 'queue_processing', 'queue_retry', 'active_progress']
-            for table in tables:
-                conn.execute("DELETE FROM " + table)
-            conn.execute("UPDATE settings SET value='[]', updated_at=? WHERE key='chat_ids'", (time.time(),))
-            conn.execute("INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('selected_snapshot', '0', ?)", (time.time(),))
-            conn.execute(
-                "INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES ('session_stats', ?, ?)",
-                (json.dumps({'uploaded': 0, 'downloaded': 0, 'compressed': 0, 'checked': 0, 'skipped': 0}), time.time())
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        call_db("reset_all_stats")
     finally:
         release_instance_lock(lock_fd)
     return redirect(url_for('backup.dashboard'))
 
+
 @backup_bp.route('/chat/<path:chat_id>/delete', methods=['POST'])
 def delete_chat(chat_id):
     if is_running():
-        return redirect(url_for(
-            'backup.chats',
-            msg='Остановите резервное копирование перед удалением чата'
-        ))
+        return redirect(url_for('backup.chats', msg='Остановите резервное копирование перед удалением чата'))
     try:
         chat_id = int(chat_id)
     except (TypeError, ValueError):
@@ -1167,137 +1136,22 @@ def delete_chat(chat_id):
     lock_fd = acquire_instance_lock(LOCK_FILE)
     if lock_fd is None:
         return redirect(url_for('backup.chats', msg='Процесс запускается; удаление отменено'))
-    conn = None
     try:
-        conn = get_db()
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT uploaded, compressed, saved_bytes, total_bytes "
-            "FROM chat_stats WHERE chat_id=?",
-            (chat_id,)
-        ).fetchone()
-        uploaded, compressed, saved_bytes, total_bytes = (
-            (row['uploaded'], row['compressed'], row['saved_bytes'], row['total_bytes'])
-            if row else (0, 0, 0, 0)
-        )
-
-        downloaded = conn.execute(
-            "SELECT COUNT(*) FROM history WHERE chat_id=? AND status='downloaded'", (chat_id,)
-        ).fetchone()[0]
-        from_cache = conn.execute(
-            "SELECT COUNT(*) FROM history WHERE chat_id=? AND status='downloaded' AND details LIKE '%\"from_cache\": true%'",
-            (chat_id,)
-        ).fetchone()[0]
-        skipped = conn.execute(
-            "SELECT COUNT(*) FROM history WHERE chat_id=? AND status='skipped'", (chat_id,)
-        ).fetchone()[0]
-        compress_skipped = conn.execute(
-            "SELECT COUNT(*) FROM history WHERE chat_id=? AND status='compressed' "
-            "AND (size <= 0 OR ((size - compressed_size) * 100.0 / size) < 5)",
-            (chat_id,)
-        ).fetchone()[0]
-
-        # Explicit child cleanup remains safe even when old databases have FK
-        # constraints disabled or were created by a legacy build.
-        for table in ('queue_processing', 'queue_retry', 'active_progress'):
-            conn.execute(
-                f"DELETE FROM {table} WHERE key LIKE ?",
-                (f"{chat_id}:%",)
-            )
-        for table in (
-            'queue_items', 'files', 'topics', 'chat_names', 'chat_stats',
-            'scan_progress', 'history', 'file_errors'
-        ):
-            conn.execute(f"DELETE FROM {table} WHERE chat_id=?", (chat_id,))
-
-        now = time.time()
-        if uploaded > 0:
-            conn.execute(
-                "UPDATE stage_stats SET processed=MAX(0,processed-?), "
-                "success=MAX(0,success-?), updated_at=? WHERE stage='upload'",
-                (uploaded, uploaded, now)
-            )
-        if compress_skipped > 0 or compressed > 0 or saved_bytes > 0:
-            conn.execute(
-                "UPDATE stage_stats SET processed=MAX(0,processed-?), "
-                "saved_bytes=MAX(0,saved_bytes-?), skipped=MAX(0,skipped-?), updated_at=? "
-                "WHERE stage='compress'",
-                (compressed, saved_bytes, compress_skipped, now)
-            )
-        if downloaded > 0 or from_cache > 0:
-            conn.execute(
-                "UPDATE stage_stats SET processed=MAX(0,processed-?), "
-                "from_cache=MAX(0,from_cache-?), updated_at=? WHERE stage='download'",
-                (downloaded, from_cache, now)
-            )
-        if skipped > 0:
-            conn.execute(
-                "UPDATE stage_stats SET processed=MAX(0,processed-?), "
-                "skipped=MAX(0,skipped-?), updated_at=? WHERE stage='check'",
-                (skipped, skipped, now)
-            )
-
-        row = conn.execute(
-            "SELECT value FROM settings WHERE key='chat_ids'"
-        ).fetchone()
-        if row:
-            try:
-                chat_ids = json.loads(row['value'])
-            except (TypeError, ValueError):
-                chat_ids = []
-            filtered_chat_ids = []
-            for value in chat_ids if isinstance(chat_ids, list) else []:
-                try:
-                    if int(value) != chat_id:
-                        filtered_chat_ids.append(int(value))
-                except (TypeError, ValueError):
-                    continue
-            chat_ids = filtered_chat_ids
-            conn.execute(
-                "UPDATE settings SET value=?, updated_at=? WHERE key='chat_ids'",
-                (json.dumps(chat_ids), now)
-            )
-
-        remaining = conn.execute("SELECT COUNT(*) FROM chat_names").fetchone()[0]
-        if remaining == 0:
-            conn.execute(
-                "INSERT OR REPLACE INTO app_state (key,value,updated_at) VALUES (?,?,?)",
-                ('selected_snapshot', json.dumps(0), now)
-            )
-        conn.commit()
+        call_db("delete_chat_completely", chat_id)
     except Exception:
-        if conn is not None:
-            conn.rollback()
-        raise
+        logger.exception("Не удалось удалить чат %s", chat_id)
+        return redirect(url_for('backup.chats', msg='Не удалось удалить чат'))
     finally:
-        if conn is not None:
-            conn.close()
         release_instance_lock(lock_fd)
-    return redirect(url_for('backup.chats'))
+    return redirect(url_for('backup.chats', msg='Чат и связанные данные удалены'))
+
 
 @backup_bp.route('/chat/<path:chat_id>/reset_errors', methods=['POST'])
 def reset_chat_errors(chat_id):
     chat_id = int(chat_id)
-    conn = get_db()
-    conn.execute("UPDATE files SET state=?, attempts=0, last_error=NULL WHERE chat_id=? AND state=?", (STATE_UNLOADED, chat_id, STATE_ERROR))
-    conn.execute(
-        """DELETE FROM queue_retry
-           WHERE key IN (SELECT key FROM queue_items WHERE chat_id=? AND status=?)""",
-        (chat_id, STATUS_FAILED)
-    )
-    conn.execute(
-        """DELETE FROM active_progress
-           WHERE key IN (SELECT key FROM queue_items WHERE chat_id=? AND status=?)""",
-        (chat_id, STATUS_FAILED)
-    )
-    conn.execute(
-        "DELETE FROM queue_items WHERE chat_id=? AND status=?",
-        (chat_id, STATUS_FAILED)
-    )
-    conn.execute("UPDATE chat_stats SET errors=0 WHERE chat_id=?", (chat_id,))
-    conn.commit()
-    conn.close()
+    call_db("reset_chat_errors", chat_id)
     return redirect(url_for('backup.chat_detail', chat_id=chat_id))
+
 
 @backup_bp.route('/chat/<path:chat_id>/refresh_cache', methods=['POST'])
 def refresh_cache(chat_id):
@@ -1318,210 +1172,40 @@ def refresh_all_cache():
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select', methods=['POST'])
 def select_topic(chat_id, topic_id):
-    chat_id = int(chat_id)
-    conn = get_db()
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        conn.execute(
-            "UPDATE topics SET is_selected=1 WHERE chat_id=? AND topic_id=?",
-            (chat_id, topic_id)
-        )
-        terminal_cursor = conn.execute(
-            "SELECT message_id FROM files WHERE chat_id=? AND topic_id=? AND state IN (?, ?)",
-            (chat_id, topic_id, STATE_UPLOADED, STATE_SKIPPED)
-        )
-        terminal_ids = [row["message_id"] for row in terminal_cursor.fetchall()]
-        conn.execute(
-            "UPDATE files SET state=? WHERE chat_id=? AND topic_id=? AND state != ?",
-            (STATE_SELECTED, chat_id, topic_id, STATE_ERROR)
-        )
-        conn.execute(
-            """DELETE FROM queue_retry
-               WHERE key IN (
-                   SELECT key FROM queue_items WHERE chat_id=? AND topic_id=?
-               )""",
-            (chat_id, topic_id)
-        )
-        conn.execute(
-            """UPDATE queue_items
-               SET status=?, attempts=0, last_error=NULL,
-                   last_attempt_time=NULL, updated_at=?
-               WHERE chat_id=? AND topic_id=?
-               AND (status=? OR (
-                   status=? AND EXISTS (
-                       SELECT 1 FROM files
-                       WHERE files.chat_id=queue_items.chat_id
-                         AND queue_items.key=CAST(files.chat_id AS TEXT) || ':' || CAST(files.message_id AS TEXT)
-                         AND files.state != ?
-                   )
-               ))""",
-            (STATUS_PENDING_CHECK, time.time(), chat_id, topic_id,
-             STATUS_COMPLETED, STATUS_FAILED, STATE_ERROR)
-        )
-        for message_id in terminal_ids:
-            key = f"{chat_id}:{message_id}"
-            conn.execute(
-                "UPDATE files SET md5=NULL, force_overwrite=1 WHERE chat_id=? AND message_id=?",
-                (chat_id, message_id)
-            )
-            conn.execute(
-                "UPDATE queue_items SET local_path='', compressed_path='' WHERE key=?",
-                (key,)
-            )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+    call_db("select_topic", int(chat_id), topic_id)
     return redirect(url_for('backup.chat_detail', chat_id=chat_id))
+
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/deselect', methods=['POST'])
 def deselect_topic(chat_id, topic_id):
-    chat_id = int(chat_id)
-    conn = get_db()
-    conn.execute("UPDATE topics SET is_selected=0 WHERE chat_id=? AND topic_id=?", (chat_id, topic_id))
-    conn.execute("UPDATE files SET state=?, force_overwrite=0 WHERE chat_id=? AND topic_id=? AND state=?", (STATE_UNLOADED, chat_id, topic_id, STATE_SELECTED))
-    conn.commit()
-    conn.close()
+    call_db("deselect_topic", int(chat_id), topic_id)
     return redirect(url_for('backup.chat_detail', chat_id=chat_id))
+
 
 @backup_bp.route('/file/<path:chat_id>/<int:message_id>/toggle', methods=['POST'])
 def toggle_file(chat_id, message_id):
     chat_id = int(chat_id)
     topic_id = request.args.get('topic_id', 0, type=int)
-    conn = get_db()
-    try:
-        # The state read and all dependent queue/file updates must be one
-        # transaction. Otherwise the worker can change the file between the
-        # SELECT and UPDATE, and this request can overwrite its newer state.
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT state FROM files WHERE chat_id=? AND message_id=?",
-            (chat_id, message_id)
-        ).fetchone()
-        if row:
-            if row['state'] in (STATE_UNLOADED, STATE_NEW, STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED):
-                queue_key = f"{chat_id}:{message_id}"
-                if row['state'] in (STATE_UPLOADED, STATE_SKIPPED):
-                    conn.execute(
-                        "UPDATE files SET state=?, md5=NULL, force_overwrite=1 WHERE chat_id=? AND message_id=?",
-                        (STATE_SELECTED, chat_id, message_id)
-                    )
-                    conn.execute(
-                        "UPDATE queue_items SET local_path='', compressed_path='' WHERE key=?",
-                        (queue_key,)
-                    )
-                else:
-                    conn.execute(
-                        "UPDATE files SET state=? WHERE chat_id=? AND message_id=?",
-                        (STATE_SELECTED, chat_id, message_id)
-                    )
-                if row['state'] in (STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED):
-                    conn.execute("DELETE FROM queue_retry WHERE key=?", (queue_key,))
-                    conn.execute(
-                        """UPDATE queue_items
-                           SET status=?, attempts=0, last_error=NULL, last_attempt_time=NULL,
-                               local_path=CASE WHEN ? THEN '' ELSE local_path END,
-                               compressed_path=CASE WHEN ? THEN '' ELSE compressed_path END,
-                               updated_at=?
-                           WHERE key=? AND status IN (?, ?)""",
-                        (STATUS_PENDING_CHECK, row['state'] in (STATE_UPLOADED, STATE_SKIPPED),
-                         row['state'] in (STATE_UPLOADED, STATE_SKIPPED), time.time(),
-                         queue_key, STATUS_FAILED, STATUS_COMPLETED)
-                    )
-            elif row['state'] == STATE_SELECTED:
-                conn.execute(
-                    "UPDATE files SET state=?, force_overwrite=0 WHERE chat_id=? AND message_id=?",
-                    (STATE_UNLOADED, chat_id, message_id)
-                )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+    call_db("toggle_file_selected", chat_id, topic_id, message_id)
     return redirect(request.referrer or url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id))
+
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/deselect_all', methods=['POST'])
 def deselect_all_files(chat_id, topic_id):
-    chat_id = int(chat_id)
-    conn = get_db()
-    conn.execute("UPDATE files SET state=?, force_overwrite=0 WHERE chat_id=? AND topic_id=? AND state=?", (STATE_UNLOADED, chat_id, topic_id, STATE_SELECTED))
-    conn.commit()
-    conn.close()
-    type_filter = request.form.get('type', request.args.get('type', 'all'))
-    status_filter = request.form.get('status', request.args.get('status', 'all'))
-    sort_by = request.form.get('sort', request.args.get('sort', 'date'))
-    sort_order = request.form.get('order', request.args.get('order', 'desc'))
-    page = request.form.get('page', request.args.get('page', 1))
-    return redirect(url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id, type=type_filter, status=status_filter, sort=sort_by, order=sort_order, page=page))
+    call_db("deselect_all_files", int(chat_id), topic_id)
+    return _redirect_topic_files(int(chat_id), topic_id)
+
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select_new', methods=['POST'])
 def select_new_files(chat_id, topic_id):
-    chat_id = int(chat_id)
-    conn = get_db()
-    conn.execute("UPDATE files SET state=? WHERE chat_id=? AND topic_id=? AND state=?", (STATE_SELECTED, chat_id, topic_id, STATE_NEW))
-    conn.commit()
-    conn.close()
-    type_filter = request.form.get('type', request.args.get('type', 'all'))
-    status_filter = request.form.get('status', request.args.get('status', 'all'))
-    sort_by = request.form.get('sort', request.args.get('sort', 'date'))
-    sort_order = request.form.get('order', request.args.get('order', 'desc'))
-    page = request.form.get('page', request.args.get('page', 1))
-    return redirect(url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id, type=type_filter, status=status_filter, sort=sort_by, order=sort_order, page=page))
+    call_db("select_new_files", int(chat_id), topic_id)
+    return _redirect_topic_files(int(chat_id), topic_id)
+
 
 def _select_topic_files(chat_id, topic_id, include_uploaded):
-    """Atomically select eligible files and reset terminal queue records."""
-    conn = get_db()
-    states = [STATE_UNLOADED, STATE_NEW, STATE_ERROR]
-    if include_uploaded:
-        states.extend((STATE_UPLOADED, STATE_SKIPPED))
-    placeholders = ", ".join("?" for _ in states)
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        rows = conn.execute(
-            f"SELECT message_id, state FROM files "
-            f"WHERE chat_id=? AND topic_id=? AND state IN ({placeholders})",
-            (chat_id, topic_id, *states)
-        ).fetchall()
-        error_ids = [row["message_id"] for row in rows if row["state"] == STATE_ERROR]
-        conn.execute(
-            f"UPDATE files SET state=? WHERE chat_id=? AND topic_id=? "
-            f"AND state IN ({placeholders})",
-            (STATE_SELECTED, chat_id, topic_id, *states)
-        )
-        now = time.time()
-        for row in rows:
-            message_id = row["message_id"]
-            key = f"{chat_id}:{message_id}"
-            conn.execute("DELETE FROM queue_retry WHERE key=?", (key,))
-            if row["state"] in (STATE_UPLOADED, STATE_SKIPPED):
-                conn.execute(
-                    "UPDATE files SET md5=NULL, force_overwrite=1 WHERE chat_id=? AND message_id=?",
-                    (chat_id, message_id)
-                )
-                conn.execute(
-                    "UPDATE queue_items SET local_path='', compressed_path='' WHERE key=?",
-                    (key,)
-                )
-            conn.execute(
-                """UPDATE queue_items
-                   SET status=?, attempts=0, last_error=NULL, last_attempt_time=NULL, updated_at=?
-                   WHERE key=? AND status IN (?, ?)""",
-                (STATUS_PENDING_CHECK, now, key, STATUS_FAILED, STATUS_COMPLETED)
-            )
-        if error_ids:
-            conn.execute(
-                "UPDATE chat_stats SET errors=MAX(0, errors-?) WHERE chat_id=?",
-                (len(error_ids), chat_id)
-            )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+    """Delegate topic selection to the centralized transactional database layer."""
+    method = "select_all_files" if include_uploaded else "select_unuploaded_files"
+    return call_db(method, chat_id, topic_id)
 
 
 def _redirect_topic_files(chat_id, topic_id):
@@ -1550,126 +1234,27 @@ def select_unuploaded_files(chat_id, topic_id):
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/reset_errors', methods=['POST'])
 def reset_topic_errors(chat_id, topic_id):
-    chat_id = int(chat_id)
-    conn = get_db()
-    conn.execute("UPDATE files SET state=?, attempts=0, last_error=NULL WHERE chat_id=? AND topic_id=? AND state=?", (STATE_UNLOADED, chat_id, topic_id, STATE_ERROR))
-    conn.execute(
-        """DELETE FROM queue_retry
-           WHERE key IN (
-               SELECT key FROM queue_items
-               WHERE chat_id=? AND topic_id=? AND status=?
-           )""",
-        (chat_id, topic_id, STATUS_FAILED)
-    )
-    conn.execute(
-        """DELETE FROM active_progress
-           WHERE key IN (
-               SELECT key FROM queue_items
-               WHERE chat_id=? AND topic_id=? AND status=?
-           )""",
-        (chat_id, topic_id, STATUS_FAILED)
-    )
-    conn.execute(
-        "DELETE FROM queue_items WHERE chat_id=? AND topic_id=? AND status=?",
-        (chat_id, topic_id, STATUS_FAILED)
-    )
-    conn.commit()
-    conn.close()
-    type_filter = request.form.get('type', request.args.get('type', 'all'))
-    status_filter = request.form.get('status', request.args.get('status', 'all'))
-    sort_by = request.form.get('sort', request.args.get('sort', 'date'))
-    sort_order = request.form.get('order', request.args.get('order', 'desc'))
-    page = request.form.get('page', request.args.get('page', 1))
-    return redirect(url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id, type=type_filter, status=status_filter, sort=sort_by, order=sort_order, page=page))
+    call_db("reset_topic_errors", int(chat_id), topic_id)
+    return _redirect_topic_files(int(chat_id), topic_id)
+
 
 @backup_bp.route('/settings/add_window', methods=['POST'])
 def add_window():
-    start = request.form.get('start', '').strip()
-    end = request.form.get('end', '').strip()
-
-    def parse_minutes(value):
-        parts = value.split(':')
-        if (
-            len(parts) != 2 or len(parts[0]) not in (1, 2) or len(parts[1]) != 2
-            or not parts[0].isdigit() or not parts[1].isdigit()
-            or not 0 <= int(parts[0]) <= 23 or not 0 <= int(parts[1]) <= 59
-        ):
-            return None
-        return int(parts[0]) * 60 + int(parts[1])
-
-    start_minutes = parse_minutes(start)
-    end_minutes = parse_minutes(end)
-    if start_minutes is None or end_minutes is None or start_minutes == end_minutes:
-        return redirect(url_for('backup.settings'))
-
-    conn = get_db()
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT value FROM settings WHERE key='windows'").fetchone()
-        try:
-            windows = json.loads(row['value']) if row else []
-        except (TypeError, ValueError):
-            windows = []
-        if not isinstance(windows, list):
-            windows = []
-
-        duplicate = False
-        for window in windows:
-            if not isinstance(window, dict):
-                continue
-            existing_start = parse_minutes(str(window.get('start', '')))
-            existing_end = parse_minutes(str(window.get('end', '')))
-            if existing_start == start_minutes and existing_end == end_minutes:
-                duplicate = True
-                break
-
-        if not duplicate:
-            windows.append({'start': start, 'end': end})
-            conn.execute(
-                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('windows', ?, ?)",
-                (json.dumps(windows), time.time())
-            )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+    call_db("add_window", request.form.get('start', '').strip(), request.form.get('end', '').strip())
     return redirect(url_for('backup.settings'))
+
 
 @backup_bp.route('/settings/remove_window/<int:idx>', methods=['POST'])
 def remove_window(idx):
-    conn = get_db()
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT value FROM settings WHERE key='windows'").fetchone()
-        try:
-            windows = json.loads(row['value']) if row else []
-        except (TypeError, ValueError):
-            windows = []
-        if not isinstance(windows, list):
-            windows = []
-        if 0 <= idx < len(windows):
-            windows.pop(idx)
-            conn.execute(
-                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('windows', ?, ?)",
-                (json.dumps(windows), time.time())
-            )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+    call_db("remove_window", idx)
     return redirect(url_for('backup.settings'))
+
 
 @backup_bp.route('/settings/clear_windows', methods=['POST'])
 def clear_windows():
-    conn = get_db()
-    conn.execute("UPDATE settings SET value='[]', updated_at=? WHERE key='windows'", (time.time(),))
-    conn.commit()
-    conn.close()
+    call_db("clear_windows")
     return redirect(url_for('backup.settings'))
+
 
 @backup_bp.route('/settings/toggle_auto', methods=['POST'])
 def toggle_auto():
