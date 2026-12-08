@@ -836,71 +836,23 @@ class TelegramDownloader:
         messages: List[Message] = await self._scan_chat(chat_id, 'full', progress_callback)
         new_ids = {msg.id for msg in messages if self._has_file(msg)}
 
-        # Reconcile the complete message snapshot in one serialized transaction.
-        # If topic pagination failed, preserve all saved topics and their files.
-        async def reconcile_snapshot(db_conn):
-            cursor = await db_conn.execute(
-                "SELECT topic_id, topic_name FROM topics WHERE chat_id = ?",
-                (chat_id,)
+        # Reconcile only after Telegram returned a complete message snapshot.
+        actual_topic_ids = {int(topic_id) for topic_id in topics_dict}
+        if not self._topics_load_complete.get(chat_id, False):
+            logger.warning(
+                "⚠️ Список тем чата %s неполный — очистку устаревших тем пропускаем",
+                chat_id
             )
-            db_topics = await cursor.fetchall()
-
-            if self._topics_load_complete.get(chat_id, False):
-                actual_topic_ids = {int(topic_id) for topic_id in topics_dict.keys()}
-                for topic in db_topics:
-                    if topic['topic_id'] not in actual_topic_ids and topic['topic_id'] != 0:
-                        for table in ("queue_retry", "active_progress", "queue_processing"):
-                            await db_conn.execute(
-                                "DELETE FROM " + table + " WHERE key IN "
-                                "(SELECT key FROM queue_items WHERE chat_id = ? AND topic_id = ?)",
-                                (chat_id, topic['topic_id'])
-                            )
-                        await db_conn.execute(
-                            "DELETE FROM queue_items WHERE chat_id = ? AND topic_id = ?",
-                            (chat_id, topic['topic_id'])
-                        )
-                        await db_conn.execute(
-                            "DELETE FROM topics WHERE chat_id = ? AND topic_id = ?",
-                            (chat_id, topic['topic_id'])
-                        )
-                        await db_conn.execute(
-                            "DELETE FROM files WHERE chat_id = ? AND topic_id = ?",
-                            (chat_id, topic['topic_id'])
-                        )
-                        logger.info(
-                            f"   🗑️ Удалена несуществующая тема: "
-                            f"{topic['topic_name']} ({topic['topic_id']})"
-                        )
-            else:
-                logger.warning(
-                    f"⚠️ Список тем чата {chat_id} неполный — очистку устаревших тем пропускаем"
-                )
-
-            cursor = await db_conn.execute(
-                "SELECT message_id FROM files WHERE chat_id = ?", (chat_id,)
+        removed_topics = await db.reconcile_full_scan_snapshot(
+            chat_id, new_ids, actual_topic_ids,
+            self._topics_load_complete.get(chat_id, False)
+        )
+        for topic_id, topic_name in removed_topics:
+            logger.info(
+                "   🗑️ Удалена несуществующая тема: %s (%s)",
+                topic_name, topic_id
             )
-            existing_ids = {row['message_id'] for row in await cursor.fetchall()}
-            stale_ids = existing_ids - new_ids
-            for message_id in stale_ids:
-                key = str(chat_id) + ":" + str(message_id)
-                for table in ("queue_retry", "active_progress", "queue_processing", "queue_items"):
-                    await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (key,))
-                await db_conn.execute(
-                    "DELETE FROM files WHERE chat_id = ? AND message_id = ?",
-                    (chat_id, message_id)
-                )
 
-            # Remove old orphan queue entries even if their file row is already absent.
-            cursor = await db_conn.execute(
-                "SELECT key, message_id FROM queue_items WHERE chat_id = ?", (chat_id,)
-            )
-            for queued in await cursor.fetchall():
-                if queued['message_id'] not in new_ids:
-                    for table in ("queue_retry", "active_progress", "queue_processing", "queue_items"):
-                        await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (queued['key'],))
-
-        total_files: int = await self._save_files_to_db(chat_id, messages, STATE_UNLOADED)
-        await db._with_transaction(reconcile_snapshot)
         await db.set_app_state(
             f"telegram_scan_watermark:{chat_id}",
             getattr(self, "_scan_max_ids", {}).get(chat_id, 0)
@@ -913,28 +865,8 @@ class TelegramDownloader:
                 files_found=total_files, current_topic=None, completed=True
             )
         
-        # Пересчитываем статистику чата из реальных данных
-        async def update_snapshot_stats(db_conn):
-            cursor = await db_conn.execute(
-                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE chat_id = ?",
-                (chat_id,)
-            )
-            row = await cursor.fetchone()
-            actual_total, actual_bytes = row[0], row[1] or 0
-            cursor = await db_conn.execute(
-                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM files "
-                "WHERE chat_id = ? AND state IN (?, ?)",
-                (chat_id, STATE_UPLOADED, STATE_SKIPPED)
-            )
-            uploaded_row = await cursor.fetchone()
-            actual_uploaded, uploaded_bytes = uploaded_row[0], uploaded_row[1] or 0
-            await db_conn.execute(
-                "UPDATE chat_stats SET total = ?, uploaded = ?, total_bytes = ?, "
-                "uploaded_bytes = ?, updated_at = ? WHERE chat_id = ?",
-                (actual_total, actual_uploaded, actual_bytes, uploaded_bytes, time.time(), chat_id)
-            )
-
-        await db._with_transaction(update_snapshot_stats)
+        # Пересчитываем статистику чата из реальных данных.
+        await db.recalculate_chat_file_stats(chat_id)
 
         logger.info(f"✅ Полное сканирование чата {chat_id} завершено. Всего файлов: {total_files}")
         return total_files
