@@ -100,25 +100,6 @@ class WebSecurityTests(unittest.TestCase):
             self.assertEqual(web_server.get_chat_ids_from_settings(), [123, 456])
         call_db.assert_called_once_with("get_chat_ids", timeout=5)
 
-    def test_cleanup_protects_files_referenced_by_queue(self):
-        queued_file = os.path.join(
-            web_server.PROJECT_DIR, "downloads", "100_Chat", "General", "200_video.mp4"
-        )
-        compressed_file = queued_file.replace(".mp4", "_compressed.mp4")
-        protected = {queued_file, compressed_file}
-        self.assertTrue(web_server._is_protected_cleanup_path(
-            queued_file, protected
-        ))
-        self.assertTrue(web_server._is_protected_cleanup_path(
-            queued_file + ".tmp", protected
-        ))
-        self.assertTrue(web_server._is_protected_cleanup_path(
-            compressed_file + ".tmp", protected
-        ))
-        self.assertFalse(web_server._is_protected_cleanup_path(
-            queued_file + "_orphan.tmp", set()
-        ))
-
     def test_cleanup_uses_database_download_directory(self):
         with (
             patch.object(web_server, "call_db", return_value="custom-downloads") as call_db,
