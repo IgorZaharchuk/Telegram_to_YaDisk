@@ -1200,7 +1200,7 @@ class QueueSystem:
                 item.metadata['force_overwrite'] = True
         except asyncio.CancelledError:
             try:
-                await self.db.remove_processing(key)
+                await self.db.release_queue_claim(key, worker_id)
             except Exception:
                 logger.exception("Failed to release queue claim after worker cancellation")
             raise
