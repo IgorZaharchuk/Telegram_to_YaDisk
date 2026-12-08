@@ -1877,14 +1877,6 @@ async def handle_errors_clear(uid: int, bot: Any, edit_id: Optional[int] = None,
     await send_temp_message(bot, uid, "✅ Ошибки очищены")
     await show_stats(uid, bot, edit_id)
 
-def _scan_progress_complete(scan_progress: dict, chat_id: Optional[int] = None) -> bool:
-    """Проверяет завершение конкретного чата; пустой/устаревший прогресс не завершает скан."""
-    if chat_id is None:
-        return False
-    chat_scan = scan_progress.get(str(chat_id), {})
-    return bool(chat_scan) and chat_scan.get('completed', False)
-
-
 async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Обновляет кэш чата через общий сервис."""
     service = await get_application_service()
