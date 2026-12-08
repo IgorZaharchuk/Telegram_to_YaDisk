@@ -253,7 +253,7 @@ shutdown: ShutdownManager = ShutdownManager()
 
 def signal_handler(sig: int, frame: Any) -> None:
     """Обработчик сигналов."""
-    sig_name: str = signal.Signals(sig).name if hasattr(signal, 'Signals') else str(sig)
+    sig_name: str = signal.Signals(sig).name
     logger.info(f"🛑 Получен сигнал {sig_name}")
     asyncio.create_task(shutdown.request(f"signal_{sig_name}"))
 
