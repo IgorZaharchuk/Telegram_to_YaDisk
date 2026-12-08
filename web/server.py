@@ -830,8 +830,6 @@ def settings():
         conn.close()
     editable_fields = [
         ('paths', 'download_dir', 'Папка загрузок', 'text', None, None),
-        ('paths', 'logs_dir', 'Папка логов', 'text', None, None),
-        ('paths', 'sessions_dir', 'Папка сессий', 'text', None, None),
         ('upload', 'base_path', 'Путь на Яндекс.Диске', 'text', None, None),
         ('download', 'max_concurrent', 'Макс. загрузок', 'number', 1, 8),
         ('download', 'min_concurrent', 'Мин. загрузок', 'number', 1, 8),
@@ -1025,7 +1023,7 @@ def save_settings():
         ('telegram_client', 'max_concurrent_downloads_max'): (1, 24),
     }
     text_fields = {
-        ('paths', 'download_dir'), ('paths', 'logs_dir'), ('paths', 'sessions_dir'),
+        ('paths', 'download_dir'),
         ('upload', 'base_path'),
     }
     bool_fields = {
