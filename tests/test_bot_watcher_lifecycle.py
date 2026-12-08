@@ -246,6 +246,75 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+    def test_visible_schedule_windows_filters_malformed_entries_and_preserves_indices(self):
+        from telegram_bot import _visible_schedule_windows
+
+        raw = [
+            None,
+            {"start": "09:00", "end": "10:00"},
+            "broken",
+            {"start": 11, "end": "12:00"},
+            {"start": "13:00"},
+            {"start": "14:00", "end": "15:00"},
+        ]
+        self.assertEqual(
+            _visible_schedule_windows(raw),
+            [
+                {"index": 1, "start": "09:00", "end": "10:00"},
+                {"index": 5, "start": "14:00", "end": "15:00"},
+            ],
+        )
+        self.assertEqual(_visible_schedule_windows(None), [])
+        self.assertEqual(_visible_schedule_windows({"start": "09:00", "end": "10:00"}), [])
+
+    async def test_remove_window_menu_uses_original_persisted_indices(self):
+        from telegram_bot import handle_remove_window
+
+        raw_windows = [
+            None,
+            {"start": "09:00", "end": "10:00"},
+            "broken",
+            {"start": "13:00", "end": "14:00"},
+        ]
+        captured = {}
+
+        async def capture_menu(*args, **kwargs):
+            captured["markup"] = args[4]
+
+        with (
+            patch("telegram_bot.get_db", new=AsyncMock(return_value=object())),
+            patch("telegram_bot.get_cached_bot_status", new=AsyncMock(return_value={"windows": raw_windows})),
+            patch("telegram_bot.safe_edit_or_send", new=capture_menu),
+        ):
+            await handle_remove_window(1, object(), SimpleNamespace())
+
+        buttons = captured["markup"].inline_keyboard
+        self.assertEqual(
+            [row[0].callback_data for row in buttons[:-1]],
+            ["remove_window_idx:1", "remove_window_idx:3"],
+        )
+
+    async def test_windows_menu_ignores_malformed_entries(self):
+        renderer = MenuRenderer(object(), 1)
+        raw_windows = [None, {"start": "09:00", "end": "10:00"}, "broken"]
+        with (
+            patch("telegram_bot.get_db", new=AsyncMock(return_value=object())),
+            patch("telegram_bot.get_cached_bot_status", new=AsyncMock(return_value={
+                "windows": raw_windows, "auto_enabled": False
+            })),
+        ):
+            text, markup = await renderer._render_windows()
+
+        self.assertIn("09:00 – 10:00", text)
+        self.assertNotIn("None", text)
+        callbacks = [
+            button.callback_data
+            for row in markup.inline_keyboard
+            for button in row
+        ]
+        self.assertIn("remove_window", callbacks)
+        self.assertIn("clear_windows", callbacks)
+
     def test_window_time_parser_accepts_supported_formats(self):
         from telegram_bot import _parse_window_time_input
 
