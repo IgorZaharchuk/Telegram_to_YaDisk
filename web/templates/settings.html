@@ -45,7 +45,7 @@
             <tr>
                 <td>{{ loop.index }}</td><td>{{ w.start }}</td><td>{{ w.end }}</td>
                 <td>
-                    <form method="POST" action="{{ url_for('backup.remove_window', idx=loop.index0) }}" class="form-inline">
+                    <form method="POST" action="{{ url_for('backup.remove_window', idx=w.index) }}" class="form-inline">
                         <button class="btn btn-red btn-sm">❌</button>
                     </form>
                 </td>
