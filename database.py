@@ -778,25 +778,6 @@ class DatabaseManager:
                 cursor = await self.execute("SELECT * FROM files WHERE chat_id = ?", (chat_id,))
         return [dict(r) for r in await cursor.fetchall()]
     
-    async def get_unuploaded_files(self, chat_id: int, topic_id: int, limit: Optional[int] = None) -> List[dict]:
-        """Возвращает нескачанные файлы из выбранной темы."""
-        sql: str = """
-            SELECT * FROM files 
-            WHERE chat_id = ? AND topic_id = ? 
-            AND state IN (?, ?, ?)
-            ORDER BY message_id
-        """
-        params: List[Any] = [chat_id, topic_id, STATE_UNLOADED, STATE_NEW, STATE_SELECTED]
-        if limit is not None:
-            sql += " LIMIT ?"
-            params.append(limit)
-        cursor: aiosqlite.Cursor = await self.execute(sql, tuple(params))
-        return [dict(row) for row in await cursor.fetchall()]
-    
-    async def get_selected_files(self, chat_id: int, topic_id: int) -> List[dict]:
-        """Возвращает выбранные файлы темы."""
-        return await self.get_files(chat_id, topic_id, STATE_SELECTED)
-    
     async def add_files(self, chat_id: int, topic_id: int, files_info: List[dict], topic_name: Optional[str] = None, remote_dir: Optional[str] = None) -> List[str]:
         """Обновляет метаданные заменённых вложений, сохраняя статус неизменившихся."""
         async def op(db_conn):
