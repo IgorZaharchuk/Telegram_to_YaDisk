@@ -23,12 +23,7 @@ from typing import Optional, Tuple, Dict, Any, List, Callable, Set
 from dataclasses import dataclass
 from PIL import Image, ImageFile
 
-try:
-    from concurrent.futures.process import BrokenProcessPool
-except ImportError:
-    class BrokenProcessPool(Exception):
-        """Заглушка для BrokenProcessPool."""
-        pass
+from concurrent.futures.process import BrokenProcessPool
 
 logging.getLogger("PIL").setLevel(logging.WARNING)
 ImageFile.LOAD_TRUNCATED_IMAGES = True
