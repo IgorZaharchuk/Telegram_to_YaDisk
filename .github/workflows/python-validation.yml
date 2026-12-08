@@ -46,7 +46,7 @@ jobs:
       - name: Compile project
         run: python -m compileall -q .
       - name: Run regression tests
-        timeout-minutes: 20
+        timeout-minutes: 10
         run: |
           python -c 'import faulthandler, unittest; faulthandler.dump_traceback_later(120, repeat=True); suite = unittest.defaultTestLoader.discover("tests"); result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())'
       - name: Verify PTB lifecycle and client-menu API
