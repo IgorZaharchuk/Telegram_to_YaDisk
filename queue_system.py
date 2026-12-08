@@ -1201,7 +1201,7 @@ class QueueSystem:
                 and await self.db.get_force_overwrite(item.chat_id, item.message_id)
             ):
                 item.metadata['force_overwrite'] = True
-        except asyncio.CancelledError:
+        except BaseException:
             try:
                 await self.db.release_queue_claim(key, worker_id)
             except Exception:
