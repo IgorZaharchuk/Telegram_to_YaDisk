@@ -2205,7 +2205,7 @@ async def handle_add_chat(uid: int, bot: Any, context: ContextTypes.DEFAULT_TYPE
 
 def _parse_window_time_input(value: str) -> Optional[str]:
     """Принимает время в формате 9, 9:30 или 9.30."""
-    match = re.fullmatch(r"(\\d{1,2})(?:(:|\\.)(\\d{2}))?", value.strip())
+    match = re.fullmatch(r"([0-9]{1,2})(?:(:|[.])([0-9]{2}))?", value.strip())
     if match is None:
         return None
     hour = int(match.group(1))
