@@ -46,8 +46,7 @@ class DatabaseBridgeTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.object(db_bridge, "DatabaseManager", FakeDatabaseManager),
-            patch("process_control.is_instance_locked", return_value=False),
-            patch("process_control.get_owned_main_pid", return_value=None),
+            patch("process_control.is_main_running", return_value=False),
             patch.dict("os.environ", {"TG2YA_LOCK_FILE": str(Path(directory) / "backup.lock")}),
         ):
             result = db_bridge.call_application("clear_queue")
