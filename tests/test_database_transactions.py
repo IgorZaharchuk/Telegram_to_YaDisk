@@ -1336,3 +1336,35 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class QueueJsonRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_queue_json_fields_recover_from_malformed_or_non_object_values(self):
+        for value in ("{broken", "[]", '"text"', "null", None, ""):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    DatabaseManager._decode_json_object(value, "metadata", "10:101"),
+                    {},
+                )
+
+        self.assertEqual(
+            DatabaseManager._decode_json_object('{"force_overwrite": true}', "metadata", "10:101"),
+            {"force_overwrite": True},
+        )
+
+    async def test_get_queue_item_decodes_each_json_field_safely(self):
+        class Cursor:
+            async def fetchone(self):
+                return {
+                    "key": "10:101",
+                    "metadata": "{broken",
+                    "file_info": '{"file_id": "abc"}',
+                }
+
+        manager = object.__new__(DatabaseManager)
+        manager.execute = AsyncMock(return_value=Cursor())
+
+        item = await manager.get_queue_item("10:101")
+
+        self.assertEqual(item["metadata"], {})
+        self.assertEqual(item["file_info"], {"file_id": "abc"})
+
