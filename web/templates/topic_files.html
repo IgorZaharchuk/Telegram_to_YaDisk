@@ -47,28 +47,28 @@
             <input type="hidden" name="status" value="{{ status_filter }}">
             <input type="hidden" name="sort" value="{{ sort_by }}">
             <input type="hidden" name="order" value="{{ sort_order }}">
-            <button type="submit" class="act-btn">☑️ Не загр.</button>
+            <button type="submit" class="act-menu">☑️ Не загр.</button>
         </form>
         <form method="POST" action="{{ url_for('backup.select_all_topic_files', chat_id=chat_id, topic_id=topic_id) }}">
             <input type="hidden" name="type" value="{{ type_filter }}">
             <input type="hidden" name="status" value="{{ status_filter }}">
             <input type="hidden" name="sort" value="{{ sort_by }}">
             <input type="hidden" name="order" value="{{ sort_order }}">
-            <button type="submit" class="act-btn">✅ Все</button>
+            <button type="submit" class="act-menu">✅ Все</button>
         </form>
         <form method="POST" action="{{ url_for('backup.select_new_files', chat_id=chat_id, topic_id=topic_id) }}">
             <input type="hidden" name="type" value="{{ type_filter }}">
             <input type="hidden" name="status" value="{{ status_filter }}">
             <input type="hidden" name="sort" value="{{ sort_by }}">
             <input type="hidden" name="order" value="{{ sort_order }}">
-            <button type="submit" class="act-btn">🆕 Нов.</button>
+            <button type="submit" class="act-menu">🆕 Нов.</button>
         </form>
         <form method="POST" action="{{ url_for('backup.reset_topic_errors', chat_id=chat_id, topic_id=topic_id) }}">
             <input type="hidden" name="type" value="{{ type_filter }}">
             <input type="hidden" name="status" value="{{ status_filter }}">
             <input type="hidden" name="sort" value="{{ sort_by }}">
             <input type="hidden" name="order" value="{{ sort_order }}">
-            <button type="submit" class="act-btn">🔄 Ошиб.</button>
+            <button type="submit" class="act-menu">🔄 Ошиб.</button>
         </form>
     </div>
 
