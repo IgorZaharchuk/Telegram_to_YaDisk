@@ -309,7 +309,7 @@ class DatabaseManager:
     _lock: asyncio.Lock = asyncio.Lock()
     _write_lock: asyncio.Lock = asyncio.Lock()
     
-    DEFAULT_PATHS: Dict[str, str] = {'download_dir': 'downloads', 'logs_dir': 'logs', 'sessions_dir': 'sessions'}
+    DEFAULT_PATHS: Dict[str, str] = {'download_dir': 'downloads'}
     DEFAULT_DOWNLOAD: Dict[str, int] = {'max_concurrent': 3, 'min_concurrent': 1, 'max_concurrent_max': 5, 'rate_limit_calls': 30, 'rate_limit_period': 60}
     DEFAULT_UPLOAD: Dict[str, Any] = {'base_path': '/tg_backup', 'min_free_space_mb': 100, 'rate_limit_calls': 100, 'rate_limit_period': 60, 'max_concurrent_uploads': 3, 'upload_timeout': 60}
     DEFAULT_COMPRESSION: Dict[str, Any] = {'photo_compression_enabled': True, 'video_compression_enabled': True, 'min_photo_size_kb': 500, 'image_quality': 92, 'convert_heic': True, 'min_video_size_mb': 15, 'min_video_duration': 10, 'video_crf': 23, 'video_preset': 'veryfast', 'video_threads': 2, 'photo_processes': 4, 'skip_efficient_codecs': True, 'use_cpulimit': True, 'video_cpu_limit': 50, 'low_priority': True}
