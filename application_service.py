@@ -171,6 +171,21 @@ class ApplicationService:
             return OperationResult(False, "launch_error")
         return OperationResult(True, "started", process.pid)
 
+    async def start_full_scan(
+        self,
+        command: list[str],
+        cwd: str | Path,
+        chat_id: int | None = None,
+    ) -> OperationResult:
+        """Reset stale scan progress and launch a full scan for one or all chats."""
+        if self.process_running():
+            return OperationResult(False, "running")
+        await self.database.clear_scan_progress()
+        scan_command = [*command, "--scan-only", "--full-scan"]
+        if chat_id is not None:
+            scan_command.append(f"--chat-id={int(chat_id)}")
+        return await self.start_backup(scan_command, cwd)
+
     async def request_stop_backup(
         self, pid_file: str | Path, script: str | Path
     ) -> OperationResult:
