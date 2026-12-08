@@ -10,7 +10,7 @@ PROJECT_DIR = str(Path(__file__).resolve().parent.parent)
 if PROJECT_DIR not in sys.path:
     sys.path.insert(0, PROJECT_DIR)
 
-from process_control import acquire_instance_lock, get_owned_main_pid, is_instance_locked, release_instance_lock
+from process_control import acquire_instance_lock, get_owned_main_pid, is_main_running, release_instance_lock
 from yandex_uploader import PathSanitizer
 from db_backup import create_database_backup, latest_local_backup, local_backup_count
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
@@ -116,7 +116,7 @@ def get_backup_pid():
 
 
 def is_running():
-    return is_instance_locked(LOCK_FILE) or get_backup_pid() is not None
+    return is_main_running(PID_FILE, LOCK_FILE, MAIN_PY)
 
 def get_heartbeat_age():
     """Возраст последнего heartbeat через DatabaseManager."""
