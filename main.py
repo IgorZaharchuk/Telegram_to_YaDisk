@@ -464,7 +464,6 @@ def main() -> int:
     """Точка входа."""
     env_path: Path = Path(__file__).parent / '.env'
     if env_path.exists():
-        load_dotenv(env_path)
         logger.info(f"✅ Загружен .env из {env_path}")
     else:
         logger.error(f"❌ Файл .env не найден в {env_path}")
