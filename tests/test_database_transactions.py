@@ -554,7 +554,8 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
             for table in ("queue_processing", "active_progress"):
                 cursor = await connection.execute(f"SELECT key FROM {table} ORDER BY key")
                 self.assertEqual(
-                    [row["key"] for row in await cursor.fetchall()], ["123:10", "123:20"]
+                    [row["key"] for row in await cursor.fetchall()],
+                    ["123:10", "123:20", "123:40", "123:50"]
                 )
             cursor = await connection.execute(
                 "SELECT message_id, state, md5, force_overwrite FROM files ORDER BY message_id"
