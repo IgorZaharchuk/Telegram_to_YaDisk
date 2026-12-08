@@ -954,20 +954,23 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
             INSERT INTO settings VALUES ('chat_ids', '[10, 20]', 1);
             INSERT INTO chat_stats VALUES (10, 0, 0, 0, 0);
             INSERT INTO chat_names VALUES (20);
+            -- Error details may already have been cleared; history remains the
+            -- source for reconciling lifetime stage counters.
             INSERT INTO file_errors VALUES
-                (1, 10, 'A', 1, 'T', 1, 'a', 'download', 'e1'),
-                (2, 10, 'A', 1, 'T', 2, 'b', 'download', 'e2'),
-                (3, 10, 'A', 1, 'T', 3, 'c', 'compress', 'e3'),
                 (4, 20, 'B', 1, 'T', 4, 'd', 'download', 'e4');
             INSERT INTO history VALUES
                 (1, 10, 'error', '{}', 0, 0, 'download'),
                 (2, 10, 'error', '{}', 0, 0, 'download'),
                 (3, 10, 'error', '{}', 0, 0, 'compress'),
-                (4, 20, 'error', '{}', 0, 0, 'download');
+                (4, 20, 'error', '{}', 0, 0, 'download'),
+                (5, 10, 'uploaded', '{}', 100, 0, 'upload'),
+                (6, 10, 'uploaded', '{}', 100, 0, 'upload'),
+                (7, 10, 'compressed', '{}', 1000, 900, 'compress'),
+                (8, 10, 'compressed', '{}', 1000, 980, 'compress');
             INSERT INTO stage_stats VALUES
                 ('download', 5, 0, 0, 0, 3, 0, 1),
-                ('compress', 4, 0, 0, 0, 2, 0, 1),
-                ('upload', 7, 0, 0, 5, 1, 0, 1);
+                ('compress', 4, 2, 0, 0, 2, 500, 1),
+                ('upload', 7, 0, 0, 7, 1, 0, 1);
         """)
         manager = self.make_manager(connection)
         manager._loaded = True
@@ -975,11 +978,20 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         try:
             await manager.delete_chat_completely(10)
             cursor = await connection.execute(
-                "SELECT stage, failed FROM stage_stats ORDER BY stage"
+                "SELECT stage, processed, skipped, success, failed, saved_bytes "
+                "FROM stage_stats ORDER BY stage"
             )
             self.assertEqual(
-                [(row["stage"], row["failed"]) for row in await cursor.fetchall()],
-                [("compress", 1), ("download", 1), ("upload", 1)],
+                [
+                    (row["stage"], row["processed"], row["skipped"], row["success"],
+                     row["failed"], row["saved_bytes"])
+                    for row in await cursor.fetchall()
+                ],
+                [
+                    ("compress", 3, 1, 0, 1, 400),
+                    ("download", 5, 0, 0, 1, 0),
+                    ("upload", 5, 0, 5, 1, 0),
+                ],
             )
             cursor = await connection.execute(
                 "SELECT COUNT(*) FROM file_errors WHERE chat_id=10"
