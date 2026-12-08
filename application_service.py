@@ -42,14 +42,14 @@ class ApplicationService:
     async def _run_while_stopped(
         self, operation: Callable[[], Any]
     ) -> OperationResult:
+        if self.process_running():
+            return OperationResult(False, "running")
         lock_fd = acquire_instance_lock(self.lock_path)
         if lock_fd is None:
             return OperationResult(False, "busy")
         try:
-            # The lock prevents a worker from starting during maintenance;
-            # this second check also catches a worker with a stale/missing lock.
-            if self.process_running():
-                return OperationResult(False, "running")
+            # The shared lock closes the race with a worker starting after
+            # the process check. The worker must acquire this same lock.
             value = await operation()
             return OperationResult(True, "ok", value)
         finally:
