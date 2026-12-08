@@ -515,15 +515,6 @@ class FileProcessor:
     # ОЧИСТКА
     # -------------------------------------------------------------------------
 
-    async def cleanup_partial(self, item: QueueItem) -> None:
-        """Удаляет частично скачанный файл при отмене."""
-        try:
-            if item.local_path and os.path.exists(item.local_path):
-                os.unlink(item.local_path)
-                logger.debug(f"🗑️ Удалён частичный файл: {os.path.basename(item.local_path)}")
-        except Exception as e:
-            logger.warning(f"⚠️ Ошибка удаления частичного файла: {e}")
-
     async def cleanup(self, item: QueueItem) -> None:
         """Удаляет временные файлы после успешной загрузки."""
         try:
