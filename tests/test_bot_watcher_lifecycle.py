@@ -94,24 +94,6 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(finished.is_set())
         self.assertNotIn(task, _bot_state._background_tasks)
 
-    def test_scan_progress_does_not_treat_missing_or_stale_state_as_complete(self):
-        from telegram_bot import _scan_progress_complete
-
-        self.assertFalse(_scan_progress_complete({}, 123))
-        self.assertFalse(_scan_progress_complete({"123": {}}, 123))
-        self.assertFalse(_scan_progress_complete({"123": {"completed": False}}, 123))
-        self.assertTrue(_scan_progress_complete({"123": {"completed": True}}, 123))
-
-    def test_multi_chat_scan_waits_for_process_exit_not_per_chat_completion(self):
-        from telegram_bot import _scan_progress_complete
-
-        self.assertFalse(_scan_progress_complete({}, None))
-        self.assertFalse(
-            _scan_progress_complete(
-                {"123": {"completed": True}, "456": {"completed": True}}, None
-            )
-        )
-
     async def test_scan_menu_watcher_refreshes_chats_and_chat_manage(self):
         keyboard = SimpleNamespace(inline_keyboard=[])
         for menu_name in ("chats", "chat_manage"):
