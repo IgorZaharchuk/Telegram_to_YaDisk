@@ -38,6 +38,10 @@ class RateLimiter:
         self._limiter: AsyncLimiter = AsyncLimiter(max_calls, period)
         self.stats: Dict[str, float] = {'total_waited': 0.0, 'max_wait': 0.0, 'wait_count': 0}
 
+    def get_stats(self) -> dict:
+        """Возвращает копию статистики ограничителя."""
+        return self.stats.copy()
+
     async def acquire(self) -> float:
         """Захватывает слот для запроса."""
         start: float = time.monotonic()
