@@ -1387,6 +1387,29 @@ class QueueJsonRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(items[0]["file_info"], {})
 
 
+class ChatIdNormalizationTests(unittest.TestCase):
+    def test_normalize_chat_ids_accepts_integers_and_legacy_integer_strings(self):
+        self.assertEqual(
+            DatabaseManager._normalize_chat_ids(
+                [123, "-100123", " 456 ", 123, "-100123", "+789"]
+            ),
+            [123, -100123, 456, 789],
+        )
+
+    def test_normalize_chat_ids_rejects_booleans_floats_and_other_values(self):
+        self.assertEqual(
+            DatabaseManager._normalize_chat_ids(
+                [True, False, 12.0, 12.7, None, [], {}, "12.5", "bad", ""]
+            ),
+            [],
+        )
+
+    def test_normalize_chat_ids_rejects_non_list_settings(self):
+        for value in (None, {}, "123", 123):
+            with self.subTest(value=value):
+                self.assertEqual(DatabaseManager._normalize_chat_ids(value), [])
+
+
 class SettingsJsonValidationTests(unittest.IsolatedAsyncioTestCase):
     async def test_load_settings_rejects_valid_json_with_wrong_types(self):
         class Cursor:
