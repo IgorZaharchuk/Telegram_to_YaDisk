@@ -1,4 +1,5 @@
 import os
+import subprocess
 import signal
 import tempfile
 from types import SimpleNamespace
@@ -40,8 +41,8 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
         popen.assert_called_once_with(
             ["python", "main.py"],
             cwd=directory,
-            stdout=-3,
-            stderr=-3,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
 
