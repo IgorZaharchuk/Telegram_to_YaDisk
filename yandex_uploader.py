@@ -49,9 +49,6 @@ class RateLimiter:
             self.stats['max_wait'] = max(self.stats['max_wait'], wait_time)
         return wait_time
 
-    def get_stats(self) -> dict:
-        """Возвращает статистику ограничителя."""
-        return self.stats.copy()
 
 
 @dataclass
