@@ -164,9 +164,27 @@ def _download_dir_path():
     return str(path)
 
 
-FILE_EMOJI = {'photo': '📸', 'video': '🎬', 'audio': '🎵', 'document': '📄', 'archive': '🗜️', 'other': '📎'}
-TYPE_NAMES = {'all': 'Все', 'photo': 'Фото', 'video': 'Видео', 'audio': 'Аудио', 'document': 'Документы', 'archive': 'Архивы'}
-STATUS_NAMES = {'all': 'Все', 'uploaded': 'Загружено', 'unuploaded': 'Не скачано', 'new': 'Новые', 'selected': 'Выбрано', 'error': 'Ошибки', 'skipped': 'Пропущено'}
+FILE_EMOJI = {
+    'photo': '📸', 'video': '🎬', 'audio': '🎵', 'voice': '🎙️',
+    'sticker': '🖼️', 'animation': '🎞️', 'video_note': '📹',
+    'document': '📄', 'archive': '🗜️', 'other': '📎', 'unknown': '❔',
+}
+TYPE_NAMES = {
+    'all': 'Все', 'photo': 'Фото', 'video': 'Видео', 'audio': 'Аудио',
+    'voice': 'Голосовые', 'sticker': 'Стикеры', 'animation': 'Анимации',
+    'video_note': 'Видеосообщения', 'document': 'Документы',
+    'archive': 'Архивы', 'other': 'Другие', 'unknown': 'Неизвестный тип',
+}
+STATUS_NAMES = {
+    'all': 'Все', 'unuploaded': '⬜ Незагр.', 'uploaded': '✅ Загруж.',
+    'new': '🆕 Новые', 'selected': '☑️ Выбрано', 'error': '❌ Ошиб.',
+    'skipped': '⏭️ Пропущено', 'unloaded': '⬜ Не скачано',
+    STATE_NEW: '🆕 Новый', STATE_SELECTED: '☑️ Выбран',
+    STATE_UPLOADED: '✅ Загружен', STATE_SKIPPED: '⏭️ Пропущен',
+    STATE_ERROR: '❌ Ошибка', STATE_UNLOADED: '⬜ Не скачан',
+    'queued': '⏳ В очереди', 'downloaded': '📥 Скачан',
+    'compressed': '🗜️ Сжат',
+}
 
 def get_db():
     # The Flask panel and async worker use separate SQLite connections.
@@ -798,6 +816,7 @@ def topic_files(chat_id, topic_id):
         sort_by=sort_by, sort_order=sort_order,
         page=page, total_pages=total_pages,
         fmt_size=fmt_size, FILE_EMOJI=FILE_EMOJI,
+        TYPE_NAMES=TYPE_NAMES, STATUS_NAMES=STATUS_NAMES,
         disk_path=disk_path, disk_paths=disk_paths)
 
 @backup_bp.route('/settings')
