@@ -1859,14 +1859,7 @@ async def handle_cleanup_temp(uid: int, bot: Any, edit_id: Optional[int] = None,
     try:
         db: DatabaseManager = await get_db()
         download_dir: str = await db.get_download_dir()
-        cursor = await db.execute("SELECT local_path, compressed_path FROM queue_items")
-        rows = await cursor.fetchall()
-        protected_paths = {
-            path
-            for row in rows
-            for path in (row["local_path"], row["compressed_path"])
-            if path
-        }
+        protected_paths = set(await db.get_queue_protected_paths())
         deleted = cleanup_temp_files(download_dir, protected_paths, base_dir=Path(__file__).resolve().parent)
     finally:
         release_instance_lock(lock_fd)
