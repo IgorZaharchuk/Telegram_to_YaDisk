@@ -1443,6 +1443,8 @@ class DatabaseManager:
                 if current in (STATE_ERROR, STATE_UPLOADED, STATE_SKIPPED):
                     key = f"{chat_id}:{message_id}"
                     await db.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
+                    await db.execute("DELETE FROM queue_processing WHERE key = ?", (key,))
+                    await db.execute("DELETE FROM active_progress WHERE key = ?", (key,))
                     if current in (STATE_UPLOADED, STATE_SKIPPED):
                         await db.execute(
                             "UPDATE files SET md5 = NULL WHERE chat_id = ? AND message_id = ?",
@@ -1500,6 +1502,8 @@ class DatabaseManager:
             for message_id in selected_ids:
                 key = f"{chat_id}:{message_id}"
                 await db.execute("DELETE FROM queue_retry WHERE key=?", (key,))
+                await db.execute("DELETE FROM queue_processing WHERE key=?", (key,))
+                await db.execute("DELETE FROM active_progress WHERE key=?", (key,))
                 if message_id in terminal_ids:
                     await db.execute(
                         "UPDATE files SET md5=NULL, force_overwrite=1 WHERE chat_id=? AND message_id=?",
