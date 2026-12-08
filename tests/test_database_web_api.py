@@ -132,5 +132,30 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(chats[0]["stats"]["uploaded"], 1)
 
 
+    async def test_status_handles_null_file_states_and_empty_topics(self):
+        await self.connection.executescript("""
+            INSERT INTO topics (chat_id, topic_id, topic_name, is_selected)
+            VALUES (123, 0, 'General', 1), (123, 1, 'Empty topic', 0);
+            INSERT INTO files (chat_id, topic_id, message_id, filename, file_type, size, state)
+            VALUES (123, 0, 10, 'unknown.jpg', 'photo', 100, NULL);
+            INSERT INTO settings (key, value, updated_at) VALUES ('chat_ids', '[123]', 1);
+        """)
+        await self.connection.commit()
+
+        with patch("database._is_main_process_alive", return_value=False):
+            status = await self.manager.generate_status_snapshot()
+
+        self.assertEqual(status["summary"]["total_files"], 1)
+        self.assertEqual(status["web"]["file_counts"]["total"], 1)
+        self.assertEqual(status["web"]["file_counts"]["uploaded"], 0)
+
+        details = await self.manager.get_chat_detail(123)
+        empty_topic = next(topic for topic in details["topics"] if topic["topic_id"] == 1)
+        self.assertEqual(empty_topic["files_count"], 0)
+        self.assertEqual(empty_topic["uploaded_count"], 0)
+        self.assertEqual(empty_topic["selected_count"], 0)
+        self.assertEqual(empty_topic["error_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
