@@ -1385,4 +1385,3 @@ class QueueJsonRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["metadata"], {})
         self.assertEqual(items[0]["file_info"], {})
-
