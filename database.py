@@ -2577,10 +2577,10 @@ class DatabaseManager:
                 total_files = sum(file_counts.values())
                 queue_rows = await rows("SELECT status, COUNT(*) AS cnt FROM queue_items GROUP BY status")
                 queue_counts = {item['status']: item['cnt'] for item in queue_rows}
-                pending = sum(queue_counts.get(status, 0) for status in (
-                    STATUS_PENDING_CHECK, STATUS_PENDING_DOWNLOAD,
-                    STATUS_PENDING_COMPRESS, STATUS_PENDING_UPLOAD
-                ))
+                pending = sum(
+                    count for status, count in queue_counts.items()
+                    if status not in (STATUS_COMPLETED, STATUS_FAILED)
+                )
                 active_rows = await rows(
                     """SELECT qi.*, qp.worker_id, qp.worker_type, qp.started_at,
                               qp.updated_at AS qp_updated_at, ap.stage, ap.progress,
@@ -2675,6 +2675,8 @@ class DatabaseManager:
         first_topic_names, topics_status = {}, {}
         for item in topic_rows:
             chat_id = int(item['chat_id'])
+            if chat_id not in seen_ids:
+                continue
             first_topic_names.setdefault(chat_id, item['topic_name'])
             total, uploaded, skipped = item['total'] or 0, item['uploaded'] or 0, item['skipped'] or 0
             if not total:
@@ -2780,7 +2782,7 @@ class DatabaseManager:
         }
         return {
             'running': False, 'paused': paused,
-            'start_time': app_state.get('start_time') or now,
+            'start_time': app_state.get('start_time', now),
             'summary': {
                 'total_files': total_files, 'uploaded': session.get('uploaded', 0),
                 'downloaded': session.get('downloaded', 0), 'compressed': session.get('compressed', 0),
