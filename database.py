@@ -1557,22 +1557,15 @@ class DatabaseManager:
             # Reset makes these files available for explicit reselection.
             # Remove terminal queue records so they cannot be claimed while the
             # corresponding files are in STATE_UNLOADED.
-            await db.execute(
-                """DELETE FROM queue_retry
-                   WHERE key IN (
-                       SELECT key FROM queue_items
-                       WHERE chat_id = ? AND status = ?
-                   )""",
-                (chat_id, STATUS_FAILED)
-            )
-            await db.execute(
-                """DELETE FROM active_progress
-                   WHERE key IN (
-                       SELECT key FROM queue_items
-                       WHERE chat_id = ? AND status = ?
-                   )""",
-                (chat_id, STATUS_FAILED)
-            )
+            for table in ("queue_retry", "active_progress", "queue_processing"):
+                await db.execute(
+                    f"""DELETE FROM {table}
+                        WHERE key IN (
+                            SELECT key FROM queue_items
+                            WHERE chat_id = ? AND status = ?
+                        )""",
+                    (chat_id, STATUS_FAILED)
+                )
             await db.execute(
                 "DELETE FROM queue_items WHERE chat_id = ? AND status = ?",
                 (chat_id, STATUS_FAILED)
@@ -1596,8 +1589,10 @@ class DatabaseManager:
             )
             for message_id in error_ids:
                 key = f"{chat_id}:{message_id}"
-                await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
-                await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (key,))
+                for table in ("queue_retry", "active_progress", "queue_processing"):
+                    await db_conn.execute(
+                        f"DELETE FROM {table} WHERE key = ?", (key,)
+                    )
                 await db_conn.execute(
                     "DELETE FROM queue_items WHERE key = ? AND status = ?",
                     (key, STATUS_FAILED)
