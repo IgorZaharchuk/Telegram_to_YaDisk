@@ -18,6 +18,10 @@ class FakeDatabaseManager:
 
 
 class DatabaseBridgeTests(unittest.TestCase):
+    def setUp(self):
+        db_bridge.shutdown()
+        db_bridge._manager = None
+
     def tearDown(self):
         db_bridge.shutdown()
         FakeDatabaseManager.instances = 0
