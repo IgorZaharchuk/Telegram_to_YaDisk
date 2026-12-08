@@ -1,5 +1,4 @@
 import unittest
-from pathlib import Path
 from urllib.parse import unquote_plus
 from unittest.mock import patch
 
