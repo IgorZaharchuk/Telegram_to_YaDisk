@@ -10,7 +10,7 @@ PROJECT_DIR = str(Path(__file__).resolve().parent.parent)
 if PROJECT_DIR not in sys.path:
     sys.path.insert(0, PROJECT_DIR)
 
-from process_control import acquire_instance_lock, get_owned_main_pid, is_main_running, release_instance_lock
+from process_control import acquire_instance_lock, is_main_running, release_instance_lock
 from yandex_uploader import PathSanitizer
 from db_backup import create_database_backup, latest_local_backup, local_backup_count
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
@@ -109,11 +109,6 @@ def fmt_bar(p, width=13):
     p = max(0, min(100, p))
     filled = int(width * p / 100)
     return '▰' * filled + '▱' * (width - filled), p
-
-def get_backup_pid():
-    """Возвращает PID только проверенного процесса main.py."""
-    return get_owned_main_pid(PID_FILE, MAIN_PY)
-
 
 def is_running():
     return is_main_running(PID_FILE, LOCK_FILE, MAIN_PY)
