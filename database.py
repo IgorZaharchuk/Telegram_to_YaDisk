@@ -1203,6 +1203,113 @@ class DatabaseManager:
 
         return await self._with_transaction(op)
 
+    async def recover_stuck_queue_items(self, stuck_before: float) -> dict:
+        """Recovers stale worker claims and removes orphan queue state atomically."""
+        rollback_map = {
+            STATUS_PENDING_UPLOAD: STATUS_PENDING_COMPRESS,
+            STATUS_PENDING_COMPRESS: STATUS_PENDING_DOWNLOAD,
+            STATUS_PENDING_DOWNLOAD: STATUS_PENDING_CHECK,
+        }
+
+        async def op(db_conn):
+            cursor = await db_conn.execute(
+                """SELECT qi.key, qi.chat_id, qi.message_id, qi.filename,
+                          qi.status, qi.attempts, qi.max_attempts,
+                          f.state AS file_state
+                   FROM queue_items qi
+                   JOIN queue_processing qp ON qi.key = qp.key
+                   LEFT JOIN files f
+                     ON f.chat_id = qi.chat_id AND f.message_id = qi.message_id
+                   WHERE qp.updated_at < ?""",
+                (stuck_before,)
+            )
+            stuck_rows = await cursor.fetchall()
+            recovered = []
+            stuck_count = 0
+
+            for row in stuck_rows:
+                attempts = row['attempts'] or 0
+                max_attempts = row['max_attempts'] if row['max_attempts'] else 3
+                key = row['key']
+                await db_conn.execute("DELETE FROM queue_processing WHERE key = ?", (key,))
+                await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (key,))
+                await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (key,))
+
+                if row['file_state'] != STATE_SELECTED:
+                    await db_conn.execute("DELETE FROM queue_items WHERE key = ?", (key,))
+                    continue
+
+                now = time.time()
+                if attempts >= max_attempts:
+                    await db_conn.execute(
+                        """UPDATE queue_items
+                           SET status = ?, attempts = ?, last_error = ?, updated_at = ?
+                           WHERE key = ?""",
+                        (STATUS_FAILED, attempts, "Recovery: max attempts exceeded", now, key)
+                    )
+                    await db_conn.execute(
+                        "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
+                        (STATE_ERROR, row['chat_id'], row['message_id'])
+                    )
+                else:
+                    rollback_status = rollback_map.get(row['status'], STATUS_PENDING_CHECK)
+                    await db_conn.execute(
+                        """UPDATE queue_items
+                           SET status = ?, attempts = ?, last_error = ?, updated_at = ?
+                           WHERE key = ?""",
+                        (
+                            rollback_status, attempts,
+                            f"Recovered from {row['status']} after crash", now, key
+                        )
+                    )
+                    recovered.append((row['filename'], row['status'], rollback_status))
+                    stuck_count += 1
+
+            cursor = await db_conn.execute(
+                "DELETE FROM queue_processing WHERE key NOT IN (SELECT key FROM queue_items)"
+            )
+            orphan_processing = cursor.rowcount
+            cursor = await db_conn.execute(
+                "DELETE FROM active_progress WHERE key NOT IN (SELECT key FROM queue_items)"
+            )
+            orphan_progress = cursor.rowcount
+            return {
+                'stuck_count': stuck_count,
+                'orphan_processing': orphan_processing,
+                'orphan_progress': orphan_progress,
+                'recovered': recovered,
+            }
+
+        return await self._with_transaction(op)
+
+    async def select_new_files_in_selected_topics(
+        self, chat_ids: List[int]
+    ) -> List[Tuple[int, str, int]]:
+        """Selects NEW files in selected topics and returns per-topic update counts."""
+        normalized = list(dict.fromkeys(int(value) for value in chat_ids))
+
+        async def op(db_conn):
+            updated_topics = []
+            for chat_id in normalized:
+                cursor = await db_conn.execute(
+                    "SELECT topic_id, topic_name FROM topics "
+                    "WHERE chat_id = ? AND is_selected = 1",
+                    (chat_id,)
+                )
+                for topic in await cursor.fetchall():
+                    updated = await db_conn.execute(
+                        """UPDATE files SET state = ?
+                           WHERE chat_id = ? AND topic_id = ? AND state = ?""",
+                        (STATE_SELECTED, chat_id, topic['topic_id'], STATE_NEW)
+                    )
+                    if updated.rowcount > 0:
+                        updated_topics.append(
+                            (chat_id, topic['topic_name'], updated.rowcount)
+                        )
+            return updated_topics
+
+        return await self._with_transaction(op)
+
     async def select_topic(self, chat_id: int, topic_id: int) -> None:
         """Выбирает тему для загрузки."""
         async def op(db: aiosqlite.Connection) -> None:
