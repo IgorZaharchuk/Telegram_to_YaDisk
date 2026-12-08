@@ -2658,6 +2658,14 @@ class DatabaseManager:
             )
             skipped = (await cursor.fetchone())[0]
             cursor = await db_conn.execute(
+                "SELECT stage, COUNT(*) AS count FROM file_errors "
+                "WHERE chat_id = ? GROUP BY stage",
+                (chat_id,)
+            )
+            failed_by_stage = {
+                row["stage"]: row["count"] for row in await cursor.fetchall()
+            }
+            cursor = await db_conn.execute(
                 "SELECT COUNT(*) FROM history WHERE chat_id = ? AND status = 'compressed' "
                 "AND (size <= 0 OR ((size - compressed_size) * 100.0 / size) < 5)",
                 (chat_id,)
@@ -2700,6 +2708,12 @@ class DatabaseManager:
                     "UPDATE stage_stats SET processed = MAX(0, processed - ?), "
                     "skipped = MAX(0, skipped - ?), updated_at = ? WHERE stage = 'check'",
                     (skipped, skipped, now)
+                )
+            for stage, count in failed_by_stage.items():
+                await db_conn.execute(
+                    "UPDATE stage_stats SET failed = MAX(0, failed - ?), updated_at = ? "
+                    "WHERE stage = ?",
+                    (count, now, stage)
                 )
 
             await db_conn.execute(
