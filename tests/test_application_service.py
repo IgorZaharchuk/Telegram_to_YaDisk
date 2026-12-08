@@ -3,7 +3,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from application_service import ApplicationService, OperationResult
 from process_control import acquire_instance_lock, release_instance_lock
