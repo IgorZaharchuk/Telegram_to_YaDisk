@@ -2230,9 +2230,12 @@ class DatabaseManager:
         rows: Dict[str, str] = {r['key']: r['value'] for r in await cursor.fetchall()}
         def safe_json_loads(data: str, default: Any) -> Any:
             try:
-                return json.loads(data) if data else default
-            except Exception:
-                return default
+                value = json.loads(data) if data else default
+            except (TypeError, ValueError):
+                value = default
+            if type(value) is not type(default):
+                return default.copy() if isinstance(default, (dict, list)) else default
+            return value
         self._cache = {
             'paths': safe_json_loads(rows.get('paths'), self.DEFAULT_PATHS),
             'download': safe_json_loads(rows.get('download'), self.DEFAULT_DOWNLOAD),
@@ -2349,14 +2352,16 @@ class DatabaseManager:
 
     async def is_auto_enabled(self) -> bool:
         """Проверяет актуальное состояние автозапуска."""
-        return bool(await self._get_setting_value('auto_backup_enabled', False))
+        value = await self._get_setting_value('auto_backup_enabled', False)
+        return value if isinstance(value, bool) else False
 
     async def get_download_dir(self) -> str:
         """Возвращает актуальную директорию для скачивания."""
         paths = await self._get_setting_value('paths', {})
         if not isinstance(paths, dict):
             return 'downloads'
-        return paths.get('download_dir', 'downloads')
+        download_dir = paths.get('download_dir', 'downloads')
+        return download_dir if isinstance(download_dir, str) and download_dir else 'downloads'
 
     async def get_compression_settings(self) -> dict:
         """Возвращает актуальные настройки сжатия."""
