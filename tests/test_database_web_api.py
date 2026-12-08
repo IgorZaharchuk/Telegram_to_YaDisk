@@ -91,7 +91,8 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         """)
         await self.connection.commit()
 
-        status = await self.manager.generate_status_snapshot()
+        with patch("database._is_main_process_alive", return_value=False):
+            status = await self.manager.generate_status_snapshot()
 
         self.assertEqual(status["summary"]["total_files"], 2)
         self.assertEqual(status["summary"]["uploaded"], 1)
@@ -141,7 +142,8 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         """)
         await self.connection.commit()
 
-        status = await self.manager.generate_status_snapshot()
+        with patch("database._is_main_process_alive", return_value=False):
+            status = await self.manager.generate_status_snapshot()
 
         self.assertEqual(status["summary"]["total_files"], 1)
         self.assertEqual(status["web"]["file_counts"]["total"], 1)
