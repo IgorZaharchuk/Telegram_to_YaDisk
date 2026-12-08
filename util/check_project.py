@@ -246,7 +246,7 @@ def main() -> None:
             print("  ℹ️ telegram_bot пропущен: BOT_TOKEN/ALLOWED_USERS не настроены (необязательно)")
 
         if sys.version_info < MIN_PYTHON_VERSION:
-            print(f"  ❌ Требуется Python 3.10+, текущая версия {sys.version.split()[0]}")
+            print(f"  ❌ Требуется Python 3.14+, текущая версия {sys.version.split()[0]}")
             all_ok = False
         for module, description in modules:
             try:
