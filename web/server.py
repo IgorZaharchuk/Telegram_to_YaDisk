@@ -536,7 +536,6 @@ def history():
         key = f"{item['chat_id']}_{item['message_id']}"
         ts = item.get('timestamp')
         if ts and ts > 1000000000:
-            from datetime import datetime
             item['date_str'] = datetime.fromtimestamp(ts).strftime('%d.%m.%Y %H:%M:%S')
         else:
             item['date_str'] = str(ts)
@@ -606,7 +605,6 @@ def errors_view():
     sys_errs = [dict(r) for r in c.execute("SELECT * FROM system_errors ORDER BY timestamp DESC LIMIT 100")]
     
     # Группируем ошибки файлов, убираем дубликаты
-    from datetime import datetime
     grouped_files = {}
     for row in file_rows:
         item = dict(row)
