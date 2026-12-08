@@ -77,6 +77,7 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
             client = Mock()
             client.is_connected = True
             client.start = AsyncMock()
+            client.stop = AsyncMock()
             client.get_chat = AsyncMock(return_value=SimpleNamespace(id=-1001234567890))
             client.get_chat_member = AsyncMock(return_value=SimpleNamespace(
                 status=ChatMemberStatus.MEMBER, is_member=True
