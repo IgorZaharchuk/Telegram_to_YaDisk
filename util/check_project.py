@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from dotenv import load_dotenv
 
-MIN_PYTHON_VERSION = (3, 10)
+MIN_PYTHON_VERSION = (3, 14)
 
 # Цвета для красивого вывода (опционально)
 GREEN = '\033[92m'
