@@ -1273,121 +1273,83 @@ class QueueSystem:
             )
 
     async def _fail_item(self, item: QueueItem, error: str, worker_id: str = None) -> None:
-        """Обрабатывает ошибку элемента с проверкой владения."""
-        notification: Optional[str] = None
+        """Обрабатывает ошибку через атомарную операцию DatabaseManager."""
+        retryable = item.is_retryable_error(error)
+        last_attempt_time = time.time()
+        if not retryable:
+            attempts = item.max_attempts
+            new_status = FileStatus.FAILED
+            retry_delay = None
+            failure_kind = "fatal"
+        else:
+            attempts = item.attempts + 1
+            if attempts < item.max_attempts:
+                new_status = FileStatus.PENDING_CHECK
+                retry_delay = min(5 * (2 ** (attempts - 1)), 60.0)
+                failure_kind = "retry"
+            else:
+                new_status = FileStatus.FAILED
+                retry_delay = None
+                failure_kind = "exhausted"
 
-        async def op(db_conn):
-            nonlocal notification
-            # Проверяем владение
-            if worker_id:
-                cursor = await db_conn.execute(
-                    "SELECT worker_id FROM queue_processing WHERE key = ?", (item.key,)
-                )
-                row = await cursor.fetchone()
-                if not row or row['worker_id'] != worker_id:
-                    return  # Владелец отсутствует или изменился
-            state_cursor = await db_conn.execute(
-                "SELECT state FROM files WHERE chat_id = ? AND message_id = ?",
-                (item.chat_id, item.message_id)
-            )
-            state_row = await state_cursor.fetchone()
-            if not state_row or state_row['state'] != STATE_SELECTED:
-                # A deselection during processing wins over a later stage error.
-                for table in ('queue_retry', 'active_progress', 'queue_processing', 'queue_items'):
-                    await db_conn.execute("DELETE FROM " + table + " WHERE key = ?", (item.key,))
-                return
-            await db_conn.execute("DELETE FROM queue_retry WHERE key = ?", (item.key,))
-            await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (item.key,))
-            await db_conn.execute("DELETE FROM queue_processing WHERE key = ?", (item.key,))
-            
-            # Сохраняем сжатый файл для повторных попыток
-            if item.compressed_path and os.path.exists(item.compressed_path):
-                await db_conn.execute(
-                    "UPDATE queue_items SET compressed_path = ? WHERE key = ?",
-                    (item.compressed_path, item.key)
-                )
+        compressed_path = (
+            item.compressed_path
+            if item.compressed_path and os.path.exists(item.compressed_path)
+            else None
+        )
+        outcome = await self.db.fail_queue_item(
+            key=item.key,
+            chat_id=item.chat_id,
+            message_id=item.message_id,
+            worker_id=worker_id,
+            error=error,
+            status=new_status.value,
+            attempts=attempts,
+            last_attempt_time=last_attempt_time,
+            retry_delay=retry_delay,
+            compressed_path=compressed_path,
+        )
+        if outcome in ("ignored", "deselected"):
+            return
 
-            if not item.is_retryable_error(error):
-                item.attempts = item.max_attempts
-                item.last_error = error
-                item.last_attempt_time = time.time()
-                item.status = FileStatus.FAILED
-                await db_conn.execute(
-                    """UPDATE queue_items SET status = ?, attempts = ?,
-                       last_error = ?, last_attempt_time = ?, updated_at = ? WHERE key = ?""",
-                    (
-                        item.status.value, item.attempts, item.last_error,
-                        item.last_attempt_time, time.time(), item.key
-                    )
-                )
-                await db_conn.execute(
-                    "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
-                    (STATE_ERROR, item.chat_id, item.message_id)
-                )
-                self.session_errors += 1
+        item.attempts = attempts
+        item.last_error = error
+        item.last_attempt_time = last_attempt_time
+        item.status = new_status
+
+        notification = None
+        if outcome == "failed":
+            self.session_errors += 1
+            if failure_kind == "fatal":
                 notification = (
                     f"❌ Ошибка обработки файла\n"
                     f"Файл: {item.filename}\n"
                     f"Чат ID: {item.chat_id}\n"
                     f"Причина: {error[:700]}"
                 )
-                logger.error(f"❌ {item.filename}: фатальная ошибка — {error[:200]}")
-                return
-
-            item.record_attempt(error)
-
-            if item.can_retry():
-                item.status = FileStatus.PENDING_CHECK
-                delay = item.get_retry_delay()
-                logger.warning(f"⚠️ {item.filename} ошибка {item.attempts}/{item.max_attempts}: {error[:200]}")
-                logger.info(f"   🔄 Повтор через {delay:.1f}с")
-
-                await db_conn.execute(
-                    """UPDATE queue_items SET status = ?, attempts = ?,
-                       last_error = ?, last_attempt_time = ?, updated_at = ? WHERE key = ?""",
-                    (
-                        item.status.value, item.attempts, item.last_error,
-                        item.last_attempt_time, time.time(), item.key
-                    )
-                )
-                await db_conn.execute(
-                    "INSERT OR REPLACE INTO queue_retry (key, retry_at) VALUES (?, ?)",
-                    (item.key, time.time() + delay)
-                )
+                logger.error("❌ %s: фатальная ошибка — %s", item.filename, error[:200])
             else:
-                item.status = FileStatus.FAILED
-                logger.error(
-                    f"❌ {item.filename} окончательная ошибка "
-                    f"после {item.attempts} попыток: {error[:200]}"
-                )
-                await db_conn.execute(
-                    """UPDATE queue_items SET status = ?, attempts = ?,
-                       last_error = ?, last_attempt_time = ?, updated_at = ? WHERE key = ?""",
-                    (
-                        item.status.value, item.attempts, item.last_error,
-                        item.last_attempt_time, time.time(), item.key
-                    )
-                )
-                await db_conn.execute(
-                    "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
-                    (STATE_ERROR, item.chat_id, item.message_id)
-                )
-                self.session_errors += 1
                 notification = (
                     f"❌ Ошибка обработки файла после {item.attempts} попыток\n"
                     f"Файл: {item.filename}\n"
                     f"Чат ID: {item.chat_id}\n"
                     f"Причина: {error[:700]}"
                 )
+                logger.error(
+                    "❌ %s: окончательная ошибка после %s попыток: %s",
+                    item.filename, item.attempts, error[:200]
+                )
+        else:
+            logger.warning(
+                "⚠️ %s ошибка %s/%s: %s",
+                item.filename, item.attempts, item.max_attempts, error[:200]
+            )
+            logger.info("   🔄 Повтор через %.1fс", retry_delay)
 
-        await self.db._with_transaction(op)
         if notification:
             notifier = getattr(self, "notifier", None)
             if notifier is not None:
                 await notifier.send(notification)
-
-        # Повторные попытки запускаются воркерами по queue_retry.retry_at.
-        # Это сохраняет расписание в БД и переживает перезапуск процесса.
 
     # =========================================================================
     # ОДНОРАЗОВЫЕ ВОРКЕРЫ (5 ТИПОВ)
