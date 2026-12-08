@@ -642,6 +642,9 @@ class DatabaseManager:
                 (STATE_UPLOADED, STATE_SELECTED, STATE_ERROR, chat_id)
             )
             topics = [dict(item) for item in await cursor.fetchall()]
+            for topic in topics:
+                for key in ('uploaded_count', 'selected_count', 'error_count'):
+                    topic[key] = topic[key] or 0
             return {
                 'chat_id': chat_id,
                 'name': name_row['name'] if name_row and name_row['name'] else f"Chat {chat_id}",
@@ -2573,8 +2576,15 @@ class DatabaseManager:
                     return await cursor.fetchone()
 
                 state_rows = await rows("SELECT state, COUNT(*) AS count FROM files GROUP BY state")
-                file_counts = {int(item['state']): item['count'] for item in state_rows}
-                total_files = sum(file_counts.values())
+                file_counts = {}
+                total_files = 0
+                for item in state_rows:
+                    total_files += item['count']
+                    if item['state'] is not None:
+                        try:
+                            file_counts[int(item['state'])] = item['count']
+                        except (TypeError, ValueError, OverflowError):
+                            continue
                 queue_rows = await rows("SELECT status, COUNT(*) AS cnt FROM queue_items GROUP BY status")
                 queue_counts = {item['status']: item['cnt'] for item in queue_rows}
                 pending = sum(
