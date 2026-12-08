@@ -125,14 +125,6 @@ def read_log(path, lines=500):
     with open(path, 'r', errors='ignore') as f:
         return f.readlines()[-lines:]
 
-def get_session_stats():
-    """Сессионные счётчики из app_state через DatabaseManager."""
-    default = {'uploaded': 0, 'downloaded': 0, 'compressed': 0, 'checked': 0, 'skipped': 0}
-    try:
-        value = call_db("get_app_state", "session_stats", default, timeout=5)
-        return value if isinstance(value, dict) else default
-    except Exception:
-        return default
 
 def get_chat_ids_from_settings():
     try:
