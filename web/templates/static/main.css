@@ -557,3 +557,41 @@ nav a:hover, nav a.active {
         letter-spacing: -.25px;
     }
 }
+
+
+/* Topic action menu: match the compact top navigation instead of button styling. */
+.topic-files-page .actions-toolbar > form {
+    flex: 1 1 0;
+    min-width: 0;
+}
+.topic-files-page .actions-toolbar .act-menu {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    padding: 3px 2px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+    color: #a8b2d1;
+    font: inherit;
+    font-size: clamp(10px, calc(.95vw + 2px), 15px);
+    font-weight: 700;
+    line-height: 1.35;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.topic-files-page .actions-toolbar .act-menu:hover {
+    border-color: var(--blue);
+    background: var(--panel-soft);
+    color: var(--heading);
+}
+@media (max-width: 600px) {
+    .topic-files-page .actions-toolbar {
+        gap: 2px;
+    }
+    .topic-files-page .actions-toolbar .act-menu {
+        padding-inline: 1px;
+        font-size: clamp(9px, 2.5vw, 11px);
+        letter-spacing: -.2px;
+    }
+}
