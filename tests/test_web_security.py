@@ -1,4 +1,5 @@
 import os
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -151,23 +152,24 @@ class WebSecurityTests(unittest.TestCase):
             self.assertFalse(web_server._is_within_backup_disk_path("/../outside/video.mp4"))
 
     def test_yandex_preview_rejects_paths_outside_backup_root(self):
-        root = web_server._backup_root_path()
-        self.assertTrue(web_server._is_safe_backup_disk_path(
-            f"{root}/chat/video.mp4"
-        ))
-        self.assertTrue(web_server._is_safe_backup_disk_path(
-            f"{root}/chat/topic/video.mp4"
-        ))
-        for path in (
-            "/etc/passwd",
-            f"{root}/../secret",
-            f"{root}/chat//video.mp4",
-            f"{root}/chat/topic/..",
-            f"{root}/chat/topic/",
-            f"{root}/chat/topic/file\nname.mp4",
-        ):
-            with self.subTest(path=path):
-                self.assertFalse(web_server._is_safe_backup_disk_path(path))
+        with patch.object(web_server, "call_db", return_value={"base_path": "/tg_backup"}):
+            root = web_server._backup_root_path()
+            self.assertTrue(web_server._is_safe_backup_disk_path(
+                f"{root}/chat/video.mp4"
+            ))
+            self.assertTrue(web_server._is_safe_backup_disk_path(
+                f"{root}/chat/topic/video.mp4"
+            ))
+            for path in (
+                "/etc/passwd",
+                f"{root}/../secret",
+                f"{root}/chat//video.mp4",
+                f"{root}/chat/topic/..",
+                f"{root}/chat/topic/",
+                f"{root}/chat/topic/file\nname.mp4",
+            ):
+                with self.subTest(path=path):
+                    self.assertFalse(web_server._is_safe_backup_disk_path(path))
 
     def test_pid_reuse_does_not_target_an_unrelated_process(self):
         with tempfile.NamedTemporaryFile(mode="w", delete=False) as pid_file:
