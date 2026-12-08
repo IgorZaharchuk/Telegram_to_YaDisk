@@ -998,16 +998,6 @@ class TelegramDownloader:
                 return True
         return bool(message.document)
 
-    def _sanitize_name(self, name: str) -> str:
-        """Очищает имя папки от недопустимых символов."""
-        if not name:
-            return "general"
-        name = re.sub(r'\.{2,}', '_', name)
-        name = re.sub(r'[<>:"/\\|?*]', '_', name)
-        name = name.strip().replace(' ', '_')
-        name = re.sub(r'_+', '_', name)
-        return name[:100]
-
     def _sanitize_filename_minimal(self, filename: str) -> str:
         """Очищает имя файла от недопустимых символов."""
         if not filename:
