@@ -169,6 +169,36 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
             database.add_chat_id.assert_awaited_once_with(-1001234567890)
             client.stop.assert_awaited_once()
 
+    async def test_resolve_and_add_chat_rejects_non_members(self):
+        from pyrogram.enums import ChatMemberStatus
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Mock()
+            database.get_download_dir = AsyncMock(return_value="downloads")
+            database.add_chat_id = AsyncMock()
+            client = Mock()
+            client.is_connected = True
+            client.start = AsyncMock()
+            client.stop = AsyncMock()
+            client.get_chat = AsyncMock(return_value=SimpleNamespace(id=-1001234567890))
+            client.get_chat_member = AsyncMock(return_value=SimpleNamespace(
+                status=ChatMemberStatus.LEFT, is_member=False
+            ))
+            service = self.make_service(directory, database)
+            with (
+                patch.dict(os.environ, {
+                    "API_ID": "12345",
+                    "API_HASH": "test-hash",
+                    "STRING_SESSION": "test-session",
+                }),
+                patch("pyrogram.Client", return_value=client),
+            ):
+                result = await service.resolve_and_add_chat("-1001234567890")
+
+        self.assertEqual(result, OperationResult(False, "not_member"))
+        database.add_chat_id.assert_not_awaited()
+        client.stop.assert_awaited_once()
+
     async def test_clear_errors_remains_available_while_worker_runs(self):
         database = Mock()
         database.clear_errors = AsyncMock(return_value=2)
