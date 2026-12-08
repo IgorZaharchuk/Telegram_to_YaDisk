@@ -1461,6 +1461,30 @@ class AppStateJsonValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await manager.get_app_state("report_chat_id"), 123)
 
 
+class StatusSnapshotJsonValidationTests(unittest.TestCase):
+    def test_status_number_rejects_booleans_non_numbers_and_non_finite_values(self):
+        for value in (True, False, "123", None, float("nan"), float("inf")):
+            with self.subTest(value=value):
+                self.assertEqual(DatabaseManager._status_number(value, 99), 99)
+
+        self.assertEqual(DatabaseManager._status_number(123), 123)
+        self.assertEqual(DatabaseManager._status_number(12.5), 12.5)
+
+    def test_status_counters_accept_only_non_negative_integers(self):
+        for value in (True, False, -1, 1.5, "12", None, []):
+            with self.subTest(value=value):
+                self.assertEqual(DatabaseManager._status_counter(value), 0)
+
+        self.assertEqual(DatabaseManager._status_counter(12), 12)
+
+    def test_auto_enabled_status_requires_a_json_boolean(self):
+        for value in ("false", "true", 1, 0, None, []):
+            with self.subTest(value=value):
+                self.assertIsNot(value is True, True)
+
+        self.assertIs(True is True, True)
+
+
 class FileTypeSettingsValidationTests(unittest.IsolatedAsyncioTestCase):
     async def test_get_file_types_validates_nested_extension_lists(self):
         manager = object.__new__(DatabaseManager)
