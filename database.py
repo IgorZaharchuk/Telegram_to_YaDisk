@@ -1634,19 +1634,23 @@ class DatabaseManager:
                 STATE_SKIPPED, STATE_UNLOADED,
             )
         )
-        row = dict(await cursor.fetchone())
-        total = row["total"] or 0
-        uploaded = row["uploaded"] or 0
-        skipped_files = row["skipped_files"] or 0
-        error_files = row["error_files"] or 0
+        row = await cursor.fetchone()
+        (
+            total, uploaded, new_files, error_files,
+            selected_files, skipped_files, unloaded_files,
+        ) = tuple(row.values()) if isinstance(row, dict) else tuple(row)
+        total = total or 0
+        uploaded = uploaded or 0
+        skipped_files = skipped_files or 0
+        error_files = error_files or 0
         return {
             "total_files": total,
             "uploaded": uploaded,
-            "new_files": row["new_files"] or 0,
+            "new_files": new_files or 0,
             "error_files": error_files,
-            "selected_files": row["selected_files"] or 0,
+            "selected_files": selected_files or 0,
             "skipped_files": skipped_files,
-            "unloaded_files": row["unloaded_files"] or 0,
+            "unloaded_files": unloaded_files or 0,
             "pending": total - uploaded - skipped_files - error_files,
         }
     
@@ -1955,7 +1959,9 @@ class DatabaseManager:
             (cutoff, cutoff)
         )
         row = await cursor.fetchone()
-        heartbeat_at = dict(row)["heartbeat_at"] if row else None
+        if row is None:
+            return 0.0
+        heartbeat_at = next(iter(row.values())) if isinstance(row, dict) else row[0]
         return max(0.0, time.time() - heartbeat_at) if heartbeat_at else 0.0
 
     async def get_active_items(self) -> List[dict]:
