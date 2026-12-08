@@ -229,22 +229,9 @@ class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
             await downloader._scan_chat(42, mode="full")
 
     async def test_failed_topic_snapshot_does_not_delete_saved_topics_or_files(self):
-        class Cursor:
-            rowcount = 0
-
-            def __init__(self, rows=None, single=None):
-                self.rows = rows or []
-                self.single = single
-
-            async def fetchall(self):
-                return self.rows
-
-            async def fetchone(self):
-                return self.single
-
         class FakeDB:
             def __init__(self):
-                self.sql = []
+                self.reconcile_args = None
 
             async def set_chat_name(self, chat_id, name):
                 return None
@@ -252,18 +239,16 @@ class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
             async def set_app_state(self, key, value):
                 return None
 
-            async def _with_transaction(self, operation):
-                class Connection:
-                    async def execute(inner, sql, params=()):
-                        self.sql.append(sql)
-                        if sql.startswith("SELECT topic_id"):
-                            return Cursor(rows=[{"topic_id": 777, "topic_name": "Saved"}])
-                        if sql.startswith("SELECT message_id"):
-                            return Cursor(rows=[{"message_id": 456}])
-                        if sql.startswith("SELECT COUNT"):
-                            return Cursor(single=(1, 100))
-                        return Cursor()
-                return await operation(Connection())
+            async def reconcile_full_scan_snapshot(
+                self, chat_id, new_ids, topic_ids, topics_load_complete
+            ):
+                self.reconcile_args = (
+                    chat_id, new_ids, topic_ids, topics_load_complete
+                )
+                return []
+
+            async def recalculate_chat_file_stats(self, chat_id):
+                return None
 
         downloader = TelegramDownloader.__new__(TelegramDownloader)
         downloader.get_chat = AsyncMock(return_value=SimpleNamespace(title='Test chat'))
@@ -277,8 +262,7 @@ class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
 
         await downloader.full_scan_chat(42, db)
 
-        self.assertFalse(any(sql.startswith("DELETE FROM topics") for sql in db.sql))
-        self.assertFalse(any(sql.startswith("DELETE FROM files") for sql in db.sql))
+        self.assertEqual(db.reconcile_args, (42, {456}, set(), False))
 
 
 class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
