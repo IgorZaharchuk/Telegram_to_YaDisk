@@ -919,6 +919,49 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         operation.assert_not_awaited()
         self.assertNotIn("COMMIT", connection.calls)
 
+    async def test_reselecting_one_error_file_decrements_chat_error_count(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE files (
+                chat_id INTEGER, message_id INTEGER, state INTEGER,
+                PRIMARY KEY (chat_id, message_id)
+            );
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, status TEXT, attempts INTEGER,
+                last_error TEXT, last_attempt_time REAL, updated_at REAL
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
+            CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, errors INTEGER);
+            INSERT INTO files VALUES (10, 101, 4);
+            INSERT INTO queue_items VALUES ('10:101', 'failed', 3, 'error', 1, 1);
+            INSERT INTO queue_retry VALUES ('10:101');
+            INSERT INTO queue_processing VALUES ('10:101');
+            INSERT INTO active_progress VALUES ('10:101');
+            INSERT INTO chat_stats VALUES (10, 1);
+        """)
+        manager = self.make_manager(connection)
+        try:
+            self.assertEqual(
+                await manager.toggle_file_selected(10, 1, 101),
+                database.STATE_SELECTED,
+            )
+            cursor = await connection.execute(
+                "SELECT errors FROM chat_stats WHERE chat_id=10"
+            )
+            self.assertEqual((await cursor.fetchone())["errors"], 0)
+            cursor = await connection.execute(
+                "SELECT status, attempts, last_error FROM queue_items WHERE key='10:101'"
+            )
+            self.assertEqual(
+                tuple(await cursor.fetchone()),
+                (database.STATUS_PENDING_CHECK, 0, None),
+            )
+        finally:
+            await connection.close()
+
     async def test_reselecting_uploaded_or_skipped_file_resets_queue_and_cache(self):
         connection = await aiosqlite.connect(":memory:")
         connection.row_factory = aiosqlite.Row
