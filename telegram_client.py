@@ -837,15 +837,18 @@ class TelegramDownloader:
         new_ids = {msg.id for msg in messages if self._has_file(msg)}
 
         # Reconcile only after Telegram returned a complete message snapshot.
-        actual_topic_ids = {int(topic_id) for topic_id in topics_dict}
-        if not self._topics_load_complete.get(chat_id, False):
+        topics_load_complete = self._topics_load_complete.get(chat_id, False)
+        actual_topic_ids = (
+            {int(topic_id) for topic_id in topics_dict}
+            if topics_load_complete else set()
+        )
+        if not topics_load_complete:
             logger.warning(
                 "⚠️ Список тем чата %s неполный — очистку устаревших тем пропускаем",
                 chat_id
             )
         removed_topics = await db.reconcile_full_scan_snapshot(
-            chat_id, new_ids, actual_topic_ids,
-            self._topics_load_complete.get(chat_id, False)
+            chat_id, new_ids, actual_topic_ids, topics_load_complete
         )
         for topic_id, topic_name in removed_topics:
             logger.info(
