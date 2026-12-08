@@ -46,6 +46,20 @@ class WebSecurityTests(unittest.TestCase):
             "resolve_and_add_chat", "https://t.me/Public_Channel", timeout=50
         )
 
+    def test_force_kill_route_uses_graceful_shared_shutdown(self):
+        with patch.object(
+            web_server, "call_application",
+            return_value=OperationResult(True, "killed", (123, 456.0)),
+        ) as call_application:
+            response = self.client.post(
+                "/backup/force_kill",
+                headers={"Origin": "http://localhost"},
+            )
+        self.assertEqual(response.status_code, 302)
+        call_application.assert_called_once_with(
+            "force_stop_backup", web_server.PID_FILE, web_server.MAIN_PY, timeout=10
+        )
+
     def test_select_topic_delegates_to_database_manager(self):
         with patch.object(web_server, "call_db") as call_db:
             response = self.client.post(
