@@ -46,7 +46,11 @@ from dotenv import load_dotenv
 
 from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
 from file_cleanup import cleanup_temp_files
-from telegram_notifications import REPORT_CHAT_STATE_KEY, parse_report_chat_input
+from telegram_notifications import (
+    REPORT_CHAT_STATE_KEY,
+    parse_report_chat_input,
+    parse_report_chat_setup_token,
+)
 
 PROJECT_DIR = Path(__file__).resolve().parent
 MAIN_SCRIPT = PROJECT_DIR / "main.py"
