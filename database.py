@@ -1323,8 +1323,8 @@ class DatabaseManager:
                 "SELECT qi.message_id FROM queue_items qi "
                 "JOIN files f ON f.chat_id = qi.chat_id AND f.message_id = qi.message_id "
                 "WHERE qi.chat_id = ? AND qi.topic_id = ? "
-                "AND qi.status IN (?, ?) AND f.state != ?",
-                (chat_id, topic_id, STATUS_COMPLETED, STATUS_FAILED, STATE_ERROR)
+                "AND qi.status IN (?, ?)",
+                (chat_id, topic_id, STATUS_COMPLETED, STATUS_FAILED)
             )
             selected_ids = [row["message_id"] for row in await selected_cursor.fetchall()]
             await db.execute("UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state != ?", (STATE_SELECTED, chat_id, topic_id, STATE_ERROR))
@@ -1390,8 +1390,8 @@ class DatabaseManager:
             selected_cursor = await db.execute(
                 "SELECT qi.message_id FROM queue_items qi "
                 "JOIN files f ON f.chat_id = qi.chat_id AND f.message_id = qi.message_id "
-                "WHERE qi.chat_id = ? AND qi.status IN (?, ?) AND f.state != ?",
-                (chat_id, STATUS_COMPLETED, STATUS_FAILED, STATE_ERROR)
+                "WHERE qi.chat_id = ? AND qi.status IN (?, ?)",
+                (chat_id, STATUS_COMPLETED, STATUS_FAILED)
             )
             selected_ids = [row["message_id"] for row in await selected_cursor.fetchall()]
 
