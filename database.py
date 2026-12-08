@@ -2642,7 +2642,8 @@ class DatabaseManager:
                               SUM(CASE WHEN f.state = ? THEN 1 ELSE 0 END) AS skipped
                        FROM topics t LEFT JOIN files f
                          ON f.chat_id = t.chat_id AND f.topic_id = t.topic_id
-                       GROUP BY t.chat_id, t.topic_id, t.topic_name, t.is_selected""",
+                       GROUP BY t.chat_id, t.topic_id, t.topic_name, t.is_selected
+                       ORDER BY t.chat_id, t.topic_name""",
                     (STATE_UPLOADED, STATE_NEW, STATE_UNLOADED, STATE_ERROR, STATE_SELECTED, STATE_SKIPPED)
                 )
                 app_rows = await rows(
