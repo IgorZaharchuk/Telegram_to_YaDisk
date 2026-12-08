@@ -4,7 +4,7 @@ Telegram Bot для управления Backup
 ВЕРСИЯ 0.19.0 — СЕССИОННЫЕ СЧЁТЧИКИ, РАЗДЕЛЕНИЕ МЕНЮ, AIOLIMITER, ФИКСЫ ОТОБРАЖЕНИЯ
 """
 
-__version__ = "0.19.0"
+__version__ = "0.20.0"
 
 import os
 import sys

@@ -4,7 +4,7 @@ Telegram MTProto Backup to Yandex Disk - ОРКЕСТРАТОР
 ВЕРСИЯ 0.19.0 — СЕССИОННЫЕ СЧЁТЧИКИ, PAUSED ПО QP_UPDATED_AT
 """
 
-__version__ = "0.19.0"
+__version__ = "0.20.0"
 
 import os
 import sys

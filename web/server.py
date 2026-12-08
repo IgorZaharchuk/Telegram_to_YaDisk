@@ -21,7 +21,7 @@ from database import (
     DatabaseManager,
 )
 from web.db_bridge import call_application, call_db
-__version__ = "0.19.0"
+__version__ = "0.20.0"
 """
 Веб-интерфейс Telegram Backup — ПОЛНЫЙ ФУНКЦИОНАЛ
 Автообновление, прогресс-бары, сессионные счётчики

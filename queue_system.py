@@ -4,7 +4,7 @@
 ВЕРСИЯ 0.19.0 — SESSION_SKIPPED/COMPRESSED/ERRORS, КЭШ COUNTS, BATCH ЛИМИТ, ВЫВОД ЛОГА
 """
 
-__version__ = "0.19.0"
+__version__ = "0.20.0"
 
 import os
 import asyncio

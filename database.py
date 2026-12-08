@@ -4,7 +4,7 @@
 ВЕРСИЯ 0.19.0 — _write_lock ДЛЯ ВСЕХ ТРАНЗАКЦИЙ, COUNT(DISTINCT), SESSION_STATS
 """
 
-__version__ = "0.19.0"
+__version__ = "0.20.0"
 
 import os
 import json

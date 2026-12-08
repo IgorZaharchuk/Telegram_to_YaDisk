@@ -30,7 +30,7 @@ class HardeningContractTests(unittest.TestCase):
         for module_path in versioned_modules:
             with self.subTest(module=module_path):
                 source = (ROOT / module_path).read_text(encoding="utf-8")
-                self.assertIn('__version__ = "0.19.0"', source)
+                self.assertIn('__version__ = "0.20.0"', source)
 
     def test_project_python_minimum_is_consistent(self):
         self.assertEqual(MIN_PYTHON_VERSION, (3, 14))
