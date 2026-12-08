@@ -524,6 +524,8 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
                 local_path TEXT, compressed_path TEXT
             );
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
             CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, errors INTEGER);
             INSERT INTO files (chat_id, topic_id, message_id, state, md5) VALUES
                 (123, 7, 10, 5, NULL),
@@ -536,6 +538,8 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
                 ('123:40', 'completed', 1, NULL, 2, 2, '/uploaded', '/compressed'),
                 ('123:50', 'completed', 1, NULL, 3, 3, '/skipped', '/compressed');
             INSERT INTO queue_retry VALUES ('123:30'), ('123:40'), ('123:50');
+            INSERT INTO queue_processing VALUES ('123:30'), ('123:40'), ('123:50');
+            INSERT INTO active_progress VALUES ('123:30'), ('123:40'), ('123:50');
             INSERT INTO chat_stats VALUES (123, 1);
         """)
         await connection.commit()
@@ -561,6 +565,11 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
             )
             count = await manager.select_all_files(123, 7)
             self.assertEqual(count, 2)
+            for table in ("queue_processing", "active_progress"):
+                cursor = await connection.execute(f"SELECT key FROM {table} ORDER BY key")
+                self.assertEqual(
+                    [row["key"] for row in await cursor.fetchall()], []
+                )
             cursor = await connection.execute(
                 "SELECT message_id, state, md5, force_overwrite FROM files ORDER BY message_id"
             )
