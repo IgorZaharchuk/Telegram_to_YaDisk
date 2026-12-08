@@ -763,7 +763,8 @@ def refresh_cache(chat_id):
         "start_full_scan", [PYTHON, MAIN_PY], PROJECT_DIR, chat_id
     )
     if not result.ok:
-        return redirect(url_for('backup.chat_detail', chat_id=chat_id, msg='Дождитесь завершения backup или другого сканирования'))
+        message = 'Дождитесь завершения backup или другого сканирования' if result.code == 'running' else 'Не удалось подготовить сканирование: ошибка базы данных'
+        return redirect(url_for('backup.chat_detail', chat_id=chat_id, msg=message))
     return redirect(url_for('backup.chat_detail', chat_id=chat_id))
 
 
@@ -771,7 +772,8 @@ def refresh_cache(chat_id):
 def refresh_all_cache():
     result = call_application("start_full_scan", [PYTHON, MAIN_PY], PROJECT_DIR)
     if not result.ok:
-        return redirect(url_for('backup.chats', msg='Дождитесь завершения backup или другого сканирования'))
+        message = 'Дождитесь завершения backup или другого сканирования' if result.code == 'running' else 'Не удалось подготовить сканирование: ошибка базы данных'
+        return redirect(url_for('backup.chats', msg=message))
     return redirect(url_for('backup.chats'))
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select', methods=['POST'])
