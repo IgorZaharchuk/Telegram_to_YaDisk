@@ -52,7 +52,11 @@ class QueueLifecycleDatabaseTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE queue_items (
                 key TEXT PRIMARY KEY, chat_id INTEGER, message_id INTEGER,
                 filename TEXT, file_type TEXT, status TEXT, attempts INTEGER,
-                last_error TEXT, updated_at REAL, created_at REAL
+                last_error TEXT, compressed_path TEXT, updated_at REAL, created_at REAL
+            );
+            CREATE TABLE files (
+                chat_id INTEGER, message_id INTEGER, state INTEGER,
+                PRIMARY KEY (chat_id, message_id)
             );
             CREATE TABLE queue_processing (
                 key TEXT PRIMARY KEY, worker_id TEXT, worker_type TEXT,
@@ -62,7 +66,8 @@ class QueueLifecycleDatabaseTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
             INSERT INTO queue_items VALUES
                 ('10:101', 10, 101, 'photo.jpg', 'photo', 'pending_check',
-                 0, '', 1, 1);
+                 0, '', '', 1, 1);
+            INSERT INTO files VALUES (10, 101, 1);
         """)
         await self.connection.commit()
         self.manager = DatabaseManager.__new__(DatabaseManager)
@@ -137,6 +142,86 @@ class QueueLifecycleDatabaseTests(unittest.IsolatedAsyncioTestCase):
         cursor = await self.connection.execute(
             "SELECT COUNT(*) FROM queue_items WHERE key='10:101'"
         )
+        self.assertEqual((await cursor.fetchone())[0], 0)
+
+
+    async def test_failure_requeues_retryable_error_and_preserves_compressed_path(self):
+        await self.manager.claim_next_queue_item(
+            'pending_check', 'worker-a', 'check'
+        )
+        outcome = await self.manager.fail_queue_item(
+            key='10:101', chat_id=10, message_id=101, worker_id='worker-a',
+            error='temporary network error', status=database.STATUS_PENDING_CHECK,
+            attempts=1, last_attempt_time=100, retry_delay=5,
+            compressed_path='/tmp/10:101.jpg',
+        )
+        self.assertEqual(outcome, 'retry')
+        cursor = await self.connection.execute(
+            "SELECT status, attempts, last_error, compressed_path FROM queue_items "
+            "WHERE key='10:101'"
+        )
+        row = await cursor.fetchone()
+        self.assertEqual(
+            (row['status'], row['attempts'], row['last_error'], row['compressed_path']),
+            ('pending_check', 1, 'temporary network error', '/tmp/10:101.jpg'),
+        )
+        cursor = await self.connection.execute(
+            "SELECT retry_at FROM queue_retry WHERE key='10:101'"
+        )
+        self.assertIsNotNone(await cursor.fetchone())
+        cursor = await self.connection.execute(
+            "SELECT state FROM files WHERE chat_id=10 AND message_id=101"
+        )
+        self.assertEqual((await cursor.fetchone())['state'], database.STATE_SELECTED)
+
+    async def test_final_failure_marks_file_error_and_does_not_schedule_retry(self):
+        await self.manager.claim_next_queue_item(
+            'pending_check', 'worker-a', 'check'
+        )
+        outcome = await self.manager.fail_queue_item(
+            key='10:101', chat_id=10, message_id=101, worker_id='worker-a',
+            error='Permission denied', status=database.STATUS_FAILED,
+            attempts=3, last_attempt_time=100,
+        )
+        self.assertEqual(outcome, 'failed')
+        cursor = await self.connection.execute(
+            "SELECT state FROM files WHERE chat_id=10 AND message_id=101"
+        )
+        self.assertEqual((await cursor.fetchone())['state'], database.STATE_ERROR)
+        cursor = await self.connection.execute("SELECT COUNT(*) FROM queue_retry")
+        self.assertEqual((await cursor.fetchone())[0], 0)
+
+    async def test_failure_does_not_touch_item_owned_by_another_worker(self):
+        await self.manager.claim_next_queue_item(
+            'pending_check', 'worker-a', 'check'
+        )
+        outcome = await self.manager.fail_queue_item(
+            key='10:101', chat_id=10, message_id=101, worker_id='worker-b',
+            error='temporary error', status=database.STATUS_PENDING_CHECK,
+            attempts=1, last_attempt_time=100, retry_delay=5,
+        )
+        self.assertEqual(outcome, 'ignored')
+        cursor = await self.connection.execute(
+            "SELECT status, attempts FROM queue_items WHERE key='10:101'"
+        )
+        self.assertEqual(tuple(await cursor.fetchone()), ('pending_check', 0))
+
+    async def test_failure_discards_item_if_file_was_deselected(self):
+        await self.manager.claim_next_queue_item(
+            'pending_check', 'worker-a', 'check'
+        )
+        await self.connection.execute(
+            "UPDATE files SET state=? WHERE chat_id=10 AND message_id=101",
+            (database.STATE_UNLOADED,),
+        )
+        await self.connection.commit()
+        outcome = await self.manager.fail_queue_item(
+            key='10:101', chat_id=10, message_id=101, worker_id='worker-a',
+            error='temporary error', status=database.STATUS_PENDING_CHECK,
+            attempts=1, last_attempt_time=100, retry_delay=5,
+        )
+        self.assertEqual(outcome, 'deselected')
+        cursor = await self.connection.execute("SELECT COUNT(*) FROM queue_items")
         self.assertEqual((await cursor.fetchone())[0], 0)
 
 
