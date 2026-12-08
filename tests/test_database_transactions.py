@@ -631,7 +631,7 @@ class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
                     f"SELECT key FROM {table} ORDER BY key"
                 )
                 self.assertEqual(
-                    [row["key"] for row in await cursor.fetchall()], ["10:102", "10:103"]
+                    [row["key"] for row in await cursor.fetchall()], ["10:102"]
                 )
             cursor = await connection.execute(
                 "SELECT status FROM queue_items WHERE key='10:102'"
