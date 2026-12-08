@@ -2964,17 +2964,8 @@ class DatabaseManager:
                 await db.rollback()
                 raise
 
-        raw_ids = settings.get('chat_ids')
-        chat_ids, seen_ids = [], set()
-        if isinstance(raw_ids, list):
-            for value in raw_ids:
-                try:
-                    chat_id = int(value)
-                except (TypeError, ValueError, OverflowError):
-                    continue
-                if chat_id not in seen_ids:
-                    seen_ids.add(chat_id)
-                    chat_ids.append(chat_id)
+        chat_ids = self._normalize_chat_ids(settings.get('chat_ids'))
+        seen_ids = set(chat_ids)
         names = {int(item['chat_id']): item['name'] for item in name_rows if item['name']}
         first_topic_names, topics_status = {}, {}
         for item in topic_rows:
