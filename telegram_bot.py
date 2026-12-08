@@ -1887,25 +1887,27 @@ def _scan_progress_complete(scan_progress: dict, chat_id: Optional[int] = None) 
 
 
 async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Обновляет кэш чата."""
-    if is_backup_running():
+    """Обновляет кэш чата через общий сервис."""
+    service = await get_application_service()
+    result = await service.start_full_scan(
+        [sys.executable, str(MAIN_SCRIPT)], PROJECT_DIR, chat_id
+    )
+    if not result.ok:
         await send_temp_message(bot, uid, "⚠️ Сначала остановите backup или текущее сканирование")
         return
-    db: DatabaseManager = await get_db()
-    await db.clear_scan_progress()
-    subprocess.Popen([sys.executable, str(MAIN_SCRIPT), "--scan-only", "--full-scan", f"--chat-id={chat_id}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR)
     await asyncio.sleep(1)
     await show_chat_manage(uid, bot, chat_id, edit_id)
 
 
 async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Обновляет кэш всех чатов."""
-    if is_backup_running():
+    """Обновляет кэш всех чатов через общий сервис."""
+    service = await get_application_service()
+    result = await service.start_full_scan(
+        [sys.executable, str(MAIN_SCRIPT)], PROJECT_DIR
+    )
+    if not result.ok:
         await send_temp_message(bot, uid, "⚠️ Сначала остановите backup или текущее сканирование")
         return
-    db: DatabaseManager = await get_db()
-    await db.clear_scan_progress()
-    subprocess.Popen([sys.executable, str(MAIN_SCRIPT), "--scan-only", "--full-scan"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd=PROJECT_DIR)
     await asyncio.sleep(1)
     await show_chats(uid, bot, edit_id)
 
