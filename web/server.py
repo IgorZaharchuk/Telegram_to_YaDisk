@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import psutil
 import requests
 from dotenv import load_dotenv
 PROJECT_DIR = str(Path(__file__).resolve().parent.parent)
