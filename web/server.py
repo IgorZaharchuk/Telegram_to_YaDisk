@@ -825,7 +825,6 @@ def create_db_backup():
     if lock_fd is None:
         return redirect(url_for('backup.settings', msg='Копирование недоступно: выполняется backup или сканирование'))
 
-    conn = None
     try:
         try:
             keep_count = int(request.form.get('keep_count', '10'))
@@ -834,50 +833,14 @@ def create_db_backup():
         if not 1 <= keep_count <= 50:
             raise ValueError('Количество копий должно быть от 1 до 50')
 
-        conn = get_db()
-        now = time.time()
-        active_queue = conn.execute(
-            "SELECT COUNT(*) FROM queue_processing WHERE updated_at > ?",
-            (now - 120,)
-        ).fetchone()[0]
-        active_scan = conn.execute(
-            "SELECT COUNT(*) FROM scan_progress WHERE completed=0 AND updated_at > ?",
-            (now - 300,)
-        ).fetchone()[0]
-        if active_queue or active_scan:
+        state = call_db("prepare_database_backup", keep_count, timeout=15)
+        if state['active_queue'] or state['active_scan']:
             return redirect(url_for(
                 'backup.settings',
                 msg='Копирование недоступно: ещё выполняется обработка очереди или сканирование'
             ))
 
-        try:
-            upload_settings_row = conn.execute(
-                "SELECT value FROM settings WHERE key='upload'"
-            ).fetchone()
-            upload_settings = json.loads(upload_settings_row['value']) if upload_settings_row else {}
-        except (TypeError, ValueError):
-            upload_settings = {}
-        if not isinstance(upload_settings, dict):
-            upload_settings = {}
-
-        backup_settings_row = conn.execute(
-            "SELECT value FROM settings WHERE key='db_backup'"
-        ).fetchone()
-        try:
-            saved_backup_settings = (
-                json.loads(backup_settings_row['value']) if backup_settings_row else {}
-            )
-        except (TypeError, ValueError):
-            saved_backup_settings = {}
-        if not isinstance(saved_backup_settings, dict) or saved_backup_settings.get('keep_count') != keep_count:
-            conn.execute(
-                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
-                ('db_backup', json.dumps({'keep_count': keep_count}), now)
-            )
-            conn.commit()
-        conn.close()
-        conn = None
-
+        upload_settings = state['upload_settings']
         remote_base = str(upload_settings.get('base_path') or YA_BASE_PATH).rstrip('/')
         remote_dir = remote_base + '/database_backups'
         result = create_database_backup(
@@ -899,8 +862,6 @@ def create_db_backup():
             msg='Не удалось создать или загрузить копию БД. Локальный снимок, если он создан, сохранён.'
         ))
     finally:
-        if conn is not None:
-            conn.close()
         release_instance_lock(lock_fd)
 
 
@@ -1051,25 +1012,14 @@ def cleanup_temp():
     lock_fd = acquire_instance_lock(LOCK_FILE)
     if lock_fd is None:
         return redirect(url_for('backup.dashboard', msg='Очистка доступна только при остановленном backup/scan'))
-    download_dir = _download_dir_path()
-    conn = None
     try:
-        conn = get_db()
-        rows = conn.execute(
-            "SELECT local_path, compressed_path FROM queue_items"
-        ).fetchall()
-        protected_paths = {
-            path for row in rows
-            for path in (row["local_path"], row["compressed_path"])
-            if path
-        }
+        download_dir = _download_dir_path()
+        protected_paths = set(call_db("get_queue_protected_paths", timeout=10))
         deleted = cleanup_temp_files(download_dir, protected_paths, base_dir=PROJECT_DIR)
     except Exception:
         logger.exception("Не удалось определить файлы очереди; очистка отменена")
         return redirect(url_for('backup.dashboard', msg='Очистка отменена: не удалось проверить очередь'))
     finally:
-        if conn is not None:
-            conn.close()
         release_instance_lock(lock_fd)
 
     return redirect(url_for('backup.dashboard', msg=f'Удалено {deleted} временных файлов'))
@@ -1281,30 +1231,9 @@ def add_chat():
     lock_fd = acquire_instance_lock(LOCK_FILE)
     if lock_fd is None:
         return redirect(url_for('backup.chats', msg='Бэкап или сканирование уже выполняется; чат не добавлен'))
-    conn = None
     try:
-        conn = get_db()
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT value FROM settings WHERE key='chat_ids'").fetchone()
-        try:
-            raw_chat_ids = json.loads(row['value']) if row else []
-        except (TypeError, ValueError):
-            raw_chat_ids = []
-        chat_ids = _normalize_chat_ids(raw_chat_ids)
-        if chat_id not in chat_ids:
-            chat_ids.append(chat_id)
-            conn.execute(
-                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('chat_ids', ?, ?)",
-                (json.dumps(chat_ids), time.time())
-            )
-        conn.commit()
-    except Exception:
-        if conn is not None:
-            conn.rollback()
-        raise
+        call_db("add_chat_id", chat_id)
     finally:
-        if conn is not None:
-            conn.close()
         release_instance_lock(lock_fd)
     return redirect(url_for('backup.chats', msg='Чат добавлен'))
 
@@ -1348,29 +1277,16 @@ def yadisk_browse():
 _disk_link_cache = {}
 
 def _backup_root_path():
-    # The uploader reads upload.base_path from SQLite. The web preview must
-    # validate and build paths against that same configured root.
+    # Keep the web preview aligned with the uploader's DatabaseManager setting.
     configured_root = None
-    if os.path.isfile(DB_PATH):
-        connection = None
-        try:
-            database_uri = Path(DB_PATH).resolve().as_uri() + "?mode=ro"
-            connection = sqlite3.connect(database_uri, uri=True, timeout=1)
-            row = connection.execute(
-                "SELECT value FROM settings WHERE key='upload'"
-            ).fetchone()
-            if row and row[0]:
-                upload_settings = json.loads(row[0])
-                if isinstance(upload_settings, dict):
-                    candidate = upload_settings.get("base_path")
-                    if isinstance(candidate, str) and candidate.strip():
-                        configured_root = candidate.strip()
-        except (sqlite3.Error, OSError, ValueError, TypeError):
-            # Keep the environment/default root if settings are unavailable.
-            pass
-        finally:
-            if connection is not None:
-                connection.close()
+    try:
+        upload_settings = call_db("get_upload_settings", timeout=5)
+        if isinstance(upload_settings, dict):
+            candidate = upload_settings.get("base_path")
+            if isinstance(candidate, str) and candidate.strip():
+                configured_root = candidate.strip()
+    except Exception:
+        pass
 
     root = str(configured_root or YA_BASE_PATH or '/tg_backup').strip()
     if not root.startswith('/'):
