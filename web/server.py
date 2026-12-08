@@ -12,7 +12,6 @@ if PROJECT_DIR not in sys.path:
     sys.path.insert(0, PROJECT_DIR)
 
 from process_control import acquire_instance_lock, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
-from file_cleanup import cleanup_temp_files
 from yandex_uploader import PathSanitizer
 from db_backup import create_database_backup, latest_local_backup, local_backup_count
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
@@ -24,7 +23,7 @@ from database import (
     fmt_size,
     DatabaseManager,
 )
-from web.db_bridge import call_db
+from web.db_bridge import call_application, call_db
 __version__ = "0.19.0"
 """
 Веб-интерфейс Telegram Backup — ПОЛНЫЙ ФУНКЦИОНАЛ
@@ -721,102 +720,50 @@ def force_kill():
 
 @backup_bp.route('/clear_queue', methods=['POST'])
 def clear_queue():
-    if is_running():
-        return redirect(url_for('backup.dashboard', msg='Остановите резервное копирование перед очисткой очереди'))
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
-        return redirect(url_for('backup.dashboard', msg='Процесс запускается; очистка отменена'))
-    try:
-        call_db("clear_queue")
-    finally:
-        release_instance_lock(lock_fd)
+    result = call_application("clear_queue")
+    if not result.ok:
+        message = 'Остановите резервное копирование перед очисткой очереди' if result.code == 'running' else 'Процесс запускается; очистка отменена'
+        return redirect(url_for('backup.dashboard', msg=message))
     return redirect(url_for('backup.dashboard'))
-
-
-def _normalize_project_path(path):
-    if not path:
-        return None
-    if not os.path.isabs(path):
-        path = os.path.join(PROJECT_DIR, path)
-    return os.path.abspath(path)
-
-
-def _is_protected_cleanup_path(candidate, protected_paths):
-    candidate = _normalize_project_path(candidate)
-    if not candidate:
-        return False
-    for protected in protected_paths:
-        protected = _normalize_project_path(protected)
-        if not protected:
-            continue
-        if (
-            candidate == protected
-            or candidate.startswith(protected + os.sep)
-            or candidate.startswith(protected + '.')
-        ):
-            return True
-    return False
 
 
 @backup_bp.route('/cleanup_temp', methods=['POST'])
 def cleanup_temp():
     """Удаляет только временные файлы, не используемые очередью."""
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
-        return redirect(url_for('backup.dashboard', msg='Очистка доступна только при остановленном backup/scan'))
-    try:
-        download_dir = _download_dir_path()
-        protected_paths = set(call_db("get_queue_protected_paths", timeout=10))
-        deleted = cleanup_temp_files(download_dir, protected_paths, base_dir=PROJECT_DIR)
-    except Exception:
-        logger.exception("Не удалось определить файлы очереди; очистка отменена")
-        return redirect(url_for('backup.dashboard', msg='Очистка отменена: не удалось проверить очередь'))
-    finally:
-        release_instance_lock(lock_fd)
-
-    return redirect(url_for('backup.dashboard', msg=f'Удалено {deleted} временных файлов'))
-
+    result = call_application("cleanup_temporary_files", timeout=30)
+    if not result.ok:
+        message = 'Очистка отменена: не удалось проверить очередь' if result.code == 'database_or_cleanup_error' else 'Очистка доступна только при остановленном backup/scan'
+        return redirect(url_for('backup.dashboard', msg=message))
+    return redirect(url_for('backup.dashboard', msg=f'Удалено {result.value} временных файлов'))
 
 @backup_bp.route('/clear_errors', methods=['POST'])
 def clear_errors():
-    call_db("clear_errors")
+    result = call_application("clear_errors")
+    if not result.ok:
+        return redirect(url_for('backup.errors_view', msg='Не удалось очистить ошибки: backup/scan выполняется'))
     return redirect(url_for('backup.errors_view'))
 
 
 @backup_bp.route('/reset_all_stats', methods=['POST'])
 def reset_all_stats():
-    if is_running():
-        return redirect(url_for('backup.dashboard', msg='Остановите резервное копирование перед полным сбросом'))
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
-        return redirect(url_for('backup.dashboard', msg='Процесс запускается; сброс отменён'))
-    try:
-        call_db("reset_all_stats")
-    finally:
-        release_instance_lock(lock_fd)
+    result = call_application("reset_all_stats")
+    if not result.ok:
+        message = 'Остановите резервное копирование перед полным сбросом' if result.code == 'running' else 'Процесс запускается; сброс отменён'
+        return redirect(url_for('backup.dashboard', msg=message))
     return redirect(url_for('backup.dashboard'))
 
 
 @backup_bp.route('/chat/<path:chat_id>/delete', methods=['POST'])
 def delete_chat(chat_id):
-    if is_running():
-        return redirect(url_for('backup.chats', msg='Остановите резервное копирование перед удалением чата'))
     try:
         chat_id = int(chat_id)
     except (TypeError, ValueError):
         abort(404)
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
-        return redirect(url_for('backup.chats', msg='Процесс запускается; удаление отменено'))
-    try:
-        call_db("delete_chat_completely", chat_id)
-    except Exception:
-        logger.exception("Не удалось удалить чат %s", chat_id)
-        return redirect(url_for('backup.chats', msg='Не удалось удалить чат'))
-    finally:
-        release_instance_lock(lock_fd)
+    result = call_application("delete_chat", chat_id)
+    if not result.ok:
+        message = 'Остановите резервное копирование перед удалением чата' if result.code == 'running' else 'Процесс запускается; удаление отменено'
+        return redirect(url_for('backup.chats', msg=message))
     return redirect(url_for('backup.chats', msg='Чат и связанные данные удалены'))
-
 
 @backup_bp.route('/chat/<path:chat_id>/reset_errors', methods=['POST'])
 def reset_chat_errors(chat_id):
