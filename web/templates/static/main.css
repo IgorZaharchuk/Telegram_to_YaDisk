@@ -531,3 +531,29 @@ nav a:hover, nav a.active {
     min-width: 0;
     text-align: center;
 }
+
+/* Topic file filters: keep both filter rows on one line. */
+.topic-files-page .spread-toolbar {
+    flex-wrap: nowrap;
+    gap: clamp(2px, .45vw, 5px);
+}
+.topic-files-page .spread-toolbar > a {
+    padding-inline: 2px;
+    white-space: nowrap;
+}
+.topic-files-page .spread-toolbar > a:first-of-type {
+    flex: 0 0 clamp(34px, 7%, 56px);
+}
+
+/* Compact topic actions on narrow screens without shrinking the text globally. */
+@media (max-width: 600px) {
+    .topic-files-page .actions-toolbar {
+        gap: 2px;
+        padding-inline: 2px;
+    }
+    .topic-files-page .actions-toolbar .act-btn {
+        padding-inline: 1px;
+        font-size: clamp(9px, 2.4vw, 10px);
+        letter-spacing: -.25px;
+    }
+}
