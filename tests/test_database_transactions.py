@@ -246,6 +246,7 @@ class ScanSnapshotDatabaseTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
             CREATE TABLE queue_processing (key TEXT PRIMARY KEY);
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY);
             CREATE TABLE chat_stats (
                 chat_id INTEGER PRIMARY KEY, total INTEGER, uploaded INTEGER,
                 total_bytes INTEGER, uploaded_bytes INTEGER, updated_at REAL
@@ -425,6 +426,8 @@ class FileErrorResetQueueConsistencyTests(unittest.IsolatedAsyncioTestCase):
                 ('10:101'), ('10:102'), ('10:201'), ('20:301');
             INSERT INTO active_progress VALUES
                 ('10:101'), ('10:102'), ('10:201'), ('20:301');
+            INSERT INTO queue_processing VALUES
+                ('10:101'), ('10:102'), ('10:201'), ('20:301');
             INSERT INTO chat_stats VALUES (10, 3), (20, 1);
         """)
         await connection.commit()
@@ -457,6 +460,9 @@ class FileErrorResetQueueConsistencyTests(unittest.IsolatedAsyncioTestCase):
             cursor = await connection.execute("SELECT key FROM active_progress ORDER BY key")
             self.assertEqual([r["key"] for r in await cursor.fetchall()],
                              ["10:201", "20:301"])
+            cursor = await connection.execute("SELECT key FROM queue_processing ORDER BY key")
+            self.assertEqual([r["key"] for r in await cursor.fetchall()],
+                             ["10:201", "20:301"])
             cursor = await connection.execute("SELECT errors FROM chat_stats WHERE chat_id=10")
             self.assertEqual((await cursor.fetchone())["errors"], 1)
 
@@ -475,6 +481,9 @@ class FileErrorResetQueueConsistencyTests(unittest.IsolatedAsyncioTestCase):
             cursor = await connection.execute("SELECT key FROM queue_items ORDER BY key")
             self.assertEqual([r["key"] for r in await cursor.fetchall()],
                              ["10:999", "20:301"])
+            cursor = await connection.execute("SELECT key FROM queue_processing ORDER BY key")
+            self.assertEqual([r["key"] for r in await cursor.fetchall()],
+                             ["20:301"])
             cursor = await connection.execute("SELECT errors FROM chat_stats WHERE chat_id=10")
             self.assertEqual((await cursor.fetchone())["errors"], 0)
         finally:
