@@ -3,6 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote_plus
 from unittest.mock import patch
 
 import requests
@@ -92,7 +93,7 @@ class WebDiskHelperTests(unittest.TestCase):
                 )
 
             self.assertEqual(response.status_code, 302)
-            self.assertIn("Настройки сохранены", response.location)
+            self.assertIn("Настройки сохранены", unquote_plus(response.location))
 
             connection = sqlite3.connect(database_path)
             try:
