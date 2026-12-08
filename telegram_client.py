@@ -422,10 +422,6 @@ class TelegramDownloader:
             except asyncio.CancelledError:
                 raise
 
-    async def invalidate_dialogs_cache(self) -> None:
-        """Инвалидирует кэш диалогов."""
-        self._dialogs_cache = {}
-        self._dialogs_cache_time = 0
 
     async def is_healthy(self) -> bool:
         """Проверяет здоровье подключения."""
