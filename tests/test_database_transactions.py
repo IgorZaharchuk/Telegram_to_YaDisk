@@ -52,7 +52,7 @@ class QueueLifecycleDatabaseTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE queue_items (
                 key TEXT PRIMARY KEY, chat_id INTEGER, message_id INTEGER,
                 filename TEXT, file_type TEXT, status TEXT, attempts INTEGER,
-                last_error TEXT, compressed_path TEXT, updated_at REAL, created_at REAL
+                last_error TEXT, last_attempt_time REAL, compressed_path TEXT, updated_at REAL, created_at REAL
             );
             CREATE TABLE files (
                 chat_id INTEGER, message_id INTEGER, state INTEGER,
@@ -66,7 +66,7 @@ class QueueLifecycleDatabaseTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
             INSERT INTO queue_items VALUES
                 ('10:101', 10, 101, 'photo.jpg', 'photo', 'pending_check',
-                 0, '', '', 1, 1);
+                 0, '', 0, '', 1, 1);
             INSERT INTO files VALUES (10, 101, 1);
         """)
         await self.connection.commit()
@@ -326,7 +326,7 @@ class QueueRecoveryDatabaseTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE queue_items (
                 key TEXT PRIMARY KEY, chat_id INTEGER, message_id INTEGER,
                 filename TEXT, status TEXT, attempts INTEGER, max_attempts INTEGER,
-                updated_at REAL
+                last_error TEXT, updated_at REAL
             );
             CREATE TABLE queue_processing (key TEXT PRIMARY KEY, updated_at REAL);
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
@@ -336,9 +336,9 @@ class QueueRecoveryDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 chat_id INTEGER, topic_id INTEGER, topic_name TEXT, is_selected INTEGER
             );
             INSERT INTO queue_items VALUES
-                ('10:101', 10, 101, 'recover.jpg', 'pending_upload', 1, 3, 1),
-                ('10:102', 10, 102, 'failed.jpg', 'pending_download', 3, 3, 1),
-                ('10:103', 10, 103, 'deselected.jpg', 'pending_compress', 0, 3, 1);
+                ('10:101', 10, 101, 'recover.jpg', 'pending_upload', 1, 3, '', 1),
+                ('10:102', 10, 102, 'failed.jpg', 'pending_download', 3, 3, '', 1),
+                ('10:103', 10, 103, 'deselected.jpg', 'pending_compress', 0, 3, '', 1);
             INSERT INTO queue_processing VALUES
                 ('10:101', 1), ('10:102', 1), ('10:103', 1), ('10:999', 1);
             INSERT INTO queue_retry VALUES ('10:101'), ('10:102'), ('10:103');
