@@ -280,13 +280,14 @@ class HardeningContractTests(unittest.TestCase):
             server.DB_PATH = str(Path(temp_dir) / "backup.db")
             server.YA_BASE_PATH = '/private-backups'
             try:
-                self.assertTrue(server._is_within_backup_disk_path('/private-backups'))
-                self.assertTrue(server._is_within_backup_disk_path('/private-backups/chat/topic'))
-                self.assertFalse(server._is_within_backup_disk_path('/private'))
-                self.assertFalse(server._is_within_backup_disk_path('/private-backups-elsewhere'))
-                self.assertFalse(server._is_within_backup_disk_path('/private-backups/../private'))
-                response = server.app.test_client().get('/backup/yadisk?path=%2Fprivate')
-                self.assertEqual(response.status_code, 400)
+                with patch.object(server, "call_db", return_value={}):
+                    self.assertTrue(server._is_within_backup_disk_path('/private-backups'))
+                    self.assertTrue(server._is_within_backup_disk_path('/private-backups/chat/topic'))
+                    self.assertFalse(server._is_within_backup_disk_path('/private'))
+                    self.assertFalse(server._is_within_backup_disk_path('/private-backups-elsewhere'))
+                    self.assertFalse(server._is_within_backup_disk_path('/private-backups/../private'))
+                    response = server.app.test_client().get('/backup/yadisk?path=%2Fprivate')
+                    self.assertEqual(response.status_code, 400)
             finally:
                 server.YA_BASE_PATH = previous_base_path
                 server.DB_PATH = previous_db_path
