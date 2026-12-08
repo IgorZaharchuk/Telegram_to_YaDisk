@@ -1120,10 +1120,6 @@ class TelegramDownloader:
                 return None
         return None
 
-    async def get_message_for_file(self, chat_id: int, file_info: dict) -> Optional[Message]:
-        """Возвращает сообщение для файла."""
-        return await self.get_message_by_id(chat_id, file_info['message_id'])
-
     # ========================================================================
     # СКАЧИВАНИЕ ФАЙЛОВ
     # ========================================================================
