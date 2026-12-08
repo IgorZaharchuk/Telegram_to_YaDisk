@@ -1319,6 +1319,11 @@ class DatabaseManager:
                 (chat_id, topic_id, STATE_UPLOADED, STATE_SKIPPED)
             )
             terminal_ids = [row["message_id"] for row in await terminal_cursor.fetchall()]
+            selected_cursor = await db.execute(
+                "SELECT message_id FROM files WHERE chat_id = ? AND topic_id = ? AND state != ?",
+                (chat_id, topic_id, STATE_ERROR)
+            )
+            selected_ids = [row["message_id"] for row in await selected_cursor.fetchall()]
             await db.execute("UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state != ?", (STATE_SELECTED, chat_id, topic_id, STATE_ERROR))
             now = time.time()
             await db.execute("DELETE FROM queue_retry WHERE key IN (SELECT key FROM queue_items WHERE chat_id = ? AND topic_id = ?)", (chat_id, topic_id))
@@ -1337,16 +1342,18 @@ class DatabaseManager:
                 (STATUS_PENDING_CHECK, now, chat_id, topic_id,
                  STATUS_COMPLETED, STATUS_FAILED, STATE_ERROR)
             )
+            if selected_ids:
+                selected_keys = [(f"{chat_id}:{message_id}",) for message_id in selected_ids]
+                for table in ("queue_processing", "active_progress"):
+                    await db.executemany(
+                        f"DELETE FROM {table} WHERE key = ?", selected_keys
+                    )
             if terminal_ids:
                 keys = [(f"{chat_id}:{message_id}",) for message_id in terminal_ids]
                 await db.executemany(
                     "UPDATE files SET md5 = NULL, force_overwrite = 1 WHERE chat_id = ? AND message_id = ?",
                     [(chat_id, message_id) for message_id in terminal_ids]
                 )
-                for table in ("queue_processing", "active_progress"):
-                    await db.executemany(
-                        f"DELETE FROM {table} WHERE key = ?", keys
-                    )
                 await db.executemany(
                     "UPDATE queue_items SET local_path = '', compressed_path = '' WHERE key = ?",
                     keys
@@ -1377,6 +1384,13 @@ class DatabaseManager:
                 (chat_id, chat_id, STATE_UPLOADED, STATE_SKIPPED)
             )
             terminal_ids = [row["message_id"] for row in await terminal_cursor.fetchall()]
+            selected_cursor = await db.execute(
+                "SELECT message_id FROM files WHERE chat_id = ? "
+                "AND topic_id IN (SELECT topic_id FROM topics WHERE chat_id = ?) "
+                "AND state != ?",
+                (chat_id, chat_id, STATE_ERROR)
+            )
+            selected_ids = [row["message_id"] for row in await selected_cursor.fetchall()]
 
             await db.execute(
                 "UPDATE topics SET is_selected = 1 WHERE chat_id = ?",
@@ -1404,6 +1418,12 @@ class DatabaseManager:
                 (STATUS_PENDING_CHECK, now, chat_id,
                  STATUS_COMPLETED, STATUS_FAILED, STATE_ERROR)
             )
+            if selected_ids:
+                selected_keys = [(f"{chat_id}:{message_id}",) for message_id in selected_ids]
+                for table in ("queue_processing", "active_progress"):
+                    await db.executemany(
+                        f"DELETE FROM {table} WHERE key = ?", selected_keys
+                    )
             if terminal_ids:
                 keys = [(f"{chat_id}:{message_id}",) for message_id in terminal_ids]
                 await db.executemany(
@@ -1411,10 +1431,6 @@ class DatabaseManager:
                     "WHERE chat_id = ? AND message_id = ?",
                     [(chat_id, message_id) for message_id in terminal_ids]
                 )
-                for table in ("queue_processing", "active_progress"):
-                    await db.executemany(
-                        f"DELETE FROM {table} WHERE key = ?", keys
-                    )
                 await db.executemany(
                     "UPDATE queue_items SET local_path = '', compressed_path = '' WHERE key = ?",
                     keys
