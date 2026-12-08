@@ -1397,7 +1397,7 @@ class MenuRenderer:
                 chat_title = getattr(report_chat, "title", None)
                 if chat_title:
                     destination = (
-                        f"<b>{html_escape(chat_title)}</b>\\n"
+                        f"<b>{html_escape(chat_title)}</b>\n"
                         f"<code>{chat_id}</code>"
                     )
             except Exception as error:
