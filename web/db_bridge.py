@@ -7,7 +7,6 @@ separate processes (for example, Gunicorn workers and the backup worker).
 from __future__ import annotations
 
 import asyncio
-import atexit
 import os
 import threading
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -163,4 +162,7 @@ def shutdown() -> None:
         thread.join(timeout=5)
 
 
-atexit.register(shutdown)
+# Stop the loop before threading's interpreter shutdown waits for the
+# non-daemon worker threads created by aiosqlite. A normal atexit callback
+# runs too late: Python may already be waiting for those threads.
+threading._register_atexit(shutdown)
