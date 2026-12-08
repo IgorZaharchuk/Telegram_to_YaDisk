@@ -1764,7 +1764,7 @@ class DatabaseManager:
     
     async def add_queue_item(self, item: dict) -> bool:
         """Добавляет элемент в очередь (атомарно)."""
-        await self.ensure_loaded()
+        file_types = await self.get_file_types()
         key: str = f"{item['chat_id']}:{item['message_id']}"
         
         async def do_add(db_conn):
@@ -1773,7 +1773,7 @@ class DatabaseManager:
                 return False
             ext: str = os.path.splitext(item['filename'])[1].lower()
             file_type: str = 'other'
-            for ft, exts in self._cache.get('file_types', {}).items():
+            for ft, exts in file_types.items():
                 if ext in exts:
                     file_type = ft
                     break
