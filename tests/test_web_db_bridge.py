@@ -35,6 +35,25 @@ class DatabaseBridgeTests(unittest.TestCase):
         self.assertIs(db_bridge._loop, loop)
         self.assertEqual(FakeDatabaseManager.instances, 1)
 
+    def test_application_operations_use_worker_database_manager(self):
+        import tempfile
+        from pathlib import Path
+
+        async def clear_queue(self):
+            return 4
+
+        FakeDatabaseManager.clear_queue = clear_queue
+        with tempfile.TemporaryDirectory() as directory, (
+            patch.object(db_bridge, "DatabaseManager", FakeDatabaseManager),
+            patch("process_control.is_instance_locked", return_value=False),
+            patch("process_control.get_owned_main_pid", return_value=None),
+            patch.dict("os.environ", {"TG2YA_LOCK_FILE": str(Path(directory) / "backup.lock")}),
+        ):
+            result = db_bridge.call_application("clear_queue")
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.value, 4)
+
     def test_unknown_method_fails_without_falling_back_to_sql(self):
         with patch.object(db_bridge, "DatabaseManager", FakeDatabaseManager):
             with self.assertRaises(AttributeError):
