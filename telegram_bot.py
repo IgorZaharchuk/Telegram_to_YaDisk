@@ -44,6 +44,7 @@ from dotenv import load_dotenv
 
 from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, get_owned_main_pid, is_instance_locked, release_instance_lock, signal_owned_main
 from file_cleanup import cleanup_temp_files
+from telegram_notifications import REPORT_CHAT_STATE_KEY, parse_report_chat_input
 
 PROJECT_DIR = Path(__file__).resolve().parent
 MAIN_SCRIPT = PROJECT_DIR / "main.py"
@@ -575,9 +576,19 @@ class Keyboard:
         return InlineKeyboardMarkup([
             [Keyboard._btn("📁 Управление чатами", "chats")],
             [Keyboard._btn("🕐 Окна работы", "windows")],
+            [Keyboard._btn("📨 Чат для отчётов", "report_chat")],
             [Keyboard._btn("🛠️ Админ-панель", "admin")],
             [Keyboard._btn("◀️ Назад", "main")]
         ])
+
+    @staticmethod
+    def report_chat(chat_id: Optional[int]) -> InlineKeyboardMarkup:
+        """Кнопки настройки отдельного чата отчётов."""
+        buttons = [[Keyboard._btn("✏️ Изменить чат", "set_report_chat")]]
+        if chat_id is not None:
+            buttons.append([Keyboard._btn("🗑️ Отключить отчёты", "clear_report_chat")])
+        buttons.append([Keyboard._btn("◀️ Назад", "settings")])
+        return InlineKeyboardMarkup(buttons)
     
     @staticmethod
     def back(callback: str) -> InlineKeyboardMarkup:
@@ -1214,6 +1225,7 @@ class MenuRenderer:
             'errors': self._render_errors,
             'logs': self._render_logs,
             'settings': self._render_settings,
+            'report_chat': self._render_report_chat,
             'admin': self._render_admin,
             'windows': self._render_windows,
             'chats': self._render_chats,
@@ -1371,6 +1383,20 @@ class MenuRenderer:
     async def _render_settings(self, **kwargs) -> Tuple[str, InlineKeyboardMarkup]:
         """Рендерит меню настроек."""
         return "⚙️ <b>НАСТРОЙКИ</b>\nВыберите раздел:", Keyboard.settings()
+
+    async def _render_report_chat(self, **kwargs) -> Tuple[str, InlineKeyboardMarkup]:
+        """Показывает отдельный адресат автоматических отчётов."""
+        db: DatabaseManager = await get_db()
+        chat_id = await db.get_app_state(REPORT_CHAT_STATE_KEY)
+        destination = f"<code>{chat_id}</code>" if chat_id is not None else "не задан"
+        text = (
+            "📨 <b>ЧАТ ДЛЯ ОТЧЁТОВ</b>\n"
+            f"Текущий адресат: {destination}\n\n"
+            "Автоматические отчёты отправляются только сюда. "
+            "В личном диалоге остаётся интерфейс управления.\n"
+            "Можно вставить числовой ID или ссылку Telegram Web с ID."
+        )
+        return text, Keyboard.report_chat(int(chat_id) if chat_id is not None else None)
     
     async def _render_admin(self, **kwargs) -> Tuple[str, InlineKeyboardMarkup]:
         """Рендерит админ-панель."""
@@ -1684,6 +1710,11 @@ async def show_logs(uid: int, bot: Any, page: int = 1, edit_id: Optional[int] = 
 async def show_settings(uid: int, bot: Any, edit_id: Optional[int] = None) -> None:
     """Показывает настройки."""
     await MenuRenderer(bot, uid).render('settings', edit_id)
+
+
+async def show_report_chat(uid: int, bot: Any, edit_id: Optional[int] = None) -> None:
+    """Показывает настройки адресата отчётов."""
+    await MenuRenderer(bot, uid).render('report_chat', edit_id)
 
 
 async def show_admin(uid: int, bot: Any, edit_id: Optional[int] = None) -> None:
@@ -2125,6 +2156,53 @@ async def handle_files_reset_errors(uid: int, bot: Any, chat_id: int, topic_id: 
     await show_files(uid, bot, chat_id, topic_id, current_page, type_filter, status_filter, sort_by, sort_order, edit_id)
 
 
+async def handle_set_report_chat(uid: int, bot: Any, context: ContextTypes.DEFAULT_TYPE, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
+    """Начинает ввод адресата автоматических отчётов."""
+    context.user_data['state'] = 'set_report_chat'
+    context.user_data['current_edit_id'] = edit_id
+    await safe_edit_or_send(
+        bot, uid, edit_id,
+        "📨 <b>ЧАТ ДЛЯ ОТЧЁТОВ</b>\n"
+        "Отправьте числовой ID или ссылку Telegram Web вида "
+        "https://web.telegram.org/a/#-1001234567890.\n"
+        "Для ссылки-приглашения t.me/+... выполните /setreportchat "
+        "непосредственно в нужной группе.",
+        Keyboard.back("report_chat"), is_user_action=True
+    )
+
+
+async def handle_report_chat_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Сохраняет ID отдельного чата отчётов."""
+    uid = update.effective_user.id
+    text = update.effective_message.text.strip()
+    try:
+        await _telegram_api_call(update.effective_message.delete)
+    except Exception:
+        pass
+    chat_id = parse_report_chat_input(text)
+    if chat_id is None:
+        context.user_data.pop('state', None)
+        await send_temp_message(
+            context.bot, uid,
+            "❌ Не удалось извлечь ID. Для ссылки t.me/+... отправьте /setreportchat в нужной группе."
+        )
+        await show_report_chat(uid, context.bot, context.user_data.get('current_edit_id'))
+        return
+    db: DatabaseManager = await get_db()
+    await db.set_app_state(REPORT_CHAT_STATE_KEY, chat_id)
+    context.user_data.pop('state', None)
+    await send_temp_message(context.bot, uid, f"✅ Чат для отчётов установлен: {chat_id}")
+    await show_report_chat(uid, context.bot, context.user_data.get('current_edit_id'))
+
+
+async def handle_clear_report_chat(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
+    """Отключает автоматические отчёты."""
+    db: DatabaseManager = await get_db()
+    await db.set_app_state(REPORT_CHAT_STATE_KEY, None)
+    await send_temp_message(bot, uid, "✅ Автоматические отчёты отключены")
+    await show_report_chat(uid, bot, edit_id)
+
+
 async def handle_add_chat(uid: int, bot: Any, context: ContextTypes.DEFAULT_TYPE, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Начинает добавление чата."""
     context.user_data['state'] = 'add_chat'
@@ -2303,6 +2381,9 @@ class CallbackRouter:
             "main": lambda c, b, u, a, e, ctx: show_main(u, b, e),
             "stats": lambda c, b, u, a, e, ctx: show_stats(u, b, e),
             "settings": lambda c, b, u, a, e, ctx: show_settings(u, b, e),
+            "report_chat": lambda c, b, u, a, e, ctx: show_report_chat(u, b, e),
+            "set_report_chat": lambda c, b, u, a, e, ctx: handle_set_report_chat(u, b, ctx, e, c),
+            "clear_report_chat": lambda c, b, u, a, e, ctx: handle_clear_report_chat(u, b, e, c),
             "chats": lambda c, b, u, a, e, ctx: show_chats(u, b, e),
             "windows": lambda c, b, u, a, e, ctx: show_windows(u, b, e),
             "admin": lambda c, b, u, a, e, ctx: show_admin(u, b, e),
@@ -2483,6 +2564,24 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
 
 
+async def set_report_chat_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Sets the report destination from inside the target group."""
+    user = update.effective_user
+    chat = update.effective_chat
+    message = update.effective_message
+    if user is None or user.id not in ALLOWED_USERS or chat is None or message is None:
+        return
+    if chat.type not in ("group", "supergroup"):
+        await message.reply_text("Эту команду нужно выполнить непосредственно в группе, куда отправлять отчёты.")
+        return
+    db: DatabaseManager = await get_db()
+    await db.set_app_state(REPORT_CHAT_STATE_KEY, chat.id)
+    await message.reply_text(
+        f"✅ Этот чат выбран для автоматических отчётов (ID <code>{chat.id}</code>).",
+        parse_mode="HTML",
+    )
+
+
 async def handle_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Обработчик текстовых сообщений."""
     user = update.effective_user
@@ -2491,7 +2590,9 @@ async def handle_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         return
 
     state: Optional[str] = context.user_data.get('state')
-    if state == 'add_chat':
+    if state == 'set_report_chat':
+        await handle_report_chat_input(update, context)
+    elif state == 'add_chat':
         await handle_add_chat_input(update, context)
     elif state in ('add_window', 'add_window_end'):
         if state == 'add_window':
@@ -2504,7 +2605,7 @@ async def handle_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
 def _cancel_pending_text_input(user_data: dict) -> bool:
     """Отменяет незавершённый ввод при переходе по кнопкам панели."""
-    pending = user_data.get('state') in ('add_chat', 'add_window', 'add_window_end')
+    pending = user_data.get('state') in ('add_chat', 'add_window', 'add_window_end', 'set_report_chat')
     if pending:
         user_data.pop('state', None)
         user_data.pop('window_start', None)
@@ -2633,6 +2734,7 @@ def main() -> None:
             .build()
         )
         app.add_handler(CommandHandler("start", start))
+        app.add_handler(CommandHandler("setreportchat", set_report_chat_command))
         app.add_handler(CallbackQueryHandler(callback))
         app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_input))
         app.add_error_handler(error_handler)
