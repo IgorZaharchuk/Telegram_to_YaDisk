@@ -2329,17 +2329,7 @@ class DatabaseManager:
     async def get_chat_ids(self) -> List[int]:
         """Возвращает актуальный список ID чатов."""
         raw_chat_ids = await self._get_setting_value('chat_ids', [])
-        chat_ids = raw_chat_ids if isinstance(raw_chat_ids, list) else []
-        seen: Set[int] = set()
-        unique_ids: List[int] = []
-        for value in chat_ids:
-            try:
-                chat_id = int(value)
-            except (TypeError, ValueError):
-                continue
-            if chat_id not in seen:
-                seen.add(chat_id)
-                unique_ids.append(chat_id)
+        unique_ids = self._normalize_chat_ids(raw_chat_ids)
         if not isinstance(raw_chat_ids, list) or raw_chat_ids != unique_ids:
             logger.warning("Обнаружены некорректные или повторяющиеся chat_ids: %s", raw_chat_ids)
             self._cache['chat_ids'] = unique_ids
@@ -2431,16 +2421,8 @@ class DatabaseManager:
             if not isinstance(raw_ids, list):
                 raw_ids = []
 
-            chat_ids = []
-            seen = set()
-            for value in raw_ids:
-                try:
-                    value = int(value)
-                except (TypeError, ValueError):
-                    continue
-                if value not in seen:
-                    seen.add(value)
-                    chat_ids.append(value)
+            chat_ids = self._normalize_chat_ids(raw_ids)
+            seen = set(chat_ids)
 
             added = chat_id not in seen
             if added:
@@ -2471,16 +2453,8 @@ class DatabaseManager:
             if not isinstance(raw_ids, list):
                 raw_ids = []
 
-            chat_ids = []
-            seen = set()
-            for value in raw_ids:
-                try:
-                    value = int(value)
-                except (TypeError, ValueError):
-                    continue
-                if value not in seen:
-                    seen.add(value)
-                    chat_ids.append(value)
+            chat_ids = self._normalize_chat_ids(raw_ids)
+            seen = set(chat_ids)
 
             removed = chat_id in seen
             if removed:
@@ -2512,17 +2486,10 @@ class DatabaseManager:
                 )
             except (TypeError, ValueError):
                 raw_chat_ids = []
-            updated_chat_ids = []
-            seen_chat_ids = set()
-            if isinstance(raw_chat_ids, list):
-                for value in raw_chat_ids:
-                    try:
-                        value = int(value)
-                    except (TypeError, ValueError):
-                        continue
-                    if value != chat_id and value not in seen_chat_ids:
-                        seen_chat_ids.add(value)
-                        updated_chat_ids.append(value)
+            updated_chat_ids = [
+                value for value in self._normalize_chat_ids(raw_chat_ids)
+                if value != chat_id
+            ]
 
             cursor = await db_conn.execute(
                 "SELECT COUNT(*) FROM history WHERE chat_id = ? AND status = 'uploaded'",
@@ -2816,6 +2783,28 @@ class DatabaseManager:
             raise ValueError("time is outside the 24-hour clock")
         return hour * 60 + minute
     
+    @staticmethod
+    def _normalize_chat_ids(value: Any) -> List[int]:
+        """Keep unique integer IDs and legacy decimal-string IDs only."""
+        if not isinstance(value, list):
+            return []
+        chat_ids: List[int] = []
+        seen: Set[int] = set()
+        for item in value:
+            if type(item) is int:
+                chat_id = item
+            elif isinstance(item, str):
+                try:
+                    chat_id = int(item)
+                except ValueError:
+                    continue
+            else:
+                continue
+            if chat_id not in seen:
+                seen.add(chat_id)
+                chat_ids.append(chat_id)
+        return chat_ids
+
     @staticmethod
     def _status_number(value: Any, default: int | float = 0) -> int | float:
         """Accept only finite JSON numbers, excluding booleans."""
