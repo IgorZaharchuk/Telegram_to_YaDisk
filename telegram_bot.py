@@ -2188,6 +2188,25 @@ async def handle_report_chat_input(update: Update, context: ContextTypes.DEFAULT
         )
         await show_report_chat(uid, context.bot, context.user_data.get('current_edit_id'))
         return
+    try:
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=(
+                "✅ Проверка связи: этот чат выбран для автоматических отчётов. "
+                "Уведомления о сканировании, завершении очереди и ошибках будут приходить сюда."
+            ),
+        )
+    except Exception:
+        logger.exception("Failed to verify Telegram report chat %s", chat_id)
+        context.user_data.pop('state', None)
+        await send_temp_message(
+            context.bot, uid,
+            "❌ Не удалось отправить проверочное сообщение. Чат не сохранён. "
+            "Проверьте, что бот добавлен в чат и имеет право отправлять сообщения."
+        )
+        await show_report_chat(uid, context.bot, context.user_data.get('current_edit_id'))
+        return
+
     db: DatabaseManager = await get_db()
     await db.set_app_state(REPORT_CHAT_STATE_KEY, chat_id)
     context.user_data.pop('state', None)
@@ -2574,12 +2593,24 @@ async def set_report_chat_command(update: Update, context: ContextTypes.DEFAULT_
     if chat.type not in ("group", "supergroup"):
         await message.reply_text("Эту команду нужно выполнить непосредственно в группе, куда отправлять отчёты.")
         return
+    try:
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text=(
+                "✅ Проверка связи: этот чат выбран для автоматических отчётов. "
+                "Уведомления о сканировании, завершении очереди и ошибках будут приходить сюда."
+            ),
+        )
+    except Exception:
+        logger.exception("Failed to verify Telegram report chat %s", chat.id)
+        await message.reply_text(
+            "❌ Не удалось отправить проверочное сообщение. Чат не сохранён. "
+            "Проверьте права бота на отправку сообщений."
+        )
+        return
+
     db: DatabaseManager = await get_db()
     await db.set_app_state(REPORT_CHAT_STATE_KEY, chat.id)
-    await message.reply_text(
-        f"✅ Этот чат выбран для автоматических отчётов (ID <code>{chat.id}</code>).",
-        parse_mode="HTML",
-    )
 
 
 async def handle_text_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
