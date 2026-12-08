@@ -76,6 +76,10 @@ class RateLimiter:
         self._consecutive_waits: int = 0
         self._fallback_lock: asyncio.Lock = asyncio.Lock()
 
+    def get_stats(self) -> dict:
+        """Возвращает копию статистики ограничителя."""
+        return self.stats.copy()
+
     async def acquire(self) -> float:
         """Захватывает слот для выполнения запроса."""
         start: float = time.monotonic()
