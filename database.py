@@ -2386,9 +2386,21 @@ class DatabaseManager:
         return value if isinstance(value, dict) else self.DEFAULT_UPLOAD.copy()
 
     async def get_file_types(self) -> dict:
-        """Возвращает актуальные типы файлов."""
-        value = await self._get_setting_value('file_types', self.DEFAULT_FILE_TYPES.copy())
-        return value if isinstance(value, dict) else self.DEFAULT_FILE_TYPES.copy()
+        """Возвращает актуальные типы файлов с проверкой вложенных значений."""
+        value = await self._get_setting_value(
+            'file_types', self.DEFAULT_FILE_TYPES.copy()
+        )
+        if not isinstance(value, dict):
+            return {key: extensions.copy() for key, extensions in self.DEFAULT_FILE_TYPES.items()}
+
+        file_types = {}
+        for key, defaults in self.DEFAULT_FILE_TYPES.items():
+            extensions = value.get(key)
+            file_types[key] = (
+                [extension for extension in extensions if isinstance(extension, str)]
+                if isinstance(extensions, list) else defaults.copy()
+            )
+        return file_types
 
     async def is_photo(self, filename: str) -> bool:
         """Проверяет, является ли файл фото."""
