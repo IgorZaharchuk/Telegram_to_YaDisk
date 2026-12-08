@@ -1316,10 +1316,6 @@ class QueueSystem:
                 return {}
         return {}
 
-    async def _release_item(self, key: str) -> None:
-        """Освобождает элемент очереди."""
-        await self.db.remove_processing(key)
-
     async def _update_item(self, item: QueueItem, new_status: Optional[FileStatus] = None,
                            release: bool = True, worker_id: str = None) -> None:
         """Обновляет статус элемента с проверкой владения."""
