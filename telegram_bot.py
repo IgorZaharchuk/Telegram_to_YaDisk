@@ -1892,7 +1892,8 @@ async def handle_refresh_cache(uid: int, bot: Any, chat_id: int, edit_id: Option
         [sys.executable, str(MAIN_SCRIPT)], PROJECT_DIR, chat_id
     )
     if not result.ok:
-        await send_temp_message(bot, uid, "⚠️ Сначала остановите backup или текущее сканирование")
+        message = "⚠️ Сначала остановите backup или текущее сканирование" if result.code == "running" else "❌ Не удалось подготовить сканирование: ошибка базы данных"
+        await send_temp_message(bot, uid, message)
         return
     await asyncio.sleep(1)
     await show_chat_manage(uid, bot, chat_id, edit_id)
@@ -1905,7 +1906,8 @@ async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = 
         [sys.executable, str(MAIN_SCRIPT)], PROJECT_DIR
     )
     if not result.ok:
-        await send_temp_message(bot, uid, "⚠️ Сначала остановите backup или текущее сканирование")
+        message = "⚠️ Сначала остановите backup или текущее сканирование" if result.code == "running" else "❌ Не удалось подготовить сканирование: ошибка базы данных"
+        await send_temp_message(bot, uid, message)
         return
     await asyncio.sleep(1)
     await show_chats(uid, bot, edit_id)
