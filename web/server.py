@@ -159,23 +159,6 @@ def get_session_stats():
     except Exception:
         return default
 
-def _normalize_chat_ids(raw_chat_ids):
-    if not isinstance(raw_chat_ids, list):
-        return []
-
-    seen = set()
-    chat_ids = []
-    for value in raw_chat_ids:
-        try:
-            chat_id = int(value)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if chat_id not in seen:
-            seen.add(chat_id)
-            chat_ids.append(chat_id)
-    return chat_ids
-
-
 def get_chat_ids_from_settings():
     try:
         return call_db("get_chat_ids", timeout=5)
