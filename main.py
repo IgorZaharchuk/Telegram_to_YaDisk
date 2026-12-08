@@ -370,7 +370,7 @@ async def main_async(scan_only: bool = False, full_scan: bool = False,
 
     try:
         download_dir = await db.get_download_dir()
-        notifier = TelegramNotifier()
+        notifier = TelegramNotifier(db)
         queue_system: QueueSystem = QueueSystem(
             tg, ya, comp, db, download_dir, notifier=notifier
         )
