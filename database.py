@@ -2810,9 +2810,14 @@ class DatabaseManager:
         row: Optional[aiosqlite.Row] = await cursor.fetchone()
         if row:
             try:
-                return json.loads(row['value'])
-            except Exception:
+                value = json.loads(row['value'])
+            except (TypeError, ValueError):
+                logger.warning("Некорректное состояние приложения %s; используется default", key)
                 return default
+            if default is not None and type(value) is not type(default):
+                logger.warning("Неверный тип состояния приложения %s; используется default", key)
+                return default
+            return value
         return default
     
     async def set_app_state(self, key: str, value: Any) -> None:
