@@ -1320,8 +1320,8 @@ class DatabaseManager:
             )
             terminal_ids = [row["message_id"] for row in await terminal_cursor.fetchall()]
             selected_cursor = await db.execute(
-                "SELECT message_id FROM files WHERE chat_id = ? AND topic_id = ? AND state != ?",
-                (chat_id, topic_id, STATE_ERROR)
+                "SELECT message_id FROM files WHERE chat_id = ? AND topic_id = ? AND state NOT IN (?, ?)",
+                (chat_id, topic_id, STATE_ERROR, STATE_SELECTED)
             )
             selected_ids = [row["message_id"] for row in await selected_cursor.fetchall()]
             await db.execute("UPDATE files SET state = ? WHERE chat_id = ? AND topic_id = ? AND state != ?", (STATE_SELECTED, chat_id, topic_id, STATE_ERROR))
@@ -1387,8 +1387,8 @@ class DatabaseManager:
             selected_cursor = await db.execute(
                 "SELECT message_id FROM files WHERE chat_id = ? "
                 "AND topic_id IN (SELECT topic_id FROM topics WHERE chat_id = ?) "
-                "AND state != ?",
-                (chat_id, chat_id, STATE_ERROR)
+                "AND state NOT IN (?, ?)",
+                (chat_id, chat_id, STATE_ERROR, STATE_SELECTED)
             )
             selected_ids = [row["message_id"] for row in await selected_cursor.fetchall()]
 
