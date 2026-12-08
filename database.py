@@ -871,7 +871,7 @@ class DatabaseManager:
                 queued = await cursor.fetchone()
                 if queued:
                     stale_paths.extend(path for path in (queued["local_path"], queued["compressed_path"]) if path)
-                    metadata = json.loads(queued["metadata"]) if queued["metadata"] else {}
+                    metadata = self._decode_json_object(queued["metadata"], "metadata", key)
                     metadata["topic_id"] = topic_id
                     await db_conn.execute(
                         """UPDATE queue_items SET topic_id=?, remote_dir=?, filename=?, file_type=?, file_size=?, file_info=?, metadata=?,
