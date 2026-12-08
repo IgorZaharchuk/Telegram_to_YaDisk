@@ -2210,32 +2210,6 @@ class DatabaseManager:
             await db_conn.execute("INSERT INTO stage_stats (stage, processed, skipped, from_cache, success, failed, saved_bytes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(stage) DO UPDATE SET processed = processed + ?, skipped = skipped + ?, from_cache = from_cache + ?, success = success + ?, failed = failed + ?, saved_bytes = saved_bytes + ?, updated_at = ?", (stage, data.get('processed', 0), data.get('skipped', 0), data.get('from_cache', 0), data.get('success', 0), data.get('failed', 0), data.get('saved_bytes', 0), time.time(), data.get('processed', 0), data.get('skipped', 0), data.get('from_cache', 0), data.get('success', 0), data.get('failed', 0), data.get('saved_bytes', 0), time.time()))
         await self._with_transaction(op)
     
-    async def get_chat_stats(self, chat_id: Optional[int] = None) -> dict:
-        """Возвращает статистику по всем чатам или конкретному."""
-        if chat_id:
-            cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM chat_stats WHERE chat_id = ?", (chat_id,))
-            row: Optional[aiosqlite.Row] = await cursor.fetchone()
-            return dict(row) if row else {}
-        cursor = await self.execute("SELECT * FROM chat_stats")
-        return {str(r['chat_id']): dict(r) for r in await cursor.fetchall()}
-    
-    async def get_stage_stats(self) -> dict:
-        """Возвращает статистику по этапам."""
-        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM stage_stats")
-        return {r['stage']: dict(r) for r in await cursor.fetchall()}
-    
-    async def add_file_error(self, error: dict) -> None:
-        """Добавляет ошибку файла."""
-        async def op(db_conn):
-            await db_conn.execute("INSERT INTO file_errors (timestamp, chat_id, chat_name, topic_id, topic_name, message_id, filename, stage, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (error.get('timestamp', time.time()), error.get('chat_id'), error.get('chat_name', ''), error.get('topic_id'), error.get('topic_name', ''), error.get('message_id'), error.get('filename'), error.get('stage', ''), error.get('error', '')[:500]))
-        await self._with_transaction(op)
-    
-    async def add_system_error(self, error: dict) -> None:
-        """Добавляет системную ошибку."""
-        async def op(db_conn):
-            await db_conn.execute("INSERT INTO system_errors (timestamp, component, error, details) VALUES (?, ?, ?, ?)", (error.get('timestamp', time.time()), error.get('component', ''), error.get('error', '')[:500], json.dumps(error.get('details', {}))))
-        await self._with_transaction(op)
-    
     async def get_file_errors(self, limit: int = 50) -> List[dict]:
         """Возвращает ошибки файлов."""
         cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM file_errors ORDER BY timestamp DESC LIMIT ?", (limit,))
@@ -2253,14 +2227,6 @@ class DatabaseManager:
             await db_conn.execute("DELETE FROM system_errors")
         await self._with_transaction(op)
         logger.info("📋 Ошибки очищены")
-    
-    async def get_error_counts(self) -> Tuple[int, int]:
-        """Возвращает количество ошибок файлов и системы."""
-        cursor: aiosqlite.Cursor = await self.execute("SELECT COUNT(*) FROM file_errors")
-        file_count: int = (await cursor.fetchone())[0] or 0
-        cursor = await self.execute("SELECT COUNT(*) FROM system_errors")
-        system_count: int = (await cursor.fetchone())[0] or 0
-        return file_count, system_count
     
     async def update_scan_progress(self, chat_id: int, chat_name: str, current_id: int, max_id: int, files_found: int, current_topic: Optional[str] = None, completed: bool = False) -> None:
         """Обновляет прогресс сканирования."""
@@ -2890,24 +2856,6 @@ class DatabaseManager:
             await db_conn.execute("INSERT OR REPLACE INTO app_state (key, value, updated_at) VALUES (?, ?, ?)", (key, json.dumps(value, ensure_ascii=False), time.time()))
         await self._with_transaction(op)
     
-    async def get_chat_topics_status(self, chat_id: int) -> List[dict]:
-        """Возвращает статус тем чата."""
-        topics: List[dict] = await self.get_topics(chat_id)
-        result: List[dict] = []
-        for t in topics:
-            tid: int = t['topic_id']
-            files: List[dict] = await self.get_files(chat_id, tid)
-            if not files:
-                continue
-            total: int = len(files)
-            uploaded: int = sum(1 for f in files if f['state'] == STATE_UPLOADED)
-            new_count: int = sum(1 for f in files if f['state'] == STATE_NEW)
-            unloaded: int = sum(1 for f in files if f['state'] == STATE_UNLOADED)
-            errors: int = sum(1 for f in files if f['state'] == STATE_ERROR)
-            selected: int = sum(1 for f in files if f['state'] == STATE_SELECTED)
-            result.append({'topic_id': tid, 'topic_name': t['topic_name'], 'total': total, 'uploaded': uploaded, 'new': new_count, 'unloaded': unloaded, 'errors': errors, 'selected': selected, 'pending': total - uploaded - sum(1 for f in files if f['state'] == STATE_SKIPPED), 'is_selected': t['is_selected'], 'is_fully_uploaded': uploaded == total})
-        return result
-    
     async def generate_status_snapshot(self) -> dict:
         """Build one consistent status snapshot shared by the bot and web panel."""
         await self.ensure_loaded()
@@ -3216,6 +3164,4 @@ async def get_db() -> DatabaseManager:
         return _db_manager
 
 
-get_settings = get_db
-
-__all__ = ['DatabaseManager', 'get_db', 'get_settings', 'STATE_NEW', 'STATE_SELECTED', 'STATE_UPLOADED', 'STATE_SKIPPED', 'STATE_ERROR', 'STATE_UNLOADED', 'STATUS_PENDING_CHECK', 'STATUS_PENDING_DOWNLOAD', 'STATUS_PENDING_COMPRESS', 'STATUS_PENDING_UPLOAD', 'STATUS_COMPLETED', 'STATUS_FAILED', 'fmt_size', 'build_local_path', 'build_compressed_path', 'calculate_md5', 'is_valid_image', 'is_valid_video']
+__all__ = ['DatabaseManager', 'get_db', 'STATE_NEW', 'STATE_SELECTED', 'STATE_UPLOADED', 'STATE_SKIPPED', 'STATE_ERROR', 'STATE_UNLOADED', 'STATUS_PENDING_CHECK', 'STATUS_PENDING_DOWNLOAD', 'STATUS_PENDING_COMPRESS', 'STATUS_PENDING_UPLOAD', 'STATUS_COMPLETED', 'STATUS_FAILED', 'fmt_size', 'build_local_path', 'build_compressed_path', 'calculate_md5', 'is_valid_image', 'is_valid_video']
