@@ -229,11 +229,6 @@ class BotState:
         async with self._lock:
             self._watcher_tasks[key] = task
     
-    async def pop_watcher_task(self, key: str) -> Optional[asyncio.Task]:
-        """Удаляет и возвращает задачу watcher."""
-        async with self._lock:
-            return self._watcher_tasks.pop(key, None)
-    
     async def cancel_watcher_task(self, key: str) -> bool:
         """Отменяет watcher и дожидается его завершения."""
         async with self._lock:
