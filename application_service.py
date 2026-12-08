@@ -62,7 +62,7 @@ class ApplicationService:
     def normalize_chat_identifier(raw: str) -> str | None:
         """Accept only numeric IDs or a single public t.me username URL."""
         value = str(raw or "").strip()
-        if re.fullmatch(r"-?\\d+", value):
+        if re.fullmatch(r"-?\d+", value):
             return value
         try:
             parsed = urlsplit(value)
