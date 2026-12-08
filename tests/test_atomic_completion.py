@@ -1,6 +1,5 @@
 import json
 import sqlite3
-import time
 import unittest
 
 from database import DatabaseManager, STATE_SKIPPED, STATE_UPLOADED
