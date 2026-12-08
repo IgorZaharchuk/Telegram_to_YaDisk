@@ -59,7 +59,6 @@ MAIN_SCRIPT = PROJECT_DIR / "main.py"
 load_dotenv(Path(__file__).resolve().with_name(".env"))
 
 from database import (
-    DB_FILE,
     DatabaseManager, get_db,
     STATE_NEW, STATE_SELECTED, STATE_UPLOADED, STATE_SKIPPED, STATE_ERROR, STATE_UNLOADED,
     STATUS_PENDING_CHECK, STATUS_PENDING_DOWNLOAD, STATUS_PENDING_COMPRESS,
