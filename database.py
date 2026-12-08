@@ -1770,6 +1770,23 @@ class DatabaseManager:
         
         return await self._with_transaction(do_add)
     
+    @staticmethod
+    def _decode_json_object(value: Any, field: str, key: str) -> dict:
+        """Decode a persisted JSON object without letting one bad row break the queue."""
+        if isinstance(value, dict):
+            return value
+        if not value:
+            return {}
+        try:
+            decoded = json.loads(value)
+        except (TypeError, ValueError):
+            logger.warning("Invalid JSON in queue field %s for %s; using an empty object", field, key)
+            return {}
+        if not isinstance(decoded, dict):
+            logger.warning("Queue field %s for %s is not a JSON object; using an empty object", field, key)
+            return {}
+        return decoded
+
     async def get_queue_item(self, key: str) -> Optional[dict]:
         """Возвращает элемент очереди; ошибки SQLite не маскируются как отсутствие."""
         cursor = await self.execute("SELECT * FROM queue_items WHERE key = ?", (key,))
@@ -1777,8 +1794,8 @@ class DatabaseManager:
         if not row:
             return None
         item = dict(row)
-        item['metadata'] = json.loads(item['metadata']) if item['metadata'] else {}
-        item['file_info'] = json.loads(item['file_info']) if item['file_info'] else {}
+        item['metadata'] = self._decode_json_object(item.get('metadata'), 'metadata', key)
+        item['file_info'] = self._decode_json_object(item.get('file_info'), 'file_info', key)
         return item
 
     async def get_queue_items(self, status: Optional[str] = None, limit: Optional[int] = None) -> List[dict]:
@@ -2839,8 +2856,12 @@ class DatabaseManager:
                 active_items = []
                 for item_row in active_rows:
                     item = dict(item_row)
-                    item['metadata'] = json.loads(item['metadata']) if item.get('metadata') else {}
-                    item['file_info'] = json.loads(item['file_info']) if item.get('file_info') else {}
+                    item['metadata'] = self._decode_json_object(
+                        item.get('metadata'), 'metadata', item['key']
+                    )
+                    item['file_info'] = self._decode_json_object(
+                        item.get('file_info'), 'file_info', item['key']
+                    )
                     active_items.append(item)
                 chat_stats_rows = await rows("SELECT * FROM chat_stats")
                 chat_stats = {str(item['chat_id']): dict(item) for item in chat_stats_rows}
