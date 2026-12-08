@@ -589,6 +589,61 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
 
 
 class BulkTopicSelectionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_select_single_topic_preserves_active_worker_claim(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE topics (chat_id INTEGER, topic_id INTEGER, is_selected INTEGER);
+            CREATE TABLE files (
+                chat_id INTEGER, topic_id INTEGER, message_id INTEGER,
+                state INTEGER, md5 TEXT, force_overwrite INTEGER
+            );
+            CREATE TABLE queue_items (
+                key TEXT PRIMARY KEY, chat_id INTEGER, topic_id INTEGER,
+                message_id INTEGER, status TEXT, attempts INTEGER,
+                last_error TEXT, last_attempt_time REAL, updated_at REAL,
+                local_path TEXT, compressed_path TEXT
+            );
+            CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
+            INSERT INTO topics VALUES (10, 1, 0);
+            INSERT INTO files VALUES
+                (10, 1, 101, 2, 'uploaded-md5', 0),
+                (10, 1, 102, 1, NULL, 0),
+                (10, 1, 103, 4, NULL, 0);
+            INSERT INTO queue_items VALUES
+                ('10:101', 10, 1, 101, 'completed', 1, NULL, 1, 1, '/old', ''),
+                ('10:102', 10, 1, 102, 'pending_upload', 0, NULL, 1, 1, '/active', ''),
+                ('10:103', 10, 1, 103, 'failed', 3, 'error', 1, 1, '', '');
+            INSERT INTO queue_retry VALUES ('10:101'), ('10:102'), ('10:103');
+            INSERT INTO queue_processing VALUES ('10:101'), ('10:102'), ('10:103');
+            INSERT INTO active_progress VALUES ('10:101'), ('10:102'), ('10:103');
+        """)
+        await connection.commit()
+        manager = object.__new__(DatabaseManager)
+        manager._write_lock = asyncio.Lock()
+        manager.get_connection = AsyncMock(return_value=connection)
+        try:
+            await manager.select_topic(10, 1)
+            for table in ("queue_processing", "active_progress"):
+                cursor = await connection.execute(
+                    f"SELECT key FROM {table} ORDER BY key"
+                )
+                self.assertEqual(
+                    [row["key"] for row in await cursor.fetchall()], ["10:102", "10:103"]
+                )
+            cursor = await connection.execute(
+                "SELECT status FROM queue_items WHERE key='10:102'"
+            )
+            self.assertEqual((await cursor.fetchone())["status"], "pending_upload")
+            cursor = await connection.execute(
+                "SELECT status FROM queue_items WHERE key='10:101'"
+            )
+            self.assertEqual((await cursor.fetchone())["status"], database.STATUS_PENDING_CHECK)
+        finally:
+            await connection.close()
+
     async def test_select_and_deselect_all_topics_are_atomic_and_reset_terminal_files(self):
         connection = await aiosqlite.connect(":memory:")
         connection.row_factory = aiosqlite.Row
