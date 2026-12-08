@@ -24,6 +24,7 @@ from database import (
     fmt_size,
     DatabaseManager,
 )
+from web.db_bridge import call_db
 __version__ = "0.19.0"
 """
 Веб-интерфейс Telegram Backup — ПОЛНЫЙ ФУНКЦИОНАЛ
@@ -85,28 +86,12 @@ DOWNLOAD_DIR = os.getenv("TG2YA_DOWNLOAD_DIR", os.path.join(PROJECT_DIR, "downlo
 
 
 def _download_dir_path():
-    """Returns the same download directory configured for the main worker."""
-    configured_dir = None
-    if os.path.isfile(DB_PATH):
-        connection = None
-        try:
-            database_uri = Path(DB_PATH).resolve().as_uri() + "?mode=ro"
-            connection = sqlite3.connect(database_uri, uri=True, timeout=1)
-            row = connection.execute(
-                "SELECT value FROM settings WHERE key='paths'"
-            ).fetchone()
-            if row and row[0]:
-                path_settings = json.loads(row[0])
-                if isinstance(path_settings, dict):
-                    candidate = path_settings.get("download_dir")
-                    if isinstance(candidate, str) and candidate.strip():
-                        configured_dir = candidate.strip()
-        except (sqlite3.Error, OSError, ValueError, TypeError):
-            # Keep the environment/default path if settings are unavailable.
-            pass
-        finally:
-            if connection is not None:
-                connection.close()
+    """Returns the download directory through DatabaseManager."""
+    try:
+        configured_dir = call_db("get_download_dir", timeout=5)
+    except Exception:
+        # Keep the environment/default path if the database is unavailable.
+        configured_dir = None
 
     path = Path(configured_dir or DOWNLOAD_DIR or "downloads").expanduser()
     if not path.is_absolute():
@@ -188,19 +173,11 @@ def is_running():
     return is_instance_locked(LOCK_FILE) or get_backup_pid() is not None
 
 def get_heartbeat_age():
-    """Возраст последнего heartbeat из active_progress/queue_processing."""
-    conn = None
+    """Возраст последнего heartbeat через DatabaseManager."""
     try:
-        conn = get_db()
-        row = conn.execute("SELECT MAX(updated_at) FROM (SELECT updated_at FROM queue_processing WHERE started_at > ? UNION ALL SELECT updated_at FROM active_progress WHERE updated_at > ?)", (time.time()-3600, time.time()-3600)).fetchone()
-        if row and row[0]:
-            return max(0, time.time() - row[0])
-    except sqlite3.Error:
-        pass
-    finally:
-        if conn is not None:
-            conn.close()
-    return 0
+        return call_db("get_heartbeat_age", 3600, timeout=5)
+    except Exception:
+        return 0
 
 def read_log(path, lines=500):
     if not os.path.exists(path): return []
@@ -208,14 +185,13 @@ def read_log(path, lines=500):
         return f.readlines()[-lines:]
 
 def get_session_stats():
-    """Сессионные счётчики из app_state."""
-    conn = get_db()
-    row = conn.execute("SELECT value FROM app_state WHERE key='session_stats'").fetchone()
-    conn.close()
-    if row:
-        try: return json.loads(row['value'])
-        except (TypeError, ValueError): pass
-    return {'uploaded': 0, 'downloaded': 0, 'compressed': 0, 'checked': 0, 'skipped': 0}
+    """Сессионные счётчики из app_state через DatabaseManager."""
+    default = {'uploaded': 0, 'downloaded': 0, 'compressed': 0, 'checked': 0, 'skipped': 0}
+    try:
+        value = call_db("get_app_state", "session_stats", default, timeout=5)
+        return value if isinstance(value, dict) else default
+    except Exception:
+        return default
 
 def _normalize_chat_ids(raw_chat_ids):
     if not isinstance(raw_chat_ids, list):
@@ -235,20 +211,10 @@ def _normalize_chat_ids(raw_chat_ids):
 
 
 def get_chat_ids_from_settings():
-    conn = get_db()
     try:
-        row = conn.execute("SELECT value FROM settings WHERE key='chat_ids'").fetchone()
-    finally:
-        conn.close()
-
-    if not row:
+        return call_db("get_chat_ids", timeout=5)
+    except Exception:
         return []
-
-    try:
-        raw_chat_ids = json.loads(row['value'])
-    except (TypeError, ValueError):
-        return []
-    return _normalize_chat_ids(raw_chat_ids)
 
 # ==================== API для автообновления ====================
 
