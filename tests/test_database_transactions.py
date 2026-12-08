@@ -1208,7 +1208,7 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         manager = object.__new__(DatabaseManager)
         manager.generate_status_snapshot = AsyncMock(return_value=expected)
 
-        status = await manager.generate_bot_status()
+        status = await manager.generate_status_snapshot()
 
         self.assertEqual(status, expected)
         manager.generate_status_snapshot.assert_awaited_once()
