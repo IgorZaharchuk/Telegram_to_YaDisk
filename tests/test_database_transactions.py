@@ -246,7 +246,6 @@ class ScanSnapshotDatabaseTests(unittest.IsolatedAsyncioTestCase):
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
             CREATE TABLE queue_processing (key TEXT PRIMARY KEY);
-            CREATE TABLE queue_processing (key TEXT PRIMARY KEY);
             CREATE TABLE chat_stats (
                 chat_id INTEGER PRIMARY KEY, total INTEGER, uploaded INTEGER,
                 total_bytes INTEGER, uploaded_bytes INTEGER, updated_at REAL
@@ -409,6 +408,7 @@ class FileErrorResetQueueConsistencyTests(unittest.IsolatedAsyncioTestCase):
                 status TEXT
             );
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY);
             CREATE TABLE active_progress (key TEXT PRIMARY KEY);
             CREATE TABLE chat_stats (chat_id INTEGER PRIMARY KEY, errors INTEGER);
             INSERT INTO files VALUES
@@ -1062,6 +1062,8 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
                 local_path TEXT, compressed_path TEXT, updated_at REAL
             );
             CREATE TABLE queue_retry (key TEXT PRIMARY KEY);
+            CREATE TABLE queue_processing (key TEXT PRIMARY KEY);
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY);
             INSERT INTO files (chat_id, message_id, state, md5) VALUES (10, 101, 2, 'uploaded-md5');
             INSERT INTO files (chat_id, message_id, state, md5) VALUES (10, 102, 3, 'skipped-md5');
             INSERT INTO queue_items VALUES
