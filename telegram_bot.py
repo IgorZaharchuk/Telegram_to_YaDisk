@@ -13,7 +13,6 @@ import signal
 import time
 import logging
 import logging.handlers
-import subprocess
 import psutil
 import hashlib
 import re
