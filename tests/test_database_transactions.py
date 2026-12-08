@@ -534,12 +534,14 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
                 (123, 7, 40, 2, 'uploaded-md5'),
                 (123, 7, 50, 3, 'skipped-md5');
             INSERT INTO queue_items VALUES
+                ('123:10', 'pending_download', 0, NULL, 1, 1, '/active-10', ''),
+                ('123:20', 'pending_upload', 0, NULL, 1, 1, '/active-20', ''),
                 ('123:30', 'failed', 2, 'error', 1, 1, '/error', ''),
                 ('123:40', 'completed', 1, NULL, 2, 2, '/uploaded', '/compressed'),
                 ('123:50', 'completed', 1, NULL, 3, 3, '/skipped', '/compressed');
             INSERT INTO queue_retry VALUES ('123:30'), ('123:40'), ('123:50');
-            INSERT INTO queue_processing VALUES ('123:30'), ('123:40'), ('123:50');
-            INSERT INTO active_progress VALUES ('123:30'), ('123:40'), ('123:50');
+            INSERT INTO queue_processing VALUES ('123:10'), ('123:20'), ('123:30'), ('123:40'), ('123:50');
+            INSERT INTO active_progress VALUES ('123:10'), ('123:20'), ('123:30'), ('123:40'), ('123:50');
             INSERT INTO chat_stats VALUES (123, 1);
         """)
         await connection.commit()
@@ -549,6 +551,11 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
         try:
             count = await manager.select_unuploaded_files(123, 7)
             self.assertEqual(count, 3)
+            for table in ("queue_processing", "active_progress"):
+                cursor = await connection.execute(f"SELECT key FROM {table} ORDER BY key")
+                self.assertEqual(
+                    [row["key"] for row in await cursor.fetchall()], ["123:10", "123:20"]
+                )
             cursor = await connection.execute(
                 "SELECT message_id, state, md5, force_overwrite FROM files ORDER BY message_id"
             )
@@ -568,7 +575,7 @@ class FileSelectionSemanticsTests(unittest.IsolatedAsyncioTestCase):
             for table in ("queue_processing", "active_progress"):
                 cursor = await connection.execute(f"SELECT key FROM {table} ORDER BY key")
                 self.assertEqual(
-                    [row["key"] for row in await cursor.fetchall()], []
+                    [row["key"] for row in await cursor.fetchall()], ["123:10", "123:20"]
                 )
             cursor = await connection.execute(
                 "SELECT message_id, state, md5, force_overwrite FROM files ORDER BY message_id"
