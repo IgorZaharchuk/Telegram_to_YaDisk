@@ -1199,6 +1199,23 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(windows, [{"start": "10:00", "end": "18:00"}])
         self.assertEqual(manager._cache["windows"], windows)
 
+    async def test_heartbeat_uses_updated_at_for_long_running_workers(self):
+        connection = await aiosqlite.connect(":memory:")
+        connection.row_factory = aiosqlite.Row
+        await connection.executescript("""
+            CREATE TABLE queue_processing (
+                key TEXT PRIMARY KEY, started_at REAL, updated_at REAL
+            );
+            CREATE TABLE active_progress (key TEXT PRIMARY KEY, updated_at REAL);
+            INSERT INTO queue_processing VALUES ('10:101', 100, 990);
+        """)
+        manager = self.make_manager(connection)
+        try:
+            with patch("database.time.time", return_value=1000):
+                self.assertEqual(await manager.get_heartbeat_age(100), 10)
+        finally:
+            await connection.close()
+
     async def test_queue_insertion_uses_file_types_changed_by_web_panel(self):
         connection = await aiosqlite.connect(":memory:")
         connection.row_factory = aiosqlite.Row
