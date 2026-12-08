@@ -288,7 +288,7 @@ class BotState:
         now: float = time.time()
         if self._status_cache is not None and now - self._status_cache_time < BOT_STATUS_CACHE_TTL:
             return self._status_cache
-        self._status_cache = await db.generate_bot_status()
+        self._status_cache = await db.generate_status_snapshot()
         self._status_cache_time = now
         return self._status_cache
     
