@@ -1320,10 +1320,8 @@ class DatabaseManager:
             )
             terminal_ids = [row["message_id"] for row in await terminal_cursor.fetchall()]
             selected_cursor = await db.execute(
-                "SELECT qi.message_id FROM queue_items qi "
-                "JOIN files f ON f.chat_id = qi.chat_id AND f.message_id = qi.message_id "
-                "WHERE qi.chat_id = ? AND qi.topic_id = ? "
-                "AND qi.status IN (?, ?)",
+                "SELECT message_id FROM queue_items "
+                "WHERE chat_id = ? AND topic_id = ? AND status IN (?, ?)",
                 (chat_id, topic_id, STATUS_COMPLETED, STATUS_FAILED)
             )
             selected_ids = [row["message_id"] for row in await selected_cursor.fetchall()]
@@ -1388,9 +1386,8 @@ class DatabaseManager:
             )
             terminal_ids = [row["message_id"] for row in await terminal_cursor.fetchall()]
             selected_cursor = await db.execute(
-                "SELECT qi.message_id FROM queue_items qi "
-                "JOIN files f ON f.chat_id = qi.chat_id AND f.message_id = qi.message_id "
-                "WHERE qi.chat_id = ? AND qi.status IN (?, ?)",
+                "SELECT message_id FROM queue_items "
+                "WHERE chat_id = ? AND status IN (?, ?)",
                 (chat_id, STATUS_COMPLETED, STATUS_FAILED)
             )
             selected_ids = [row["message_id"] for row in await selected_cursor.fetchall()]
