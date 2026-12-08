@@ -75,7 +75,28 @@ class QueueSelectionTests(unittest.IsolatedAsyncioTestCase):
         async def with_transaction(operation):
             return await operation(AsyncConnection(self.connection))
 
-        self.db._with_transaction = with_transaction
+        async def claim_next_queue_item(status, worker_id, worker_type, file_type=None):
+            cursor = await AsyncConnection(self.connection).execute(
+                """INSERT OR IGNORE INTO queue_processing
+                       (key, worker_id, worker_type, started_at, updated_at)
+                   SELECT key, ?, ?, ?, ?
+                   FROM queue_items
+                   WHERE status = ?
+                     AND (? IS NULL OR file_type = ?)
+                     AND key NOT IN (SELECT key FROM queue_processing)
+                     AND COALESCE(
+                         (SELECT retry_at FROM queue_retry WHERE queue_retry.key = queue_items.key),
+                         0
+                     ) <= ?
+                   ORDER BY created_at LIMIT 1 RETURNING key""",
+                (worker_id, worker_type, time.time(), time.time(),
+                 status, file_type, file_type, time.time())
+            )
+            row = await cursor.fetchone()
+            self.connection.commit()
+            return row['key'] if row else None
+
+        self.db.claim_next_queue_item = AsyncMock(side_effect=claim_next_queue_item)
         self.db.remove_processing = AsyncMock()
         self.queue = QueueSystem.__new__(QueueSystem)
         self.queue.db = self.db
@@ -272,33 +293,13 @@ class QueueStartupTests(unittest.IsolatedAsyncioTestCase):
 
 class QueueFailureTests(unittest.IsolatedAsyncioTestCase):
     async def test_fail_item_persists_retry_schedule_transactionally(self):
-        class Cursor:
-            rowcount = 1
-
-            async def fetchone(self):
-                return {"worker_id": "worker-1"}
-
         class FakeDB:
             def __init__(self):
-                self.sql = []
-                self.params = []
-                self.committed = False
+                self.args = None
 
-            async def execute(self, sql, params=()):
-                self.sql.append(sql)
-                self.params.append(params)
-                if sql.startswith("SELECT worker_id"):
-                    return Cursor()
-                if sql.startswith("SELECT state FROM files"):
-                    return type("StateCursor", (), {
-                        "fetchone": AsyncMock(return_value={"state": STATE_SELECTED})
-                    })()
-                return Cursor()
-
-            async def _with_transaction(self, operation):
-                result = await operation(self)
-                self.committed = True
-                return result
+            async def fail_queue_item(self, **kwargs):
+                self.args = kwargs
+                return "retry"
 
         queue = QueueSystem.__new__(QueueSystem)
         queue.db = FakeDB()
@@ -310,42 +311,18 @@ class QueueFailureTests(unittest.IsolatedAsyncioTestCase):
 
         await queue._fail_item(item, "temporary network failure", "worker-1")
 
-        self.assertTrue(queue.db.committed)
         self.assertEqual(item.attempts, 1)
         self.assertEqual(item.status, FileStatus.PENDING_CHECK)
-        retry = next(
-            params for sql, params in zip(queue.db.sql, queue.db.params)
-            if sql.startswith("INSERT OR REPLACE INTO queue_retry")
-        )
-        self.assertEqual(retry[0], item.key)
-        self.assertGreater(retry[1], time.time())
-        self.assertTrue(any("last_attempt_time" in sql for sql in queue.db.sql))
+        self.assertEqual(item.last_error, "temporary network failure")
+        self.assertEqual(queue.db.args["worker_id"], "worker-1")
+        self.assertEqual(queue.db.args["status"], FileStatus.PENDING_CHECK.value)
+        self.assertEqual(queue.db.args["attempts"], 1)
+        self.assertEqual(queue.db.args["retry_delay"], 5)
 
     async def test_fail_item_preserves_deselection_during_processing(self):
-        class Cursor:
-            async def fetchone(self):
-                return {"worker_id": "worker-1"}
-
-        class StateCursor:
-            async def fetchone(self):
-                return {"state": 5}
-
         class FakeDB:
-            def __init__(self):
-                self.sql = []
-                self.params = []
-
-            async def execute(self, sql, params=()):
-                self.sql.append(sql)
-                self.params.append(params)
-                if sql.startswith("SELECT worker_id"):
-                    return Cursor()
-                if sql.startswith("SELECT state FROM files"):
-                    return StateCursor()
-                return Cursor()
-
-            async def _with_transaction(self, operation):
-                return await operation(self)
+            async def fail_queue_item(self, **kwargs):
+                return "deselected"
 
         queue = QueueSystem.__new__(QueueSystem)
         queue.db = FakeDB()
@@ -359,24 +336,12 @@ class QueueFailureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(item.attempts, 0)
         self.assertEqual(item.status, FileStatus.PENDING_DOWNLOAD)
-        self.assertFalse(any(sql.startswith("UPDATE files SET state") for sql in queue.db.sql))
-        self.assertTrue(any(sql.startswith("DELETE FROM queue_items") for sql in queue.db.sql))
+        self.assertEqual(queue.session_errors, 0)
 
     async def test_fail_item_does_not_change_item_after_ownership_lost(self):
-        class Cursor:
-            async def fetchone(self):
-                return {"worker_id": "different-worker"}
-
         class FakeDB:
-            def __init__(self):
-                self.sql = []
-
-            async def execute(self, sql, params=()):
-                self.sql.append(sql)
-                return Cursor()
-
-            async def _with_transaction(self, operation):
-                return await operation(self)
+            async def fail_queue_item(self, **kwargs):
+                return "ignored"
 
         queue = QueueSystem.__new__(QueueSystem)
         queue.db = FakeDB()
@@ -390,7 +355,7 @@ class QueueFailureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(item.attempts, 0)
         self.assertEqual(item.status, FileStatus.PENDING_DOWNLOAD)
-        self.assertEqual(len(queue.db.sql), 1)
+        self.assertEqual(queue.session_errors, 0)
 
 
 class CrashRecoveryTests(unittest.IsolatedAsyncioTestCase):
