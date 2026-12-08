@@ -1193,6 +1193,9 @@ class QueueSystem:
 
         try:
             item = await self._load_item(key)
+            if item is None:
+                await self.db.release_queue_claim(key, worker_id)
+                return None
             if (
                 isinstance(item, QueueItem)
                 and await self.db.get_force_overwrite(item.chat_id, item.message_id)
