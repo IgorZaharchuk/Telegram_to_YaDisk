@@ -152,6 +152,18 @@ class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(target, (None, None))
 
+    async def test_progress_reader_seek_tracks_actual_file_position(self):
+        with tempfile.NamedTemporaryFile() as local_file:
+            local_file.write(b"abcdef")
+            local_file.flush()
+            with ProgressReader(local_file.name, None, 4) as reader:
+                self.assertEqual(reader.seek(0, 2), 6)
+                self.assertEqual(reader.tell(), 6)
+                self.assertEqual(reader.seek(-2, 2), 4)
+                self.assertEqual(reader.tell(), 4)
+                self.assertEqual(reader.seek(-1, 1), 3)
+                self.assertEqual(reader.tell(), 3)
+
     async def test_progress_reader_awaits_async_callbacks(self):
         calls = []
 
