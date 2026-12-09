@@ -2341,7 +2341,26 @@ class DatabaseManager:
         if not isinstance(paths, dict):
             return 'downloads'
         download_dir = paths.get('download_dir', 'downloads')
-        return download_dir if isinstance(download_dir, str) and download_dir else 'downloads'
+        if not isinstance(download_dir, str):
+            return 'downloads'
+        download_dir = download_dir.strip()
+        if (
+            not download_dir
+            or len(download_dir) > 512
+            or any(ord(char) < 32 for char in download_dir)
+        ):
+            return 'downloads'
+        try:
+            path = Path(download_dir).expanduser()
+            if (
+                '..' in path.parts
+                or path == Path('.')
+                or (path.is_absolute() and path == Path(path.anchor))
+            ):
+                return 'downloads'
+            return str(path)
+        except (OSError, RuntimeError, ValueError):
+            return 'downloads'
 
     async def get_compression_settings(self) -> dict:
         """Возвращает актуальные настройки сжатия."""
