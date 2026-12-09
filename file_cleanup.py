@@ -16,6 +16,8 @@ def cleanup_temp_files(
     base = Path(base_dir or Path.cwd()).resolve()
     root_path = Path(download_dir)
     if not root_path.is_absolute():
+        if '..' in root_path.parts:
+            raise ValueError("Relative download directory cannot escape the project")
         root_path = base / root_path
     root = root_path.resolve()
     # A configured download directory must never make cleanup traverse the
