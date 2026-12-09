@@ -18,6 +18,10 @@ def cleanup_temp_files(
     if not root_path.is_absolute():
         root_path = base / root_path
     root = root_path.resolve()
+    # A configured download directory must never make cleanup traverse the
+    # project tree (or the filesystem root) after a path typo.
+    if root == base or base in root.parents:
+        raise ValueError("Download directory cannot contain the project directory")
     if not root.is_dir():
         return 0
 
