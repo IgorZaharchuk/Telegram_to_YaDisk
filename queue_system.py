@@ -133,7 +133,7 @@ class QueueItem:
             "MessageEmpty", "Unauthorized", "Invalid token", "Access denied",
             "Permission denied", "PeerIdInvalid", "Chat not found",
             "Path not found", "Insufficient storage", "No space left",
-            "Invalid/corrupted image file"
+            "Недостаточно места", "Invalid/corrupted image file"
         ]
         error_lower = error.lower()
         if "message" in error_lower and "not found" in error_lower:
