@@ -180,8 +180,10 @@ def _run_db_backup_job(main_lock_fd, job_lock_fd, keep_count, remote_dir):
         except Exception:
             logger.exception("Не удалось сохранить ошибку резервной копии БД")
     finally:
-        release_instance_lock(job_lock_fd)
-        release_instance_lock(main_lock_fd)
+        try:
+            release_instance_lock(job_lock_fd)
+        finally:
+            release_instance_lock(main_lock_fd)
 
 
 def get_heartbeat_age():
