@@ -506,7 +506,7 @@ class MainProcessStatusTests(unittest.TestCase):
 
     def test_status_reports_missing_or_unowned_process(self):
         with patch(
-            "process_control.get_owned_main_pid", return_value=None
+            "helpers.get_owned_main_pid", return_value=None
         ):
             self.assertFalse(database._is_main_process_alive())
 

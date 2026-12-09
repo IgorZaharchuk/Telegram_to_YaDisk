@@ -61,7 +61,7 @@ class TelegramNotifierTests(unittest.IsolatedAsyncioTestCase):
             "os.environ",
             {"BOT_TOKEN": "test-token"},
             clear=False,
-        ), patch("telegram_notifications.Bot") as bot_factory:
+        ), patch("helpers.Bot") as bot_factory:
             bot = bot_factory.return_value
             bot.initialize = AsyncMock()
             bot.send_message = AsyncMock(side_effect=RuntimeError("network unavailable"))
