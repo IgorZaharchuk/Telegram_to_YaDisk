@@ -49,7 +49,6 @@ from helpers import (
     REPORT_CHAT_STATE_KEY,
     parse_report_chat_input,
     parse_report_chat_setup_token,
-    TelegramNotifier,
 )
 from application_service import ApplicationService
 
