@@ -37,6 +37,24 @@ class ProcessControlTests(unittest.TestCase):
         ):
             self.assertFalse(process_control.is_main_running("backup.pid", "backup.lock", "main.py"))
 
+    def test_process_scan_skips_symlink_resolution_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "main.py"
+            script.write_text("")
+            process = mock.Mock()
+            process.info = {
+                "pid": 12345,
+                "cmdline": ["python3", "main.py"],
+                "cwd": directory,
+                "status": process_control.psutil.STATUS_RUNNING,
+            }
+            with mock.patch.object(
+                Path, "resolve", side_effect=RuntimeError("symlink loop")
+            ):
+                self.assertIsNone(
+                    process_control.find_owned_script_process(script)
+                )
+
     def test_legacy_script_process_is_matched_by_exact_path(self):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / 'telegram_bot.py'
