@@ -2020,6 +2020,12 @@ class QueueSystem:
                 logger.exception("Не удалось очистить прогресс после ошибки автосканирования")
             raise
 
+        if not completed:
+            try:
+                await self.db.clear_scan_progress()
+            except Exception:
+                logger.exception("Не удалось очистить прогресс после остановки автосканирования")
+
         if completed:
             notifier = getattr(self, "notifier", None)
             if notifier is not None:
