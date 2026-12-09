@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from application_service import ApplicationService, OperationResult
-from process_control import acquire_instance_lock, release_instance_lock
+from helpers import acquire_instance_lock, release_instance_lock
 
 
 class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):

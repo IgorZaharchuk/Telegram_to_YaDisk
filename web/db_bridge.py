@@ -84,7 +84,7 @@ async def _invoke_application(method: str, args: tuple[Any, ...], kwargs: dict[s
     if _manager is None:
         _manager = DatabaseManager()
     from application_service import ApplicationService
-    from process_control import is_main_running
+    from helpers import is_main_running
 
     project_dir = Path(__file__).resolve().parents[1]
     lock_path = Path(os.getenv("TG2YA_LOCK_FILE", str(project_dir / "backup.lock")))

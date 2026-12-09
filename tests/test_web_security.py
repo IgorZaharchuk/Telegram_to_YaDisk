@@ -334,8 +334,8 @@ class WebSecurityTests(unittest.TestCase):
             with (
                 patch.object(web_server, "PID_FILE", pid_path),
                 patch.object(web_server, "LOCK_FILE", os.path.join(tempfile.gettempdir(), "unused-backup.lock")),
-                patch("process_control.is_instance_locked", return_value=False),
-                patch("process_control.psutil.Process", return_value=process),
+                patch("helpers.is_instance_locked", return_value=False),
+                patch("helpers.psutil.Process", return_value=process),
             ):
                 self.assertFalse(web_server.is_running())
         finally:
