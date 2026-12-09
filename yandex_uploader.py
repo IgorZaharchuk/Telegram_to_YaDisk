@@ -154,11 +154,9 @@ class ProgressReader:
 
     def seek(self, offset: int, whence: int = 0) -> int:
         result: int = self.file.seek(offset, whence)
-        self._position = (
-            offset if whence == 0
-            else self._position + offset if whence == 1
-            else self.total_size + offset
-        )
+        # Use the actual file position returned by seek(), including SEEK_END.
+        # total_size is only a progress denominator and may be stale if the file changed.
+        self._position = result
         return result
 
     def tell(self) -> int:
