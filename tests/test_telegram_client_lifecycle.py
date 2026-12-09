@@ -2,11 +2,13 @@ import asyncio
 import unittest
 import tempfile
 from pathlib import Path
+import os
 import stat
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from database import STATE_UNLOADED
+from helpers import get_telegram_session_dir
 from telegram_client import SimpleAdaptiveDownloader, TelegramDownloader
 
 
@@ -29,6 +31,26 @@ class AdaptiveDownloaderLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TelegramClientLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    def test_legacy_file_session_moves_to_private_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project_dir = Path(directory) / "project"
+            project_dir.mkdir()
+            legacy_dir = project_dir / "downloads"
+            legacy_dir.mkdir()
+            legacy_session = legacy_dir / "user_session.session"
+            legacy_session.touch()
+            os.chmod(legacy_session, 0o644)
+
+            with patch("helpers.__file__", str(project_dir / "helpers.py")):
+                session_dir = get_telegram_session_dir(legacy_dir)
+
+            migrated_session = session_dir / "user_session.session"
+            self.assertEqual(session_dir, project_dir / "sessions")
+            self.assertTrue(migrated_session.is_file())
+            self.assertFalse(legacy_session.exists())
+            self.assertEqual(stat.S_IMODE(session_dir.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(migrated_session.stat().st_mode), 0o600)
+
     async def test_file_session_uses_private_directory_and_restricts_file_mode(self):
         with tempfile.TemporaryDirectory() as directory:
             session_dir = Path(directory) / "sessions"
