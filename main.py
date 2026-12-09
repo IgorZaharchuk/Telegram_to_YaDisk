@@ -148,6 +148,7 @@ class ShutdownManager:
         self._event: asyncio.Event = asyncio.Event()
         self._complete_event: asyncio.Event = asyncio.Event()
         self._shutdown_task: Optional[asyncio.Task] = None
+        self._signal_task: Optional[asyncio.Task] = None
 
     def set_components(self, **components: Any) -> None:
         """Устанавливает компоненты для остановки."""
@@ -223,7 +224,11 @@ def signal_handler(sig: int, frame: Any) -> None:
     """Обработчик сигналов."""
     sig_name: str = signal.Signals(sig).name
     logger.info(f"🛑 Получен сигнал {sig_name}")
-    asyncio.create_task(shutdown.request(f"signal_{sig_name}"))
+    if shutdown._signal_task is None or shutdown._signal_task.done():
+        shutdown._signal_task = asyncio.create_task(
+            shutdown.request(f"signal_{sig_name}"),
+            name="tg2ya-signal-shutdown-request",
+        )
 
 
 async def _init_components() -> Optional[Tuple[DatabaseManager, TelegramDownloader, YandexUploader, Compressor]]:
@@ -457,10 +462,5 @@ def main() -> int:
 if __name__ == "__main__":
     import warnings
     warnings.filterwarnings("ignore", message=".*Event loop is closed.*")
-    # Глушим трейсбек из asyncio subprocess __del__ при выходе
-    import sys as _sys
-    _original_excepthook = _sys.excepthook
-    def _quiet_excepthook(*args):
-        pass
-    _sys.excepthook = _quiet_excepthook
+    # Do not replace sys.excepthook: unexpected exceptions must remain visible.
     sys.exit(main())
