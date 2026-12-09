@@ -857,8 +857,11 @@ def delete_chat(chat_id):
 @backup_bp.route('/chat/<path:chat_id>/reset_errors', methods=['POST'])
 def reset_chat_errors(chat_id):
     chat_id = _parse_chat_id(chat_id)
-    call_db("reset_chat_errors", chat_id)
-    return redirect(url_for('backup.chat_detail', chat_id=chat_id))
+    result = call_application("reset_chat_errors", chat_id)
+    if not result.ok:
+        message = 'Остановите backup или сканирование перед сбросом ошибок' if result.code == 'running' else 'Процесс запускается; сброс отменён'
+        return redirect(url_for('backup.chat_detail', chat_id=chat_id, msg=message))
+    return redirect(url_for('backup.chat_detail', chat_id=chat_id, msg=f'Сброшено ошибок: {result.value}'))
 
 
 @backup_bp.route('/chat/<path:chat_id>/refresh_cache', methods=['POST'])
@@ -945,8 +948,12 @@ def select_unuploaded_files(chat_id, topic_id):
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/reset_errors', methods=['POST'])
 def reset_topic_errors(chat_id, topic_id):
-    call_db("reset_topic_errors", _parse_chat_id(chat_id), topic_id)
-    return _redirect_topic_files(_parse_chat_id(chat_id), topic_id)
+    chat_id = _parse_chat_id(chat_id)
+    result = call_application("reset_topic_errors", chat_id, topic_id)
+    if not result.ok:
+        message = 'Остановите backup или сканирование перед сбросом ошибок' if result.code == 'running' else 'Процесс запускается; сброс отменён'
+        return redirect(url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id, msg=message))
+    return redirect(url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id, msg=f'Сброшено ошибок: {result.value}'))
 
 
 @backup_bp.route('/settings/add_window', methods=['POST'])
