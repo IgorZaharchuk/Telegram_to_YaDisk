@@ -179,7 +179,10 @@
             if (!response.ok) throw new Error('HTTP ' + response.status);
             const payload = await response.json();
             const job = payload.status;
-            if (!job) return;
+            if (!job) {
+                window.setTimeout(refreshStatus, 2000);
+                return;
+            }
             statusNode.textContent = job.message || 'Резервная копия выполняется';
             if (job.status === 'running') {
                 submitButton.disabled = true;
