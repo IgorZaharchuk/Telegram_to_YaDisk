@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
 Система очередей - ОДНОРАЗОВЫЕ ВОРКЕРЫ, АТОМАРНЫЙ ЗАХВАТ, ВАЛИДАЦИЯ
-ВЕРСИЯ 0.19.0 — SESSION_SKIPPED/COMPRESSED/ERRORS, КЭШ COUNTS, BATCH ЛИМИТ, ВЫВОД ЛОГА
+ВЕРСИЯ 0.21.0 — SESSION_SKIPPED/COMPRESSED/ERRORS, КЭШ COUNTS, BATCH ЛИМИТ, ВЫВОД ЛОГА
 """
 
-__version__ = "0.20.0"
+__version__ = "0.21.0"
 
 import os
 import asyncio

@@ -4,6 +4,8 @@
 Запуск: python util/check_project.py
 """
 
+__version__ = "0.21.0"
+
 import importlib
 import sys
 import os

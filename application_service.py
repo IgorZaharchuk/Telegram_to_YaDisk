@@ -5,6 +5,8 @@ DatabaseManager. Interface-specific messages and presentation stay in callers.
 """
 from __future__ import annotations
 
+__version__ = "0.21.0"
+
 from dataclasses import dataclass
 from pathlib import Path
 import asyncio
