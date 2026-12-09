@@ -29,7 +29,7 @@ class LogReaderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "backup.log"
             path.write_text("a\nb\nc\n", encoding="utf-8")
-            self.assertEqual(read_log_page(path, 99, 2), (["a\n"], 2))
+            self.assertEqual(read_log_page(path, 99, 2), (["a\n", "b\n"], 2))
             self.assertEqual(read_log_page(path, 0, 2), (["c\n"], 2))
 
     def test_empty_file_has_no_pages(self):
