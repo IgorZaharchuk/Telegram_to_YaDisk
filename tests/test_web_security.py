@@ -223,6 +223,44 @@ class WebSecurityTests(unittest.TestCase):
                 with self.subTest(path=path):
                     self.assertFalse(web_server._is_safe_backup_disk_path(path))
 
+    def test_yandex_preview_post_accepts_paths_and_returns_links(self):
+        link_response = Mock(status_code=200)
+        link_response.json.return_value = {"href": "https://download.example/file"}
+        with (
+            patch.object(web_server, "YA_TOKEN", "test-token"),
+            patch.object(web_server, "_disk_link_cache", {}),
+            patch.object(web_server, "call_db", return_value={"base_path": "/tg_backup"}),
+            patch.object(web_server.requests, "get", return_value=link_response) as request_get,
+        ):
+            response = self.client.post(
+                "/backup/yadisk/links",
+                json={"paths": ["/tg_backup/chat/topic/video.mp4"]},
+                headers={"Origin": "http://localhost"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.get_json(),
+            {"/tg_backup/chat/topic/video.mp4": "https://download.example/file"},
+        )
+        request_get.assert_called_once()
+
+    def test_yandex_preview_post_rejects_invalid_payload_and_unsafe_paths(self):
+        headers = {"Origin": "http://localhost"}
+        invalid_payload = self.client.post(
+            "/backup/yadisk/links", json={"paths": "not-a-list"}, headers=headers
+        )
+        with (
+            patch.object(web_server, "YA_TOKEN", "test-token"),
+            patch.object(web_server, "call_db", return_value={"base_path": "/tg_backup"}),
+        ):
+            unsafe_path = self.client.post(
+                "/backup/yadisk/links",
+                json={"paths": ["/tg_backup/../outside/file.mp4"]},
+                headers=headers,
+            )
+        self.assertEqual(invalid_payload.status_code, 400)
+        self.assertEqual(unsafe_path.status_code, 400)
+
     def test_pid_reuse_does_not_target_an_unrelated_process(self):
         with tempfile.NamedTemporaryFile(mode="w", delete=False) as pid_file:
             pid_file.write("12345")
