@@ -62,6 +62,14 @@ class HardeningContractTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_idle_upload_stats_use_confirmed_upload_counter(self):
+        source = (ROOT / "queue_system.py").read_text(encoding="utf-8")
+        self.assertEqual(source.count("'uploaded': self.session_uploaded"), 2)
+        self.assertNotIn(
+            "'uploaded': self.pools['upload']._processed_count",
+            source,
+        )
+
     def test_scheduler_uses_database_always_on_policy_for_empty_windows(self):
         source = (ROOT / "telegram_bot.py").read_text(encoding="utf-8")
         start = source.index("async def schedule_manager(")
