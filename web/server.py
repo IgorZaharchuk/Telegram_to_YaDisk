@@ -120,7 +120,9 @@ def _save_db_backup_status(status):
 
 def _get_db_backup_status():
     status = call_db("get_app_state", DB_BACKUP_STATE_KEY, None, timeout=5)
-    if not isinstance(status, dict):
+    if not isinstance(status, dict) or status.get("status") not in {
+        "running", "completed", "failed", "interrupted"
+    }:
         return None
     if status.get("status") == "running" and not is_instance_locked(DB_BACKUP_LOCK_FILE):
         status = {
@@ -604,7 +606,11 @@ def settings():
         if last_backup_path else None
     )
     db_backup_count = local_backup_count(backup_dir)
-    db_backup_status = _get_db_backup_status()
+    try:
+        db_backup_status = _get_db_backup_status()
+    except Exception:
+        logger.exception("Не удалось загрузить статус резервной копии БД")
+        db_backup_status = None
     return render_template('settings.html',
         windows=windows, auto=auto, settings=settings_dict,
         editable_fields=field_rows, running=is_running(),
