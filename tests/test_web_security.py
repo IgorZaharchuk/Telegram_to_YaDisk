@@ -249,11 +249,15 @@ class WebSecurityTests(unittest.TestCase):
         invalid_payload = self.client.post(
             "/backup/yadisk/links", json={"paths": "not-a-list"}, headers=headers
         )
-        unsafe_path = self.client.post(
-            "/backup/yadisk/links",
-            json={"paths": ["/tg_backup/../outside/file.mp4"]},
-            headers=headers,
-        )
+        with (
+            patch.object(web_server, "YA_TOKEN", "test-token"),
+            patch.object(web_server, "call_db", return_value={"base_path": "/tg_backup"}),
+        ):
+            unsafe_path = self.client.post(
+                "/backup/yadisk/links",
+                json={"paths": ["/tg_backup/../outside/file.mp4"]},
+                headers=headers,
+            )
         self.assertEqual(invalid_payload.status_code, 400)
         self.assertEqual(unsafe_path.status_code, 400)
 

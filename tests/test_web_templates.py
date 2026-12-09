@@ -67,7 +67,7 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("disk_paths|tojson", source)
         self.assertIn("data-disk-path", source)
         self.assertIn("f.remote_filename or f.filename", source)
-        self.assertIn("JSON.stringify(diskPaths)", source)
+        self.assertIn("JSON.stringify({ paths: diskPaths })", source)
         self.assertNotIn('var fp=[{% for f in files %}', source)
 
     def test_topic_preview_fetch_uses_post_json(self):
