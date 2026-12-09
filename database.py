@@ -567,12 +567,12 @@ class DatabaseManager:
         """Returns file and system errors from one read snapshot."""
         async def op(db):
             cursor = await db.execute(
-                "SELECT * FROM file_errors ORDER BY timestamp DESC LIMIT ?",
+                "SELECT * FROM file_errors ORDER BY timestamp DESC, id DESC LIMIT ?",
                 (max(1, min(int(file_limit), 5000)),)
             )
             file_errors = [dict(item) for item in await cursor.fetchall()]
             cursor = await db.execute(
-                "SELECT * FROM system_errors ORDER BY timestamp DESC LIMIT ?",
+                "SELECT * FROM system_errors ORDER BY timestamp DESC, id DESC LIMIT ?",
                 (max(1, min(int(system_limit), 5000)),)
             )
             system_errors = [dict(item) for item in await cursor.fetchall()]
@@ -1039,8 +1039,8 @@ class DatabaseManager:
                          (SELECT retry_at FROM queue_retry WHERE queue_retry.key = queue_items.key),
                          0
                      ) <= ?
-                   ORDER BY created_at
-                   LIMIT 1
+                   ORDER BY created_at, key
+                    LIMIT 1
                    RETURNING key""",
                 (worker_id, worker_type, now, now, status, file_type, file_type, now)
             )
@@ -2156,7 +2156,7 @@ class DatabaseManager:
     
     async def get_history(self, limit: int = 20) -> List[dict]:
         """Возвращает историю операций."""
-        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM history ORDER BY timestamp DESC LIMIT ?", (limit,))
+        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM history ORDER BY timestamp DESC, id DESC LIMIT ?", (limit,))
         return [dict(r) for r in await cursor.fetchall()]
     
     async def update_chat_stats(self, chat_id: int, data: dict) -> None:
