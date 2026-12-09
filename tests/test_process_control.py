@@ -73,7 +73,7 @@ class ProcessControlTests(unittest.TestCase):
     def test_legacy_numeric_pid_file_is_read_as_legacy_record(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "backup.pid"
-            path.write_text("12345\\n", encoding="utf-8")
+            path.write_text("12345", encoding="utf-8")
 
             self.assertEqual(
                 process_control._read_record(path),
