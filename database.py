@@ -2173,12 +2173,12 @@ class DatabaseManager:
     
     async def get_file_errors(self, limit: int = 50) -> List[dict]:
         """Возвращает ошибки файлов."""
-        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM file_errors ORDER BY timestamp DESC LIMIT ?", (limit,))
+        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM file_errors ORDER BY timestamp DESC, id DESC LIMIT ?", (limit,))
         return [dict(r) for r in await cursor.fetchall()]
     
     async def get_system_errors(self, limit: int = 50) -> List[dict]:
         """Возвращает системные ошибки."""
-        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM system_errors ORDER BY timestamp DESC LIMIT ?", (limit,))
+        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM system_errors ORDER BY timestamp DESC, id DESC LIMIT ?", (limit,))
         return [dict(r) for r in await cursor.fetchall()]
     
     async def clear_errors(self) -> None:
