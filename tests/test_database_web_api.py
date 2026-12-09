@@ -197,5 +197,37 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+    async def test_recent_lists_and_queue_claims_have_stable_tie_breakers(self):
+        await self.connection.executescript("""
+            INSERT INTO queue_items (key, created_at, status) VALUES
+                ('queue-b', 100, 'pending_check'),
+                ('queue-a', 100, 'pending_check');
+            INSERT INTO history (timestamp, status) VALUES
+                (100, 'history-1'),
+                (100, 'history-2');
+            INSERT INTO file_errors (timestamp, error) VALUES
+                (100, 'file-error-1'),
+                (100, 'file-error-2');
+            INSERT INTO system_errors (timestamp, component, error) VALUES
+                (100, 'component', 'system-error-1'),
+                (100, 'component', 'system-error-2');
+        """)
+        await self.connection.commit()
+
+        claimed = await self.manager.claim_next_queue_item(
+            "pending_check", "worker-1", "download"
+        )
+        self.assertEqual(claimed, "queue-a")
+
+        history = await self.manager.get_history(limit=2)
+        self.assertEqual([item["id"] for item in history], [2, 1])
+
+        file_errors = await self.manager.get_file_errors(limit=2)
+        self.assertEqual([item["id"] for item in file_errors], [2, 1])
+
+        system_errors = await self.manager.get_system_errors(limit=2)
+        self.assertEqual([item["id"] for item in system_errors], [2, 1])
+
+
 if __name__ == "__main__":
     unittest.main()
