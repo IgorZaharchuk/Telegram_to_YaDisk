@@ -211,8 +211,7 @@ Telegram_to_YaDisk/
 ├── compressor.py           # Сжатие фото и видео
 ├── queue_system.py         # Система очередей с воркерами
 ├── database.py             # Работа с SQLite (все данные)
-├── process_control.py      # PID ownership и межпроцессная блокировка
-├── file_cleanup.py         # Общая безопасная очистка временных файлов
+├── helpers.py              # Общие служебные функции: процессы, очистка, логи и уведомления
 ├── telegram_bot.py         # Telegram бот для управления
 ├── run_bot.sh              # Скрипт безопасного запуска бота
 ├── backup.db               # База данных SQLite (создаётся)

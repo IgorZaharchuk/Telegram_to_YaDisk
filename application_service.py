@@ -15,8 +15,8 @@ import subprocess
 from urllib.parse import urlsplit
 from typing import Any, Callable
 
-from file_cleanup import cleanup_temp_files
-from process_control import (
+from helpers import (
+    cleanup_temp_files,
     acquire_instance_lock,
     get_owned_main_identity,
     release_instance_lock,

@@ -17,7 +17,7 @@ from typing import Optional, Dict, List, Any, Set, Callable, Tuple
 from enum import Enum
 from pathlib import Path
 
-from file_cleanup import cleanup_temp_files
+from helpers import cleanup_temp_files
 
 from database import (
     DatabaseManager, get_db,

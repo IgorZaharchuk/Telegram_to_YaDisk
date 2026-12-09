@@ -43,14 +43,15 @@ from telegram.ext import (
 from aiolimiter import AsyncLimiter
 from dotenv import load_dotenv
 
-from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, is_main_running, release_instance_lock, signal_owned_main
-from application_service import ApplicationService
-from log_reader import read_log_page
-from telegram_notifications import (
+from helpers import (
+    acquire_instance_lock, find_owned_script_process, get_owned_main_identity,
+    is_main_running, release_instance_lock, signal_owned_main, read_log_page,
     REPORT_CHAT_STATE_KEY,
     parse_report_chat_input,
     parse_report_chat_setup_token,
+    TelegramNotifier,
 )
+from application_service import ApplicationService
 
 PROJECT_DIR = Path(__file__).resolve().parent
 MAIN_SCRIPT = PROJECT_DIR / "main.py"

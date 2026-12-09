@@ -312,7 +312,7 @@ create_session() {
             if [[ -n "$NEW_SESSION" ]]; then
                 TG2YA_ENV_VALUE="$NEW_SESSION" python3 -c '
 import os
-from util.env_file import update_env_value
+from helpers import update_env_value
 update_env_value(".env", "STRING_SESSION", os.environ["TG2YA_ENV_VALUE"])
 '
             fi

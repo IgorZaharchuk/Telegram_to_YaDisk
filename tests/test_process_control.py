@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import process_control
+import helpers as process_control
 
 
 class ProcessControlTests(unittest.TestCase):

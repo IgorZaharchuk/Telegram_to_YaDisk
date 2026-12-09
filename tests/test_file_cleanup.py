@@ -3,7 +3,7 @@ import time
 import unittest
 from pathlib import Path
 
-from file_cleanup import cleanup_temp_files
+from helpers import cleanup_temp_files
 
 
 class CleanupTests(unittest.TestCase):

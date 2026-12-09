@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from log_reader import read_log_page
+from helpers import read_log_page
 
 
 class LogReaderTests(unittest.TestCase):
