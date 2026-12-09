@@ -2516,24 +2516,10 @@ async def schedule_manager(app: Application) -> None:
     """Менеджер расписания — ТОЛЬКО запуск/остановка main.py, без API запросов."""
     global _launched_this_window, _launched_identity, _manual_stop_suppressed
     check_interval: int = 60
-    empty_windows_notice_key = "auto_backup_empty_windows_notice_v1"
-    empty_windows_notice_checked = False
     while not _shutdown.is_set():
         try:
             db: DatabaseManager = await get_db()
             auto: bool = await db.is_auto_enabled()
-            if auto and not empty_windows_notice_checked:
-                if await db.get_app_state(empty_windows_notice_key, False) is True:
-                    empty_windows_notice_checked = True
-                else:
-                    configured_windows = await db.get_windows()
-                    if len(configured_windows) == 0:
-                        await db.set_app_state(empty_windows_notice_key, True)
-                        logger.warning(
-                            "Автозапуск включён, но временные окна не настроены. "
-                            "Добавьте хотя бы одно окно в настройках расписания."
-                        )
-                    empty_windows_notice_checked = True
             if not auto:
                 _manual_stop_suppressed = False
                 await asyncio.sleep(check_interval)
