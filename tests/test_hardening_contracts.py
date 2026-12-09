@@ -112,6 +112,33 @@ class HardeningContractTests(unittest.TestCase):
         self.assertNotIn("_launched_this_window = False", manual_stop)
         self.assertNotIn("_launched_this_window = False", force_stop)
 
+    def test_destructive_telegram_actions_require_explicit_confirmation(self):
+        source = (ROOT / "telegram_bot.py").read_text(encoding="utf-8")
+        clear_prompt = source[
+            source.index("async def handle_clear_queue("):
+            source.index("async def handle_clear_queue_confirm(")
+        ]
+        clear_confirm = source[
+            source.index("async def handle_clear_queue_confirm("):
+            source.index("async def handle_cleanup_temp(")
+        ]
+        delete_prompt = source[
+            source.index("async def handle_remove_chat("):
+            source.index("async def handle_remove_chat_confirm(")
+        ]
+        delete_confirm = source[
+            source.index("async def handle_remove_chat_confirm("):
+            source.index("async def handle_reset_errors(")
+        ]
+        self.assertIn("clear_queue_confirm", clear_prompt)
+        self.assertNotIn("service.clear_queue()", clear_prompt)
+        self.assertIn("service.clear_queue()", clear_confirm)
+        self.assertIn("remove_chat_confirm:{chat_id}", delete_prompt)
+        self.assertNotIn("service.delete_chat(chat_id)", delete_prompt)
+        self.assertIn("service.delete_chat(chat_id)", delete_confirm)
+        self.assertIn('"clear_queue_confirm":', source)
+        self.assertIn('"remove_chat_confirm":', source)
+
     def test_validation_workflow_avoids_duplicate_push_and_pr_runs(self):
         workflow = (ROOT / ".github/workflows/python-validation.yml").read_text(encoding="utf-8")
         lines = workflow.splitlines()
