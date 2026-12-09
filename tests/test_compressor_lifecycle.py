@@ -66,6 +66,35 @@ class CompressionToggleTests(unittest.IsolatedAsyncioTestCase):
 
 
 class FFmpegRunnerLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stderr_diagnostics_keep_only_bounded_tail(self):
+        runner = FFmpegRunner()
+        stderr = asyncio.StreamReader()
+        for number in range(250):
+            stderr.feed_data(f"line-{number}\\n".encode())
+        stderr.feed_eof()
+        process = SimpleNamespace(
+            pid=12345,
+            stderr=stderr,
+            returncode=0,
+            wait=AsyncMock(return_value=0),
+            communicate=AsyncMock(return_value=(b"", None)),
+        )
+
+        with patch(
+            "compressor.asyncio.create_subprocess_exec",
+            new=AsyncMock(return_value=process),
+        ):
+            returncode, diagnostic, stdout = await runner.run(
+                ["ffmpeg"], "video.mp4", 10.0
+            )
+
+        lines = diagnostic.splitlines()
+        self.assertEqual(returncode, 0)
+        self.assertEqual(stdout, "")
+        self.assertEqual(len(lines), 200)
+        self.assertEqual(lines[0], "line-50")
+        self.assertEqual(lines[-1], "line-249")
+
     async def test_process_created_after_shutdown_is_killed_and_rejected(self):
         runner = FFmpegRunner()
         runner.request_shutdown()

@@ -36,6 +36,18 @@ class DatabaseBackupTests(unittest.TestCase):
             keep_count=3,
         )
 
+    def test_source_connection_closes_if_destination_open_fails(self):
+        source = Mock()
+        with (
+            patch.object(
+                db_backup.sqlite3, "connect",
+                side_effect=[source, sqlite3.OperationalError("cannot open destination")],
+            ),
+            self.assertRaisesRegex(sqlite3.OperationalError, "cannot open destination"),
+        ):
+            db_backup._make_snapshot(self.database, self.root / "snapshot.sqlite3")
+        source.close.assert_called_once_with()
+
     def test_backup_api_captures_committed_wal_data_and_reuses_same_hash(self):
         with (
             patch.object(db_backup, "_upload_snapshot", new=AsyncMock()) as upload,

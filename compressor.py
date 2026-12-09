@@ -17,6 +17,7 @@ import json
 import re
 import multiprocessing
 import signal
+from collections import deque
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, List, Callable, Set
@@ -257,7 +258,8 @@ class FFmpegRunner:
         logger.debug(f"🎬 Запущен ffmpeg PID={process.pid} для {os.path.basename(file_path)}")
         
         safe_duration: float = max(total_duration, 0.1)
-        stderr_lines: List[str] = []
+        # Keep diagnostics bounded even when ffmpeg emits progress for hours.
+        stderr_lines: deque[str] = deque(maxlen=200)
         start_time: float = time.time()
         last_progress: float = 0.0
         

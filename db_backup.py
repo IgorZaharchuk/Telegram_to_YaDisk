@@ -35,7 +35,11 @@ def _make_snapshot(db_path: Path, target: Path) -> None:
 
     source_uri = db_path.resolve().as_uri() + "?mode=ro"
     source = sqlite3.connect(source_uri, uri=True, timeout=30)
-    destination = sqlite3.connect(str(target), timeout=30)
+    try:
+        destination = sqlite3.connect(str(target), timeout=30)
+    except BaseException:
+        source.close()
+        raise
     try:
         source.execute("PRAGMA busy_timeout=30000")
         destination.execute("PRAGMA busy_timeout=30000")
@@ -58,8 +62,10 @@ def _make_snapshot(db_path: Path, target: Path) -> None:
                 "Snapshot is missing required tables: " + ", ".join(sorted(missing))
             )
     finally:
-        destination.close()
-        source.close()
+        try:
+            destination.close()
+        finally:
+            source.close()
 
 
 async def _upload_snapshot(
