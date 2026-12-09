@@ -21,6 +21,7 @@ from helpers import (
     get_owned_main_identity,
     release_instance_lock,
     signal_owned_main,
+    get_telegram_session_dir,
 )
 
 
