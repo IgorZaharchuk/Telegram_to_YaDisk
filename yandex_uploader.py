@@ -177,29 +177,6 @@ def calculate_file_hash(file_path: str) -> str:
         return ""
 
 
-def retry(max_attempts: int = 3, base_delay: float = 1.0) -> Callable:
-    """Декоратор для повторных попыток с экспоненциальной задержкой."""
-    def decorator(func: Callable) -> Callable:
-        async def wrapper(*args: Any, **kwargs: Any) -> Any:
-            last_error: Optional[Exception] = None
-            for attempt in range(max_attempts):
-                try:
-                    return await func(*args, **kwargs)
-                except (yadisk.exceptions.InsufficientStorageError,
-                        yadisk.exceptions.UnauthorizedError) as e:
-                    raise
-                except Exception as e:
-                    last_error = e
-                    if attempt < max_attempts - 1:
-                        delay: float = base_delay * (2 ** attempt)
-                        err_msg = str(e) if str(e) else type(e).__name__
-                        logger.warning(f"⚠️ Попытка {attempt + 1}/{max_attempts} не удалась: {err_msg}, повтор через {delay:.1f}с")
-                        await asyncio.sleep(delay)
-            raise last_error
-        return wrapper
-    return decorator
-
-
 class YandexUploader:
     """АВТОНОМНЫЙ загрузчик на Яндекс.Диск."""
     
@@ -303,26 +280,26 @@ class YandexUploader:
         return info.total_space - info.used_space, info.total_space
     
     async def check_space(self, required_bytes: int = 0) -> Tuple[bool, int, int]:
-        """Проверяет, достаточно ли места на Диске."""
-        try:
-            free: int
-            total: int
-            free, total = await self._get_space()
-            min_free: int = self.min_free_space_mb * 1024 * 1024
-            
-            if free < min_free:
-                logger.error(f"❌ Критически мало места: {free/1024/1024:.1f}MB < {self.min_free_space_mb}MB")
-                return False, free, total
-            
-            if required_bytes > 0 and free < required_bytes + min_free:
-                logger.error(f"❌ Не хватит места: нужно {required_bytes/1024/1024:.1f}MB, свободно {free/1024/1024:.1f}MB")
-                return False, free, total
-            
-            logger.debug(f"💾 Свободно: {free/1024/1024:.1f}MB, всего: {total/1024/1024:.1f}MB")
-            return True, free, total
-        except Exception as e:
-            logger.error(f"❌ Ошибка при проверке места: {e}")
-            return False, 0, 0
+        """Проверяет, достаточно ли места на Диске.
+
+        API/network failures are propagated so the queue can retry them. Only
+        a successful API response can establish that storage is insufficient.
+        """
+        free: int
+        total: int
+        free, total = await self._get_space()
+        min_free: int = self.min_free_space_mb * 1024 * 1024
+
+        if free < min_free:
+            logger.error(f"❌ Критически мало места: {free/1024/1024:.1f}MB < {self.min_free_space_mb}MB")
+            return False, free, total
+
+        if required_bytes > 0 and free < required_bytes + min_free:
+            logger.error(f"❌ Не хватит места: нужно {required_bytes/1024/1024:.1f}MB, свободно {free/1024/1024:.1f}MB")
+            return False, free, total
+
+        logger.debug(f"💾 Свободно: {free/1024/1024:.1f}MB, всего: {total/1024/1024:.1f}MB")
+        return True, free, total
     
     async def file_exists(self, remote_dir: str, filename: str) -> Tuple[bool, int, Optional[str]]:
         """Проверяет существование файла на Диске."""
@@ -365,13 +342,12 @@ class YandexUploader:
             return True
         except Exception as e:
             logger.error(f"❌ Ошибка при создании папок: {e}")
-            return False
-    
-    @retry(max_attempts=3, base_delay=1.0)
+            raise
+
     async def _do_upload(self, local_path: str, remote_path: str,
                          progress_callback: Optional[Callable[[int, int], None]] = None,
                          overwrite: bool = False) -> None:
-        """Выполняет загрузку файла с повторными попытками."""
+        """Выполняет одну попытку загрузки; повторы планирует очередь."""
         file_size: int = os.path.getsize(local_path)
         async with self.semaphore:
             await self.rate_limiter.acquire()

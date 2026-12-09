@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from yandex_uploader import PathSanitizer, ProgressReader, YandexUploader
-from queue_system import FileProcessor
+from queue_system import FileProcessor, QueueItem
 from database import build_local_path, build_compressed_path
 
 
@@ -367,6 +367,56 @@ class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
 
         uploader._do_upload.assert_not_awaited()
 
+
+    async def test_check_space_propagates_transient_api_errors(self):
+        uploader = YandexUploader.__new__(YandexUploader)
+        uploader._get_space = AsyncMock(
+            side_effect=RuntimeError("temporary network failure")
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "temporary network failure"):
+            await uploader.check_space()
+
+    async def test_ensure_path_propagates_transient_api_errors(self):
+        class FakeClient:
+            async def exists(self, path):
+                raise RuntimeError("temporary directory API failure")
+
+        uploader = YandexUploader.__new__(YandexUploader)
+        uploader.client = FakeClient()
+        uploader._folder_cache = set()
+        uploader.rate_limiter = SimpleNamespace(acquire=AsyncMock())
+
+        with self.assertRaisesRegex(RuntimeError, "temporary directory API failure"):
+            await uploader.ensure_path("/backup/chat")
+
+    async def test_upload_attempts_remote_transfer_only_once(self):
+        uploader = YandexUploader.__new__(YandexUploader)
+        uploader.semaphore = asyncio.Semaphore(1)
+        uploader.rate_limiter = SimpleNamespace(acquire=AsyncMock())
+        uploader.upload_timeout = 60
+        uploader.client = SimpleNamespace(
+            upload=AsyncMock(side_effect=RuntimeError("temporary upload failure"))
+        )
+
+        with tempfile.NamedTemporaryFile() as local_file:
+            local_file.write(b"content")
+            local_file.flush()
+
+            with self.assertRaisesRegex(RuntimeError, "temporary upload failure"):
+                await uploader._do_upload(local_file.name, "/backup/archive.zip")
+
+        uploader.client.upload.assert_awaited_once()
+
+    async def test_insufficient_disk_space_is_not_retryable(self):
+        item = QueueItem(
+            chat_id=1, message_id=2, filename="archive.zip",
+            remote_dir="/backup"
+        )
+
+        self.assertFalse(
+            item.is_retryable_error("Недостаточно места на Яндекс.Диске")
+        )
 
     async def test_concurrent_directory_creation_is_treated_as_success(self):
         class FakeClient:
