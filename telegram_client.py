@@ -24,6 +24,7 @@ from database import (
     fmt_size, build_local_path, calculate_md5
 )
 from yandex_uploader import PathSanitizer
+from helpers import get_telegram_session_dir
 
 logger = logging.getLogger(__name__)
 
