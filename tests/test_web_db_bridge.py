@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-import web.db_bridge as db_bridge
+import helpers as db_bridge
 
 
 class FakeDatabaseManager:

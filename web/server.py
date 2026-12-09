@@ -20,7 +20,7 @@ from database import (
     fmt_size,
     DatabaseManager,
 )
-from web.db_bridge import call_application, call_db
+from helpers import call_application, call_db
 __version__ = "0.20.0"
 """
 Веб-интерфейс Telegram Backup — ПОЛНЫЙ ФУНКЦИОНАЛ
