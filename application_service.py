@@ -263,8 +263,19 @@ class ApplicationService:
         return await self._run_while_stopped(self.database.reset_all_stats)
 
     async def clear_errors(self) -> OperationResult:
-        value = await self.database.clear_errors()
-        return OperationResult(True, "ok", value)
+        return await self._run_while_stopped(self.database.clear_errors)
+
+    async def reset_chat_errors(self, chat_id: int) -> OperationResult:
+        return await self._run_while_stopped(
+            lambda: self.database.reset_chat_errors(int(chat_id))
+        )
+
+    async def reset_topic_errors(
+        self, chat_id: int, topic_id: int
+    ) -> OperationResult:
+        return await self._run_while_stopped(
+            lambda: self.database.reset_topic_errors(int(chat_id), int(topic_id))
+        )
 
     async def cleanup_temporary_files(self) -> OperationResult:
         async def cleanup() -> int:
