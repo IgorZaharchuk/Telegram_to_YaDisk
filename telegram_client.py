@@ -487,6 +487,10 @@ class TelegramDownloader:
             client = Client(**client_kwargs)
             self.client = client
             await client.start()
+            if session_dir is not None:
+                session_path = session_dir / f"{self.session_file}.session"
+                if session_path.is_file():
+                    os.chmod(session_path, 0o600)
             self._me = client.me
             await self._get_dialogs()
             logger.info(f"✅ Подключено к Telegram как {self._me.first_name}")
