@@ -98,6 +98,17 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["summary"]["uploaded"], 1)
         self.assertEqual(status["summary"]["downloaded"], 2)
         self.assertEqual(status["chat_names"]["123"], "Test chat")
+        await self.connection.executemany(
+            "INSERT INTO chat_stats (chat_id, uploaded) VALUES (?, ?)",
+            [(124, 1), (125, 1)],
+        )
+        await self.connection.commit()
+        with patch("database._is_main_process_alive", return_value=False):
+            status = await self.manager.generate_status_snapshot()
+        self.assertEqual(
+            [item["chat_id"] for item in status["web"]["chat_stats_all"][:3]],
+            [125, 124, 123],
+        )
         self.assertEqual(status["topics_status"]["123"][0]["uploaded"], 1)
         self.assertEqual(status["web"]["file_counts"]["total"], 2)
         self.assertEqual(status["web"]["file_err_count"], 1)
