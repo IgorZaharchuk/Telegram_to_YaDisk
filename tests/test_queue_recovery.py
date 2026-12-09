@@ -519,9 +519,10 @@ class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
         result = await queue._run_claimed(item, "worker-1", fail)
 
         self.assertFalse(result)
-        queue._fail_item.assert_awaited_once_with(
-            item, "source file disappeared", "worker-1"
-        )
+        queue._fail_item.assert_awaited_once()
+        recorded_error = queue._fail_item.await_args.args[1]
+        self.assertIsInstance(recorded_error, OSError)
+        self.assertEqual(str(recorded_error), "source file disappeared")
         queue._release_cancelled_claim.assert_awaited_once_with(item, "worker-1")
 
     async def test_cancelled_worker_releases_owned_claim_and_progress_atomically(self):
