@@ -36,6 +36,8 @@ class OperationResult:
 class ApplicationService:
     """Coordinates operations shared by the bot and web interface."""
 
+    TELEGRAM_RESOLVE_TIMEOUT_SECONDS = 35.0
+
     def __init__(
         self,
         database: Any,
