@@ -534,7 +534,7 @@ class DatabaseManager:
                    LEFT JOIN active_progress ap ON qi.key = ap.key
                    LEFT JOIN chat_names cn ON qi.chat_id = cn.chat_id
                    LEFT JOIN topics t ON qi.chat_id = t.chat_id AND qi.topic_id = t.topic_id
-                   ORDER BY qi.created_at DESC LIMIT ? OFFSET ?""",
+                   ORDER BY qi.created_at DESC, qi.key DESC LIMIT ? OFFSET ?""",
                 (per_page, offset)
             )
             items = [dict(item) for item in await cursor.fetchall()]
@@ -555,7 +555,7 @@ class DatabaseManager:
             cursor = await db.execute("SELECT COUNT(*) FROM history")
             total = (await cursor.fetchone())[0]
             cursor = await db.execute(
-                "SELECT * FROM history ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+                "SELECT * FROM history ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?",
                 (per_page * 3, offset)
             )
             return {'total': total, 'items': [dict(item) for item in await cursor.fetchall()]}
@@ -690,7 +690,7 @@ class DatabaseManager:
             )
             total = (await cursor.fetchone())[0]
             cursor = await db.execute(
-                f"SELECT * FROM files WHERE {where} ORDER BY {sort_column} {order} LIMIT ? OFFSET ?",
+                f"SELECT * FROM files WHERE {where} ORDER BY {sort_column} {order}, message_id {order} LIMIT ? OFFSET ?",
                 (*params, per_page, (page - 1) * per_page)
             )
             files = [dict(item) for item in await cursor.fetchall()]
@@ -1802,9 +1802,9 @@ class DatabaseManager:
     async def get_queue_items(self, status: Optional[str] = None, limit: Optional[int] = None) -> List[dict]:
         """Возвращает список элементов очереди."""
         if status:
-            sql, params = "SELECT * FROM queue_items WHERE status = ? ORDER BY created_at", (status,)
+            sql, params = "SELECT * FROM queue_items WHERE status = ? ORDER BY created_at, key", (status,)
         else:
-            sql, params = "SELECT * FROM queue_items WHERE status NOT IN (?, ?) ORDER BY created_at", (STATUS_COMPLETED, STATUS_FAILED)
+            sql, params = "SELECT * FROM queue_items WHERE status NOT IN (?, ?) ORDER BY created_at, key", (STATUS_COMPLETED, STATUS_FAILED)
         if limit:
             sql += " LIMIT ?"
             params += (limit,)
