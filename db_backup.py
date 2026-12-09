@@ -158,6 +158,23 @@ def _prune_local(backup_dir: Path, keep_count: int) -> None:
         path.unlink()
 
 
+def cleanup_stale_temporary_backups(backup_dir: str | os.PathLike[str]) -> int:
+    """Remove abandoned snapshot temp files while the caller holds the backup lock."""
+    directory = Path(backup_dir)
+    if not directory.is_dir():
+        return 0
+
+    removed = 0
+    for path in directory.glob(".db_backup_*.tmp"):
+        try:
+            if path.is_file() and not path.is_symlink():
+                path.unlink()
+                removed += 1
+        except OSError:
+            logger.warning("Не удалось удалить временный файл резервной копии: %s", path, exc_info=True)
+    return removed
+
+
 def local_backup_count(backup_dir: Path) -> int:
     """Return the number of retained, valid local database snapshots."""
     if not backup_dir.is_dir():
