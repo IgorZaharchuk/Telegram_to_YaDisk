@@ -147,7 +147,14 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
             client.is_connected = True
             client.start = AsyncMock()
             client.stop = AsyncMock()
-            client.get_chat = AsyncMock(return_value=SimpleNamespace(id=-1001234567890))
+            caller_loop = asyncio.get_running_loop()
+            client_loops = []
+
+            async def get_chat(identifier):
+                client_loops.append(asyncio.get_running_loop())
+                return SimpleNamespace(id=-1001234567890)
+
+            client.get_chat = AsyncMock(side_effect=get_chat)
             client.get_chat_member = AsyncMock(return_value=SimpleNamespace(
                 status=ChatMemberStatus.MEMBER, is_member=True
             ))
@@ -165,6 +172,8 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result, OperationResult(True, "ok", -1001234567890))
             client_factory.assert_called_once()
             client.get_chat.assert_awaited_once_with("Public_Channel")
+            self.assertEqual(len(client_loops), 1)
+            self.assertIsNot(client_loops[0], caller_loop)
             client.get_chat_member.assert_awaited_once_with(-1001234567890, "me")
             database.add_chat_id.assert_awaited_once_with(-1001234567890)
             client.stop.assert_awaited_once()
