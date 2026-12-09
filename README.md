@@ -254,7 +254,7 @@ Telegram_to_YaDisk/
 # Безопасная установка зависимостей (не меняет Nginx/SSL):
 chmod +x util/setup_web.sh && ./util/setup_web.sh
 # Запуск панели:
-venv/bin/gunicorn -w 1 -b 127.0.0.1:5000 web.server:app --timeout 30
+venv/bin/gunicorn -w 1 -b 127.0.0.1:5000 web.server:app --timeout 60
 ```
 
 Nginx
