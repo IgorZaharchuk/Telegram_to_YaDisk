@@ -151,6 +151,99 @@ class DatabaseBackupTests(unittest.TestCase):
         self.assertTrue(unrelated.exists())
         self.assertTrue(valid.exists())
 
+
+    def test_local_pruning_keeps_newest_valid_snapshots_only(self):
+        self.backup_dir.mkdir()
+        names = [
+            "db_20261207T100000Z_" + "a" * 64 + ".sqlite3",
+            "db_20261207T110000Z_" + "b" * 64 + ".sqlite3",
+            "db_20261207T120000Z_" + "c" * 64 + ".sqlite3",
+        ]
+        for name in names:
+            (self.backup_dir / name).write_bytes(b"snapshot")
+        unrelated = self.backup_dir / "db_invalid.sqlite3"
+        unrelated.write_bytes(b"keep")
+
+        db_backup._prune_local(self.backup_dir, 2)
+
+        self.assertFalse((self.backup_dir / names[0]).exists())
+        self.assertTrue((self.backup_dir / names[1]).exists())
+        self.assertTrue((self.backup_dir / names[2]).exists())
+        self.assertTrue(unrelated.exists())
+
+    def test_local_pruning_unlinks_matching_symlink_without_touching_target(self):
+        self.backup_dir.mkdir()
+        target = self.root / "outside.sqlite3"
+        target.write_bytes(b"outside")
+        link = self.backup_dir / (
+            "db_20261207T100000Z_" + "a" * 64 + ".sqlite3"
+        )
+        link.symlink_to(target)
+
+        db_backup._prune_local(self.backup_dir, 1)
+
+        self.assertFalse(link.exists())
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(target.read_bytes(), b"outside")
+
+    def test_remote_pruning_deletes_only_oldest_matching_backups(self):
+        names = [
+            "db_20261207T100000Z_" + "a" * 64 + ".sqlite3",
+            "db_20261207T110000Z_" + "b" * 64 + ".sqlite3",
+            "db_20261207T120000Z_" + "c" * 64 + ".sqlite3",
+        ]
+        items = [
+            {"type": "file", "name": name, "path": f"/backups/{name}"}
+            for name in names
+        ]
+        items.extend([
+            {"type": "file", "name": "notes.txt", "path": "/backups/notes.txt"},
+            {"type": "dir", "name": names[0], "path": f"/backups/folder-{names[0]}"},
+        ])
+        listing = Mock(status_code=200)
+        listing.json.return_value = {"_embedded": {"items": items}}
+        deleted = []
+        deletion = Mock(status_code=202)
+
+        with (
+            patch.object(db_backup.requests, "get", return_value=listing) as get,
+            patch.object(
+                db_backup.requests, "delete",
+                side_effect=lambda *args, **kwargs: deleted.append(kwargs["params"]["path"]) or deletion,
+            ),
+        ):
+            db_backup._prune_remote("token", "/backups", 2)
+
+        get.assert_called_once()
+        self.assertEqual(deleted, [f"/backups/{names[0]}"])
+
+    def test_remote_pruning_stops_after_delete_failure(self):
+        names = [
+            "db_20261207T100000Z_" + "a" * 64 + ".sqlite3",
+            "db_20261207T110000Z_" + "b" * 64 + ".sqlite3",
+            "db_20261207T120000Z_" + "c" * 64 + ".sqlite3",
+        ]
+        listing = Mock(status_code=200)
+        listing.json.return_value = {
+            "_embedded": {
+                "items": [
+                    {"type": "file", "name": name, "path": f"/backups/{name}"}
+                    for name in names
+                ]
+            }
+        }
+        failed_delete = Mock(status_code=500)
+        failed_delete.raise_for_status.side_effect = requests.HTTPError("delete failed")
+
+        with (
+            patch.object(db_backup.requests, "get", return_value=listing),
+            patch.object(db_backup.requests, "delete", return_value=failed_delete) as delete,
+            self.assertRaises(requests.HTTPError),
+        ):
+            db_backup._prune_remote("token", "/backups", 1)
+
+        delete.assert_called_once()
+
     def test_invalid_retention_is_rejected(self):
         with self.assertRaises(ValueError):
             db_backup.create_database_backup(
