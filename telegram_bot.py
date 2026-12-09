@@ -2486,8 +2486,7 @@ async def schedule_manager(app: Application) -> None:
                 _manual_stop_suppressed = False
                 await asyncio.sleep(check_interval)
                 continue
-            # should_run_now() defines an empty window list as always-on.
-            # Do not short-circuit here; keep scheduler behavior consistent with the DB policy.
+            # Keep schedule decisions centralized in the database policy.
             should_run: bool = await db.should_run_now()
             
             if should_run:

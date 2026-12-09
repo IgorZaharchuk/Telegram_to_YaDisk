@@ -7,6 +7,7 @@ import tempfile
 from unittest.mock import AsyncMock, patch
 from pathlib import Path
 
+from database import DatabaseManager
 from yandex_uploader import PathSanitizer
 from web import server
 from util.check_project import MIN_PYTHON_VERSION, is_env_configured, is_bot_configured, get_local_session_path
@@ -70,7 +71,13 @@ class HardeningContractTests(unittest.TestCase):
             source,
         )
 
-    def test_scheduler_uses_database_always_on_policy_for_empty_windows(self):
+    def test_empty_schedule_windows_disable_automatic_backup(self):
+        db = DatabaseManager()
+        with patch.object(db, "is_auto_enabled", new=AsyncMock(return_value=True)):
+            with patch.object(db, "get_windows", new=AsyncMock(return_value=[])):
+                self.assertFalse(asyncio.run(db.should_run_now()))
+
+    def test_scheduler_uses_database_policy_for_empty_windows(self):
         source = (ROOT / "telegram_bot.py").read_text(encoding="utf-8")
         start = source.index("async def schedule_manager(")
         end = source.index("\n\nasync def start(", start)

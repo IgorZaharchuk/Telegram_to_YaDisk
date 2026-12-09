@@ -2746,7 +2746,7 @@ class DatabaseManager:
             return False
         windows: List[dict] = await self.get_windows()
         if not windows:
-            return True
+            return False
         now: time.struct_time = time.localtime()
         current: int = now.tm_hour * 60 + now.tm_min
         for window in windows:
