@@ -963,7 +963,7 @@ class FileProcessor:
                 await self.db.record_file_error(
                     chat_id=item.chat_id, message_id=item.message_id,
                     filename=item.filename, stage='compress',
-                    error=f"Сжатие не удалось: {result.error_text[:200]}",
+                    error=f"Сжатие не удалось: {result.error[:200]}",
                     topic_id=item.topic_id, chat_name=chat_name, topic_name=topic_name
                 )
                 item.compressed_path = item.local_path
