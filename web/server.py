@@ -871,13 +871,13 @@ def refresh_all_cache():
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select', methods=['POST'])
 def select_topic(chat_id, topic_id):
-    call_db("select_topic", int(chat_id), topic_id)
+    call_db("select_topic", _parse_chat_id(chat_id), topic_id)
     return redirect(url_for('backup.chat_detail', chat_id=chat_id))
 
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/deselect', methods=['POST'])
 def deselect_topic(chat_id, topic_id):
-    call_db("deselect_topic", int(chat_id), topic_id)
+    call_db("deselect_topic", _parse_chat_id(chat_id), topic_id)
     return redirect(url_for('backup.chat_detail', chat_id=chat_id))
 
 
@@ -891,14 +891,14 @@ def toggle_file(chat_id, message_id):
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/deselect_all', methods=['POST'])
 def deselect_all_files(chat_id, topic_id):
-    call_db("deselect_all_files", int(chat_id), topic_id)
-    return _redirect_topic_files(int(chat_id), topic_id)
+    call_db("deselect_all_files", _parse_chat_id(chat_id), topic_id)
+    return _redirect_topic_files(_parse_chat_id(chat_id), topic_id)
 
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select_new', methods=['POST'])
 def select_new_files(chat_id, topic_id):
-    call_db("select_new_files", int(chat_id), topic_id)
-    return _redirect_topic_files(int(chat_id), topic_id)
+    call_db("select_new_files", _parse_chat_id(chat_id), topic_id)
+    return _redirect_topic_files(_parse_chat_id(chat_id), topic_id)
 
 
 def _select_topic_files(chat_id, topic_id, include_uploaded):
@@ -933,8 +933,8 @@ def select_unuploaded_files(chat_id, topic_id):
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/reset_errors', methods=['POST'])
 def reset_topic_errors(chat_id, topic_id):
-    call_db("reset_topic_errors", int(chat_id), topic_id)
-    return _redirect_topic_files(int(chat_id), topic_id)
+    call_db("reset_topic_errors", _parse_chat_id(chat_id), topic_id)
+    return _redirect_topic_files(_parse_chat_id(chat_id), topic_id)
 
 
 @backup_bp.route('/settings/add_window', methods=['POST'])
