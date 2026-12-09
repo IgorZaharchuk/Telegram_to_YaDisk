@@ -123,6 +123,38 @@ class DatabaseBackupTests(unittest.TestCase):
         prune_remote.assert_not_called()
         prune_local.assert_not_called()
 
+    def test_reused_snapshot_is_renamed_newest_before_local_pruning(self):
+        with (
+            patch.object(db_backup, "_upload_snapshot", new=AsyncMock()),
+            patch.object(db_backup, "_prune_remote"),
+            patch.object(db_backup, "_prune_local"),
+        ):
+            first = self._create()
+
+        old_snapshot = Path(first["local_path"])
+        old_name = "db_20000101T000000Z_" + first["sha256"] + ".sqlite3"
+        old_path = self.backup_dir / old_name
+        old_snapshot.rename(old_path)
+
+        for stamp, letter in (
+            ("20261208T100000Z", "a"),
+            ("20261208T110000Z", "b"),
+            ("20261208T120000Z", "c"),
+        ):
+            (self.backup_dir / f"db_{stamp}_{letter * 64}.sqlite3").write_bytes(b"older")
+
+        with (
+            patch.object(db_backup, "_upload_snapshot", new=AsyncMock()),
+            patch.object(db_backup, "_prune_remote"),
+        ):
+            second = self._create()
+
+        self.assertFalse(second["created"])
+        self.assertNotEqual(second["local_path"], str(old_path))
+        self.assertTrue(Path(second["local_path"]).is_file())
+        self.assertEqual(second["sha256"], first["sha256"])
+        self.assertEqual(db_backup.local_backup_count(self.backup_dir), 3)
+
     def test_local_backup_count_includes_only_valid_snapshots(self):
         self.backup_dir.mkdir()
         valid_name = "db_20261207T120000Z_" + "a" * 64 + ".sqlite3"
@@ -179,6 +211,10 @@ class DatabaseBackupTests(unittest.TestCase):
             "db_20261207T100000Z_" + "a" * 64 + ".sqlite3"
         )
         link.symlink_to(target)
+        newer = self.backup_dir / (
+            "db_20261207T110000Z_" + "b" * 64 + ".sqlite3"
+        )
+        newer.write_bytes(b"newer")
 
         db_backup._prune_local(self.backup_dir, 1)
 
