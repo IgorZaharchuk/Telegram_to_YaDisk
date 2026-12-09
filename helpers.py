@@ -5,6 +5,8 @@ safe .env updates live here to avoid scattering small production modules.
 """
 from __future__ import annotations
 
+__version__ = "0.21.0"
+
 import asyncio
 import errno
 import fcntl

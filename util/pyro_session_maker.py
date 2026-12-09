@@ -5,6 +5,8 @@
 Поддерживает: обычный вход, 2FA, повторная отправка кода
 """
 
+__version__ = "0.21.0"
+
 import asyncio
 import getpass
 import sys

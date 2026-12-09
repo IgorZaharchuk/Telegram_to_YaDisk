@@ -1,6 +1,8 @@
 """Manual, verified SQLite database snapshots for the web panel."""
 from __future__ import annotations
 
+__version__ = "0.21.0"
+
 import asyncio
 import hashlib
 import logging
