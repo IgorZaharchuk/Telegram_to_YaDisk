@@ -12,6 +12,7 @@ import time
 import uuid
 import re
 import logging
+import math
 from dataclasses import dataclass
 from typing import Optional, Dict, List, Tuple, Set, Callable, Any, Union
 from pathlib import Path
@@ -64,6 +65,10 @@ class RateLimiter:
     
     def __init__(self, max_calls: int, period: float) -> None:
         """Инициализирует ограничитель."""
+        if type(max_calls) is not int or max_calls <= 0:
+            raise ValueError("max_calls must be a positive integer")
+        if type(period) not in (int, float) or not math.isfinite(period) or period <= 0:
+            raise ValueError("period must be a finite positive number")
         if HAS_AIO_LIMITER:
             self._limiter: Optional[AsyncLimiter] = AsyncLimiter(max_calls, period)
         else:
