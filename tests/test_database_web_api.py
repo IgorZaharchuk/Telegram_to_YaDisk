@@ -193,7 +193,7 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         files_second = await self.manager.get_topic_files_page(123, 0, sort_by="name", page=2, per_page=1)
         self.assertEqual(
             [item["message_id"] for item in files_first["files"] + files_second["files"]],
-            [10, 20],
+            [20, 10],
         )
 
 
