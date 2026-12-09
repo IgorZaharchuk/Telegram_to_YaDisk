@@ -35,6 +35,11 @@ class HardeningContractTests(unittest.TestCase):
     def test_project_python_minimum_is_consistent(self):
         self.assertEqual(MIN_PYTHON_VERSION, (3, 14))
 
+    def test_readme_documents_sqlite_returning_minimum(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("SQLite 3.35+", readme)
+        self.assertIn("RETURNING", readme)
+
     def test_scheduler_uses_database_always_on_policy_for_empty_windows(self):
         source = (ROOT / "telegram_bot.py").read_text(encoding="utf-8")
         start = source.index("async def schedule_manager(")
