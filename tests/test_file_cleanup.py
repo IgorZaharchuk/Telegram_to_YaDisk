@@ -55,6 +55,18 @@ class CleanupTests(unittest.TestCase):
             self.assertEqual(cleanup_temp_files(root, set()), 0)
             self.assertTrue(outside_file.exists())
 
+    def test_rejects_project_directory_and_its_parents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / "project"
+            base.mkdir()
+            protected = base / "important.compressed.mp4"
+            protected.write_bytes(b"keep")
+            with self.assertRaises(ValueError):
+                cleanup_temp_files(base, set(), base_dir=base)
+            with self.assertRaises(ValueError):
+                cleanup_temp_files(base.parent, set(), base_dir=base)
+            self.assertTrue(protected.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
