@@ -20,7 +20,7 @@ import secrets
 from html import escape as html_escape
 from pathlib import Path
 from typing import Optional, Dict, List, Tuple, Any, Set, Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from dataclasses import dataclass, field
 
 from telegram import (
@@ -43,13 +43,14 @@ from telegram.ext import (
 from aiolimiter import AsyncLimiter
 from dotenv import load_dotenv
 
-from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, is_main_running, release_instance_lock, signal_owned_main
-from application_service import ApplicationService
-from telegram_notifications import (
+from helpers import (
+    acquire_instance_lock, find_owned_script_process, get_owned_main_identity,
+    is_main_running, release_instance_lock, signal_owned_main, read_log_page,
     REPORT_CHAT_STATE_KEY,
     parse_report_chat_input,
     parse_report_chat_setup_token,
 )
+from application_service import ApplicationService
 
 PROJECT_DIR = Path(__file__).resolve().parent
 MAIN_SCRIPT = PROJECT_DIR / "main.py"
@@ -1119,7 +1120,13 @@ async def watch_menu(uid: int, bot: Any, menu_name: str, format_func: Callable, 
                         finally:
                             await _bot_state.set_editing(uid, False)
             except RetryAfter as e:
-                wait = min(e.retry_after + 5, 120)
+                raw_wait = e.retry_after
+                retry_seconds = (
+                    raw_wait.total_seconds()
+                    if isinstance(raw_wait, timedelta)
+                    else float(raw_wait)
+                )
+                wait = min(retry_seconds + 5, 120)
                 logger.warning(f"🌊 Watcher flood: ждём {wait}с")
                 await asyncio.sleep(wait)
                 errors = 0
@@ -1350,29 +1357,25 @@ class MenuRenderer:
         """Рендерит меню логов."""
         log_file: Path = Path("logs/backup.log")
         try:
-            if not log_file.exists():
-                raise Exception("Файл не найден")
-            with open(log_file, 'r', encoding='utf-8', errors='ignore') as f:
-                all_lines: List[str] = f.readlines()
-            total: int = len(all_lines)
-            if total == 0:
-                raise Exception("Файл пуст")
-            total_pages: int = (total + C.LOG_LINES_PER_PAGE - 1) // C.LOG_LINES_PER_PAGE
+            all_lines, total_pages = read_log_page(
+                log_file, page, C.LOG_LINES_PER_PAGE
+            )
+            if not all_lines:
+                raise FileNotFoundError("Файл пуст или не найден")
             page = max(1, min(page, total_pages))
-            page_idx: int = total_pages - page
-            start: int = page_idx * C.LOG_LINES_PER_PAGE
-            end: int = min(start + C.LOG_LINES_PER_PAGE, total)
             lines: List[str] = [f"📋 ЛОГ (стр. {page}/{total_pages})\n", "```"]
-            lines.extend([line.strip()[:147] + "..." if len(line.strip()) > 150 else line.strip() 
-                         for line in all_lines[start:end]])
+            lines.extend([
+                line.strip()[:147] + "..." if len(line.strip()) > 150 else line.strip()
+                for line in all_lines
+            ])
             lines.append("```")
             text: str = "\n".join(lines)[:C.MAX_MSG_LEN]
             kb: InlineKeyboardMarkup = Keyboard.logs(page, total_pages)
-        except Exception:
+        except (OSError, ValueError):
             text = "📋 Лог пуст или файл не найден"
             kb = Keyboard.back("main")
         return text, kb
-    
+
     async def _render_settings(self, **kwargs) -> Tuple[str, InlineKeyboardMarkup]:
         """Рендерит меню настроек."""
         return "⚙️ <b>НАСТРОЙКИ</b>\nВыберите раздел:", Keyboard.settings()
@@ -1844,7 +1847,20 @@ async def handle_force_kill_confirm(uid: int, bot: Any, edit_id: Optional[int] =
     await show_main(uid, bot, edit_id)
 
 async def handle_clear_queue(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Очищает очередь через общий прикладной сервис."""
+    """Запрашивает подтверждение перед очисткой всей очереди."""
+    kb = InlineKeyboardMarkup([
+        [Keyboard._btn("✅ ДА, ОЧИСТИТЬ", "clear_queue_confirm")],
+        [Keyboard._btn("❌ НЕТ, НАЗАД", "admin")],
+    ])
+    await safe_edit_or_send(
+        bot, uid, edit_id,
+        "⚠️ Очистить всю очередь?\n\nБудут удалены все записи задач и данные об их обработке. Продолжить?",
+        kb, is_user_action=True
+    )
+
+
+async def handle_clear_queue_confirm(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
+    """Очищает очередь только после явного подтверждения."""
     service = await get_application_service()
     result = await service.clear_queue()
     if not result.ok:
@@ -1869,11 +1885,12 @@ async def handle_cleanup_temp(uid: int, bot: Any, edit_id: Optional[int] = None,
     )
 
 async def handle_errors_clear(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Очищает ошибки через общий прикладной сервис."""
+    """Очищает ошибки только при остановленном backup/scan."""
     service = await get_application_service()
     result = await service.clear_errors()
     if not result.ok:
-        await send_temp_message(bot, uid, "⚠️ Не удалось очистить ошибки: backup/scan выполняется")
+        message = "⚠️ Сначала остановите backup или текущее сканирование" if result.code == "running" else "⚠️ Процесс запускается. Очистка отменена"
+        await send_temp_message(bot, uid, message)
         return
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, "✅ Ошибки очищены")
@@ -1907,7 +1924,20 @@ async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = 
     await show_chats(uid, bot, edit_id)
 
 async def handle_remove_chat(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Удаляет чат через общий прикладной сервис."""
+    """Запрашивает подтверждение перед удалением чата и его данных."""
+    kb = InlineKeyboardMarkup([
+        [Keyboard._btn("✅ ДА, УДАЛИТЬ", f"remove_chat_confirm:{chat_id}")],
+        [Keyboard._btn("❌ НЕТ, НАЗАД", f"chat_manage:{chat_id}")],
+    ])
+    await safe_edit_or_send(
+        bot, uid, edit_id,
+        f"⚠️ Удалить чат {chat_id} полностью?\n\nИстория, очередь и статистика этого чата будут удалены. Файлы на Яндекс.Диске и в папке загрузок останутся.",
+        kb, is_user_action=True
+    )
+
+
+async def handle_remove_chat_confirm(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
+    """Удаляет чат только после явного подтверждения."""
     service = await get_application_service()
     result = await service.delete_chat(chat_id)
     if not result.ok:
@@ -1919,9 +1949,14 @@ async def handle_remove_chat(uid: int, bot: Any, chat_id: int, edit_id: Optional
     await show_chats(uid, bot, edit_id)
 
 async def handle_reset_errors(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Сбрасывает ошибки чата."""
-    db: DatabaseManager = await get_db()
-    count: int = await db.reset_chat_errors(chat_id)
+    """Сбрасывает ошибки чата только при остановленном backup/scan."""
+    service = await get_application_service()
+    result = await service.reset_chat_errors(chat_id)
+    if not result.ok:
+        message = "⚠️ Сначала остановите backup или текущее сканирование" if result.code == "running" else "⚠️ Процесс запускается. Сброс отменён"
+        await send_temp_message(bot, uid, message)
+        return
+    count = result.value
     invalidate_bot_status_cache()
     if count > 0:
         await send_temp_message(bot, uid, f"✅ Сброшено {count} ошибок")
@@ -2115,13 +2150,18 @@ async def handle_files_save(uid: int, bot: Any, chat_id: int, topic_id: str, edi
 async def handle_files_reset_errors(uid: int, bot: Any, chat_id: int, topic_id: str,
                                     type_filter: str, status_filter: str, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Сбрасывает ошибки файлов."""
-    db: DatabaseManager = await get_db()
     tid: int = int(topic_id) if topic_id != "0" else 0
     state: dict = await _bot_state.get_files_state(f"{uid}_{chat_id}_{topic_id}")
     current_page: int = state.get('page', 0)
     sort_by: str = state.get('sort_by', 'date')
     sort_order: str = state.get('sort_order', 'desc')
-    count = await db.reset_topic_errors(chat_id, tid)
+    service = await get_application_service()
+    result = await service.reset_topic_errors(chat_id, tid)
+    if not result.ok:
+        message = "⚠️ Сначала остановите backup или текущее сканирование" if result.code == "running" else "⚠️ Процесс запускается. Сброс отменён"
+        await send_temp_message(bot, uid, message)
+        return
+    count = result.value
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, f"✅ Сброшено {count} ошибок")
     await show_files(uid, bot, chat_id, topic_id, current_page, type_filter, status_filter, sort_by, sort_order, edit_id)
@@ -2406,6 +2446,7 @@ class CallbackRouter:
             "force_kill": lambda c, b, u, a, e, ctx: handle_force_kill(u, b, e, c),
             "force_kill_confirm": lambda c, b, u, a, e, ctx: handle_force_kill_confirm(u, b, e, c),
             "clear_queue": lambda c, b, u, a, e, ctx: handle_clear_queue(u, b, e, c),
+            "clear_queue_confirm": lambda c, b, u, a, e, ctx: handle_clear_queue_confirm(u, b, e, c),
             "cleanup_temp": lambda c, b, u, a, e, ctx: handle_cleanup_temp(u, b, e, c),
             "errors_clear": lambda c, b, u, a, e, ctx: handle_errors_clear(u, b, e, c),
             "refresh_all_cache": lambda c, b, u, a, e, ctx: handle_refresh_all_cache(u, b, e, c),
@@ -2416,6 +2457,7 @@ class CallbackRouter:
             "add_chat": lambda c, b, u, a, e, ctx: handle_add_chat(u, b, ctx, e, c),
             "chat_manage": lambda c, b, u, a, e, ctx: show_chat_manage(u, b, int(a[0]), e),
             "remove_chat": lambda c, b, u, a, e, ctx: handle_remove_chat(u, b, int(a[0]), e, c),
+            "remove_chat_confirm": lambda c, b, u, a, e, ctx: handle_remove_chat_confirm(u, b, int(a[0]), e, c),
             "reset_errors": lambda c, b, u, a, e, ctx: handle_reset_errors(u, b, int(a[0]), e, c),
             "refresh_cache": lambda c, b, u, a, e, ctx: handle_refresh_cache(u, b, int(a[0]), e, c),
             "remove_window_idx": lambda c, b, u, a, e, ctx: handle_remove_window_idx(u, b, int(a[0]), e, c),

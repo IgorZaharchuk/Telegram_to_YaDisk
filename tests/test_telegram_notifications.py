@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from telegram_notifications import (
+from helpers import (
     REPORT_CHAT_STATE_KEY,
     TelegramNotifier,
     parse_report_chat_input,
@@ -15,7 +15,7 @@ class TelegramNotifierTests(unittest.IsolatedAsyncioTestCase):
             "os.environ",
             {"BOT_TOKEN": "test-token", "ALLOWED_USERS": "504713649"},
             clear=False,
-        ), patch("telegram_notifications.Bot") as bot_factory:
+        ), patch("helpers.Bot") as bot_factory:
             bot = bot_factory.return_value
             bot.initialize = AsyncMock()
             bot.send_message = AsyncMock()
@@ -41,7 +41,7 @@ class TelegramNotifierTests(unittest.IsolatedAsyncioTestCase):
             "os.environ",
             {"BOT_TOKEN": "test-token", "ALLOWED_USERS": "504713649"},
             clear=False,
-        ), patch("telegram_notifications.Bot") as bot_factory:
+        ), patch("helpers.Bot") as bot_factory:
             bot = bot_factory.return_value
             bot.initialize = AsyncMock()
             bot.send_message = AsyncMock()
@@ -61,7 +61,7 @@ class TelegramNotifierTests(unittest.IsolatedAsyncioTestCase):
             "os.environ",
             {"BOT_TOKEN": "test-token"},
             clear=False,
-        ), patch("telegram_notifications.Bot") as bot_factory:
+        ), patch("helpers.Bot") as bot_factory:
             bot = bot_factory.return_value
             bot.initialize = AsyncMock()
             bot.send_message = AsyncMock(side_effect=RuntimeError("network unavailable"))

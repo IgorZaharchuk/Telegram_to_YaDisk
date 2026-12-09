@@ -356,26 +356,29 @@ class QueueRecoveryDatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.connection.close()
 
-    async def test_recovery_rolls_back_or_fails_or_discards_items_atomically(self):
+    async def test_recovery_rolls_back_inflight_items_regardless_of_retry_count(self):
         result = await self.manager.recover_stuck_queue_items(10)
-        self.assertEqual(result['stuck_count'], 1)
+        self.assertEqual(result['stuck_count'], 2)
         self.assertEqual(result['orphan_processing'], 1)
         self.assertEqual(result['orphan_progress'], 1)
         self.assertEqual(
             result['recovered'],
-            [('recover.jpg', 'pending_upload', 'pending_compress')],
+            [
+                ('recover.jpg', 'pending_upload', 'pending_compress'),
+                ('failed.jpg', 'pending_download', 'pending_check'),
+            ],
         )
         cursor = await self.connection.execute(
             "SELECT key, status FROM queue_items ORDER BY key"
         )
         self.assertEqual(
             [(row['key'], row['status']) for row in await cursor.fetchall()],
-            [('10:101', 'pending_compress'), ('10:102', 'failed')],
+            [('10:101', 'pending_compress'), ('10:102', 'pending_check')],
         )
         cursor = await self.connection.execute(
             "SELECT state FROM files WHERE chat_id=10 AND message_id=102"
         )
-        self.assertEqual((await cursor.fetchone())[0], database.STATE_ERROR)
+        self.assertEqual((await cursor.fetchone())[0], database.STATE_SELECTED)
 
     async def test_new_files_are_selected_only_inside_selected_topics(self):
         await self.connection.executescript("""
@@ -494,7 +497,7 @@ class MainProcessStatusTests(unittest.TestCase):
     def test_status_uses_configured_json_pid_record(self):
         with patch.dict("os.environ", {"TG2YA_PID_FILE": "/tmp/tg2ya-test.pid"}):
             with patch(
-                "process_control.get_owned_main_pid", return_value=12345
+                "helpers.get_owned_main_pid", return_value=12345
             ) as get_owned:
                 self.assertTrue(database._is_main_process_alive())
         args = get_owned.call_args.args
@@ -503,7 +506,7 @@ class MainProcessStatusTests(unittest.TestCase):
 
     def test_status_reports_missing_or_unowned_process(self):
         with patch(
-            "process_control.get_owned_main_pid", return_value=None
+            "helpers.get_owned_main_pid", return_value=None
         ):
             self.assertFalse(database._is_main_process_alive())
 
@@ -1274,6 +1277,28 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await connection.close()
 
+    async def test_clear_windows_updates_cache_only_after_database_save(self):
+        manager = object.__new__(DatabaseManager)
+        manager.ensure_loaded = AsyncMock()
+        manager._cache = {
+            "windows": [{"start": "09:00", "end": "10:00"}]
+        }
+        manager._save_key = AsyncMock(side_effect=RuntimeError("database unavailable"))
+
+        with self.assertRaisesRegex(RuntimeError, "database unavailable"):
+            await manager.clear_windows()
+
+        self.assertEqual(
+            manager._cache["windows"],
+            [{"start": "09:00", "end": "10:00"}],
+        )
+        manager._save_key.assert_awaited_once_with("windows", [])
+
+        manager._save_key = AsyncMock()
+        await manager.clear_windows()
+        self.assertEqual(manager._cache["windows"], [])
+        manager._save_key.assert_awaited_once_with("windows", [])
+
     async def test_concurrent_settings_mutations_do_not_overwrite_each_other(self):
         with tempfile.TemporaryDirectory() as directory:
             db_path = str(Path(directory) / "settings.db")
@@ -1470,11 +1495,38 @@ class SettingsJsonValidationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(await manager.is_auto_enabled())
 
-    async def test_download_dir_must_be_a_nonempty_string(self):
-        manager = object.__new__(DatabaseManager)
-        manager._get_setting_value = AsyncMock(return_value={"download_dir": 123})
+    async def test_download_dir_rejects_invalid_values(self):
+        invalid_values = (123, "", "   ", "../outside", ".", "/", "bad" + chr(0) + "path", "x" * 513)
+        for value in invalid_values:
+            with self.subTest(value=value):
+                manager = object.__new__(DatabaseManager)
+                manager._get_setting_value = AsyncMock(
+                    return_value={"download_dir": value}
+                )
+                self.assertEqual(await manager.get_download_dir(), "downloads")
 
-        self.assertEqual(await manager.get_download_dir(), "downloads")
+    async def test_download_dir_allows_absolute_custom_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manager = object.__new__(DatabaseManager)
+            manager._get_setting_value = AsyncMock(
+                return_value={"download_dir": str(Path(directory) / "downloads")}
+            )
+            self.assertEqual(
+                await manager.get_download_dir(),
+                str(Path(directory) / "downloads"),
+            )
+
+    async def test_download_dir_expands_home_directory(self):
+        with tempfile.TemporaryDirectory() as home:
+            with patch.dict("os.environ", {"HOME": home}):
+                manager = object.__new__(DatabaseManager)
+                manager._get_setting_value = AsyncMock(
+                    return_value={"download_dir": "~/custom-downloads"}
+                )
+                self.assertEqual(
+                    await manager.get_download_dir(),
+                    str(Path(home) / "custom-downloads"),
+                )
 
 
 class AppStateJsonValidationTests(unittest.IsolatedAsyncioTestCase):

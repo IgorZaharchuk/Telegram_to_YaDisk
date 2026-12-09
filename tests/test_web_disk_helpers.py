@@ -75,6 +75,21 @@ class WebDiskHelperTests(unittest.TestCase):
         self.assertEqual(updates["telegram_client"]["max_concurrent_downloads"], 3)
         self.assertEqual(updates["paths"]["download_dir"], "downloads")
 
+    def test_save_settings_rejects_download_directory_traversal(self):
+        with patch.object(web_server, "call_db") as call_db:
+            response = web_server.app.test_client().post(
+                "/backup/settings/save",
+                data={
+                    "setting__paths__download_dir": "../outside",
+                    "setting__upload__base_path": "/tg_backup",
+                },
+                headers={"Origin": "http://localhost"},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("Настройки не сохранены", unquote_plus(response.location))
+        call_db.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

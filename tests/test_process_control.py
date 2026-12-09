@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import process_control
+import helpers as process_control
 
 
 class ProcessControlTests(unittest.TestCase):
@@ -37,6 +37,37 @@ class ProcessControlTests(unittest.TestCase):
         ):
             self.assertFalse(process_control.is_main_running("backup.pid", "backup.lock", "main.py"))
 
+    def test_process_scan_skips_symlink_resolution_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "main.py"
+            script.write_text("")
+            loop = Path(directory) / "loop" / "main.py"
+            loop.parent.mkdir()
+            loop.symlink_to(loop)
+            process = mock.Mock()
+            process.info = {
+                "pid": 12345,
+                "cmdline": ["python3", str(loop)],
+                "cwd": directory,
+                "status": process_control.psutil.STATUS_RUNNING,
+            }
+            original_resolve = Path.resolve
+
+            def resolve(path, *args, **kwargs):
+                if path == loop:
+                    raise RuntimeError("symlink loop")
+                return original_resolve(path, *args, **kwargs)
+
+            with (
+                mock.patch.object(
+                    process_control.psutil, "process_iter", return_value=[process]
+                ),
+                mock.patch.object(Path, "resolve", resolve),
+            ):
+                self.assertIsNone(
+                    process_control.find_owned_script_process(script)
+                )
+
     def test_legacy_script_process_is_matched_by_exact_path(self):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / 'telegram_bot.py'
@@ -49,6 +80,23 @@ class ProcessControlTests(unittest.TestCase):
             with mock.patch.object(process_control.psutil, 'process_iter', return_value=[process]):
                 self.assertEqual(process_control.find_owned_script_process(script), 12345)
                 self.assertIsNone(process_control.find_owned_script_process(script, exclude_pid=12345))
+    def test_legacy_numeric_pid_file_is_read_as_legacy_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "backup.pid"
+            path.write_text("12345", encoding="utf-8")
+
+            self.assertEqual(
+                process_control._read_record(path),
+                {"pid": 12345, "script": None, "start_time": None},
+            )
+
+    def test_invalid_legacy_pid_file_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "backup.pid"
+            path.write_text("1", encoding="utf-8")
+
+            self.assertIsNone(process_control._read_record(path))
+
     def test_pid_file_is_atomic_json_with_owner_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "backup.pid"

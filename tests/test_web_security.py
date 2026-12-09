@@ -13,6 +13,66 @@ class WebSecurityTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
 
+
+    def test_invalid_chat_ids_return_not_found_without_database_calls(self):
+        with patch.object(web_server, "call_db") as call_db:
+            for path in (
+                "/backup/chat/not-a-number",
+                "/backup/api/chat/not-a-number/status",
+                "/backup/chat/not-a-number/topic/1",
+            ):
+                with self.subTest(path=path):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 404)
+        call_db.assert_not_called()
+
+    def test_invalid_chat_ids_in_topic_mutations_return_not_found(self):
+        paths = (
+            "/backup/topic/not-a-number/1/select",
+            "/backup/topic/not-a-number/1/deselect",
+            "/backup/topic/not-a-number/1/deselect_all",
+            "/backup/topic/not-a-number/1/select_new",
+            "/backup/topic/not-a-number/1/reset_errors",
+        )
+        with patch.object(web_server, "call_db") as call_db:
+            for path in paths:
+                with self.subTest(path=path):
+                    response = self.client.post(
+                        path, headers={"Origin": "http://localhost"}
+                    )
+                    self.assertEqual(response.status_code, 404)
+        call_db.assert_not_called()
+
+    def test_read_log_returns_only_requested_tail(self):
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False) as stream:
+            path = stream.name
+            stream.writelines(f"line-{number}\n" for number in range(10000))
+        try:
+            self.assertEqual(
+                web_server.read_log(path, 3),
+                ["line-9997\n", "line-9998\n", "line-9999\n"],
+            )
+            self.assertEqual(web_server.read_log(path, 0), [])
+        finally:
+            os.unlink(path)
+
+    def test_read_log_returns_empty_for_missing_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(web_server.read_log(os.path.join(directory, "missing.log")), [])
+
+    def test_read_log_returns_empty_when_file_cannot_be_read(self):
+        with patch("builtins.open", side_effect=PermissionError("denied")):
+            self.assertEqual(web_server.read_log("/protected/backup.log"), [])
+
+    def test_logs_route_clamps_page_to_available_range(self):
+        with (
+            patch.object(web_server, "read_log", return_value=["line\\n"]),
+            patch.object(web_server, "render_template", return_value="ok") as render,
+        ):
+            response = self.client.get("/backup/logs?page=999")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(render.call_args.kwargs["page"], 1)
+
     def test_cross_origin_mutation_is_rejected(self):
         response = self.client.post(
             "/backup/not-a-real-action",
@@ -93,7 +153,8 @@ class WebSecurityTests(unittest.TestCase):
         }
         with (
             patch.object(web_server, "call_db", side_effect=[running, None]) as call_db,
-            patch.object(web_server, "is_instance_locked", return_value=False),
+            patch.object(web_server, "acquire_instance_lock", return_value=303) as acquire,
+            patch.object(web_server, "release_instance_lock") as release,
         ):
             response = self.client.get("/backup/settings/db-backup/status")
 
@@ -101,6 +162,8 @@ class WebSecurityTests(unittest.TestCase):
         self.assertEqual(response.get_json()["status"]["status"], "interrupted")
         self.assertIn("прерван", response.get_json()["status"]["message"])
         self.assertEqual(call_db.call_args.args[0], "set_app_state")
+        acquire.assert_called_once_with(web_server.DB_BACKUP_LOCK_FILE)
+        release.assert_called_once_with(303)
 
     def test_add_chat_uses_shared_telegram_verification_service(self):
         with patch.object(
@@ -274,8 +337,8 @@ class WebSecurityTests(unittest.TestCase):
             with (
                 patch.object(web_server, "PID_FILE", pid_path),
                 patch.object(web_server, "LOCK_FILE", os.path.join(tempfile.gettempdir(), "unused-backup.lock")),
-                patch("process_control.is_instance_locked", return_value=False),
-                patch("process_control.psutil.Process", return_value=process),
+                patch("helpers.is_instance_locked", return_value=False),
+                patch("helpers.psutil.Process", return_value=process),
             ):
                 self.assertFalse(web_server.is_running())
         finally:

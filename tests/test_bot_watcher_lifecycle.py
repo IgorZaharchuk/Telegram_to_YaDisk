@@ -138,6 +138,12 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
             async def get_windows(self):
                 return [{"start": "09:00", "end": "10:00"}]
 
+            async def get_app_state(self, key, default=None):
+                return True
+
+            async def set_app_state(self, key, value):
+                return None
+
             async def should_run_now(self):
                 return False
 
@@ -182,6 +188,12 @@ class BotWatcherLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
             async def get_windows(self):
                 return [{"start": "09:00", "end": "10:00"}]
+
+            async def get_app_state(self, key, default=None):
+                return True
+
+            async def set_app_state(self, key, value):
+                return None
 
             async def should_run_now(self):
                 return False

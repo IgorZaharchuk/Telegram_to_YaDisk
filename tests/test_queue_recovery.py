@@ -360,6 +360,73 @@ class QueueFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(queue.db.args["attempts"], 1)
         self.assertEqual(queue.db.args["retry_delay"], 5)
 
+    async def test_transient_network_failure_keeps_retrying_after_max_attempts(self):
+        class FakeDB:
+            def __init__(self):
+                self.args = None
+
+            async def fail_queue_item(self, **kwargs):
+                self.args = kwargs
+                return "retry"
+
+        queue = QueueSystem.__new__(QueueSystem)
+        queue.db = FakeDB()
+        queue.session_errors = 0
+        item = QueueItem(
+            chat_id=123, message_id=457, filename="archive.zip",
+            remote_dir="/backup/chat", status=FileStatus.PENDING_DOWNLOAD,
+            attempts=3
+        )
+
+        await queue._fail_item(item, ConnectionError("connection reset"), "worker-1")
+
+        self.assertEqual(item.attempts, 4)
+        self.assertEqual(item.status, FileStatus.PENDING_CHECK)
+        self.assertEqual(queue.db.args["attempts"], 4)
+        self.assertEqual(queue.db.args["retry_delay"], 40)
+
+    async def test_http_server_errors_are_transient(self):
+        class HttpError(Exception):
+            status_code = 503
+
+        item = QueueItem(
+            chat_id=123, message_id=460, filename="archive.zip",
+            remote_dir="/backup/chat"
+        )
+        self.assertTrue(item.is_transient_error(HttpError("upstream failure")))
+        self.assertFalse(item.is_transient_error(RuntimeError("invalid media metadata")))
+
+    async def test_non_network_retryable_error_still_obeys_attempt_limit(self):
+        class FakeDB:
+            def __init__(self):
+                self.args = None
+
+            async def fail_queue_item(self, **kwargs):
+                self.args = kwargs
+                return "failed"
+
+        queue = QueueSystem.__new__(QueueSystem)
+        queue.db = FakeDB()
+        queue.session_errors = 0
+        item = QueueItem(
+            chat_id=123, message_id=458, filename="archive.zip",
+            remote_dir="/backup/chat", status=FileStatus.PENDING_DOWNLOAD,
+            attempts=2
+        )
+
+        await queue._fail_item(item, "temporary processing issue", "worker-1")
+
+        self.assertEqual(item.attempts, 3)
+        self.assertEqual(item.status, FileStatus.FAILED)
+        self.assertIsNone(queue.db.args["retry_delay"])
+
+    async def test_transient_retry_delay_is_capped_at_fifteen_minutes(self):
+        item = QueueItem(
+            chat_id=123, message_id=459, filename="archive.zip",
+            remote_dir="/backup/chat", attempts=20
+        )
+        self.assertEqual(item.get_retry_delay(), 900)
+
     async def test_fail_item_preserves_deselection_during_processing(self):
         class FakeDB:
             async def fail_queue_item(self, **kwargs):
@@ -442,9 +509,10 @@ class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
         result = await queue._run_claimed(item, "worker-1", fail)
 
         self.assertFalse(result)
-        queue._fail_item.assert_awaited_once_with(
-            item, "source file disappeared", "worker-1"
-        )
+        queue._fail_item.assert_awaited_once()
+        recorded_error = queue._fail_item.await_args.args[1]
+        self.assertIsInstance(recorded_error, OSError)
+        self.assertEqual(str(recorded_error), "source file disappeared")
         queue._release_cancelled_claim.assert_not_awaited()
 
     async def test_unexpected_worker_failure_releases_claim_if_failure_cannot_be_persisted(self):
@@ -462,9 +530,10 @@ class CancelledClaimTests(unittest.IsolatedAsyncioTestCase):
         result = await queue._run_claimed(item, "worker-1", fail)
 
         self.assertFalse(result)
-        queue._fail_item.assert_awaited_once_with(
-            item, "source file disappeared", "worker-1"
-        )
+        queue._fail_item.assert_awaited_once()
+        recorded_error = queue._fail_item.await_args.args[1]
+        self.assertIsInstance(recorded_error, OSError)
+        self.assertEqual(str(recorded_error), "source file disappeared")
         queue._release_cancelled_claim.assert_awaited_once_with(item, "worker-1")
 
     async def test_cancelled_worker_releases_owned_claim_and_progress_atomically(self):

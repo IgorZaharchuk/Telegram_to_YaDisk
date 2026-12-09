@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from application_service import ApplicationService, OperationResult
-from process_control import acquire_instance_lock, release_instance_lock
+from helpers import acquire_instance_lock, release_instance_lock
 
 
 class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -237,17 +237,59 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
         database.add_chat_id.assert_not_awaited()
         client.stop.assert_awaited_once()
 
-    async def test_clear_errors_remains_available_while_worker_runs(self):
+    async def test_error_maintenance_is_rejected_when_worker_runs(self):
         database = Mock()
-        database.clear_errors = AsyncMock(return_value=2)
+        database.clear_errors = AsyncMock()
+        database.reset_chat_errors = AsyncMock()
+        database.reset_topic_errors = AsyncMock()
         with tempfile.TemporaryDirectory() as directory:
             service = self.make_service(
                 directory, database, process_running=lambda: True
             )
-            result = await service.clear_errors()
+            results = await asyncio.gather(
+                service.clear_errors(),
+                service.reset_chat_errors(10),
+                service.reset_topic_errors(10, 2),
+            )
 
-        self.assertEqual(result, OperationResult(True, "ok", 2))
+        self.assertEqual(
+            results,
+            [
+                OperationResult(False, "running"),
+                OperationResult(False, "running"),
+                OperationResult(False, "running"),
+            ],
+        )
+        database.clear_errors.assert_not_awaited()
+        database.reset_chat_errors.assert_not_awaited()
+        database.reset_topic_errors.assert_not_awaited()
+
+    async def test_error_maintenance_runs_under_shared_lock(self):
+        database = Mock()
+        database.clear_errors = AsyncMock(return_value=None)
+        database.reset_chat_errors = AsyncMock(return_value=3)
+        database.reset_topic_errors = AsyncMock(return_value=2)
+        with tempfile.TemporaryDirectory() as directory:
+            service = self.make_service(directory, database)
+            results = [
+                await service.clear_errors(),
+                await service.reset_chat_errors(10),
+                await service.reset_topic_errors(10, 2),
+            ]
+
+            self.assertEqual(
+                results,
+                [
+                    OperationResult(True, "ok", None),
+                    OperationResult(True, "ok", 3),
+                    OperationResult(True, "ok", 2),
+                ],
+            )
+            self.assertTrue(Path(directory, "backup.lock").exists())
+
         database.clear_errors.assert_awaited_once()
+        database.reset_chat_errors.assert_awaited_once_with(10)
+        database.reset_topic_errors.assert_awaited_once_with(10, 2)
 
     async def test_cleanup_fails_closed_when_protected_paths_cannot_be_read(self):
         with tempfile.TemporaryDirectory() as directory:

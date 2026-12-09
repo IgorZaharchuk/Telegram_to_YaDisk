@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from util.env_file import update_env_value
+from helpers import update_env_value
 
 
 class EnvFileUpdateTests(unittest.TestCase):

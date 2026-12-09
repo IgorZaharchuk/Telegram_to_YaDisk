@@ -77,7 +77,7 @@ CREATE INDEX IF NOT EXISTS idx_history_chat ON history(chat_id);
 
 def _is_main_process_alive() -> bool:
     """Checks the configured PID record against the exact main.py process."""
-    from process_control import get_owned_main_pid
+    from helpers import get_owned_main_pid
 
     pid_file = os.getenv(
         "TG2YA_PID_FILE",
@@ -534,7 +534,7 @@ class DatabaseManager:
                    LEFT JOIN active_progress ap ON qi.key = ap.key
                    LEFT JOIN chat_names cn ON qi.chat_id = cn.chat_id
                    LEFT JOIN topics t ON qi.chat_id = t.chat_id AND qi.topic_id = t.topic_id
-                   ORDER BY qi.created_at DESC LIMIT ? OFFSET ?""",
+                   ORDER BY qi.created_at DESC, qi.key DESC LIMIT ? OFFSET ?""",
                 (per_page, offset)
             )
             items = [dict(item) for item in await cursor.fetchall()]
@@ -555,7 +555,7 @@ class DatabaseManager:
             cursor = await db.execute("SELECT COUNT(*) FROM history")
             total = (await cursor.fetchone())[0]
             cursor = await db.execute(
-                "SELECT * FROM history ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+                "SELECT * FROM history ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?",
                 (per_page * 3, offset)
             )
             return {'total': total, 'items': [dict(item) for item in await cursor.fetchall()]}
@@ -567,12 +567,12 @@ class DatabaseManager:
         """Returns file and system errors from one read snapshot."""
         async def op(db):
             cursor = await db.execute(
-                "SELECT * FROM file_errors ORDER BY timestamp DESC LIMIT ?",
+                "SELECT * FROM file_errors ORDER BY timestamp DESC, id DESC LIMIT ?",
                 (max(1, min(int(file_limit), 5000)),)
             )
             file_errors = [dict(item) for item in await cursor.fetchall()]
             cursor = await db.execute(
-                "SELECT * FROM system_errors ORDER BY timestamp DESC LIMIT ?",
+                "SELECT * FROM system_errors ORDER BY timestamp DESC, id DESC LIMIT ?",
                 (max(1, min(int(system_limit), 5000)),)
             )
             system_errors = [dict(item) for item in await cursor.fetchall()]
@@ -690,7 +690,7 @@ class DatabaseManager:
             )
             total = (await cursor.fetchone())[0]
             cursor = await db.execute(
-                f"SELECT * FROM files WHERE {where} ORDER BY {sort_column} {order} LIMIT ? OFFSET ?",
+                f"SELECT * FROM files WHERE {where} ORDER BY {sort_column} {order}, message_id {order} LIMIT ? OFFSET ?",
                 (*params, per_page, (page - 1) * per_page)
             )
             files = [dict(item) for item in await cursor.fetchall()]
@@ -1039,8 +1039,8 @@ class DatabaseManager:
                          (SELECT retry_at FROM queue_retry WHERE queue_retry.key = queue_items.key),
                          0
                      ) <= ?
-                   ORDER BY created_at
-                   LIMIT 1
+                   ORDER BY created_at, key
+                    LIMIT 1
                    RETURNING key""",
                 (worker_id, worker_type, now, now, status, file_type, file_type, now)
             )
@@ -1204,7 +1204,6 @@ class DatabaseManager:
 
             for row in stuck_rows:
                 attempts = row['attempts'] or 0
-                max_attempts = row['max_attempts'] if row['max_attempts'] else 3
                 key = row['key']
                 await db_conn.execute("DELETE FROM queue_processing WHERE key = ?", (key,))
                 await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (key,))
@@ -1214,31 +1213,21 @@ class DatabaseManager:
                     await db_conn.execute("DELETE FROM queue_items WHERE key = ?", (key,))
                     continue
 
+                # A claimed item is in-flight, so a crash is not a completed
+                # processing attempt. Restore it regardless of the retry count.
+                rollback_status = rollback_map.get(row['status'], STATUS_PENDING_CHECK)
                 now = time.time()
-                if attempts >= max_attempts:
-                    await db_conn.execute(
-                        """UPDATE queue_items
-                           SET status = ?, attempts = ?, last_error = ?, updated_at = ?
-                           WHERE key = ?""",
-                        (STATUS_FAILED, attempts, "Recovery: max attempts exceeded", now, key)
+                await db_conn.execute(
+                    """UPDATE queue_items
+                       SET status = ?, attempts = ?, last_error = ?, updated_at = ?
+                       WHERE key = ?""",
+                    (
+                        rollback_status, attempts,
+                        f"Recovered from {row['status']} after crash", now, key
                     )
-                    await db_conn.execute(
-                        "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
-                        (STATE_ERROR, row['chat_id'], row['message_id'])
-                    )
-                else:
-                    rollback_status = rollback_map.get(row['status'], STATUS_PENDING_CHECK)
-                    await db_conn.execute(
-                        """UPDATE queue_items
-                           SET status = ?, attempts = ?, last_error = ?, updated_at = ?
-                           WHERE key = ?""",
-                        (
-                            rollback_status, attempts,
-                            f"Recovered from {row['status']} after crash", now, key
-                        )
-                    )
-                    recovered.append((row['filename'], row['status'], rollback_status))
-                    stuck_count += 1
+                )
+                recovered.append((row['filename'], row['status'], rollback_status))
+                stuck_count += 1
 
             cursor = await db_conn.execute(
                 "DELETE FROM queue_processing WHERE key NOT IN (SELECT key FROM queue_items)"
@@ -1802,9 +1791,9 @@ class DatabaseManager:
     async def get_queue_items(self, status: Optional[str] = None, limit: Optional[int] = None) -> List[dict]:
         """Возвращает список элементов очереди."""
         if status:
-            sql, params = "SELECT * FROM queue_items WHERE status = ? ORDER BY created_at", (status,)
+            sql, params = "SELECT * FROM queue_items WHERE status = ? ORDER BY created_at, key", (status,)
         else:
-            sql, params = "SELECT * FROM queue_items WHERE status NOT IN (?, ?) ORDER BY created_at", (STATUS_COMPLETED, STATUS_FAILED)
+            sql, params = "SELECT * FROM queue_items WHERE status NOT IN (?, ?) ORDER BY created_at, key", (STATUS_COMPLETED, STATUS_FAILED)
         if limit:
             sql += " LIMIT ?"
             params += (limit,)
@@ -2156,7 +2145,7 @@ class DatabaseManager:
     
     async def get_history(self, limit: int = 20) -> List[dict]:
         """Возвращает историю операций."""
-        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM history ORDER BY timestamp DESC LIMIT ?", (limit,))
+        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM history ORDER BY timestamp DESC, id DESC LIMIT ?", (limit,))
         return [dict(r) for r in await cursor.fetchall()]
     
     async def update_chat_stats(self, chat_id: int, data: dict) -> None:
@@ -2173,12 +2162,12 @@ class DatabaseManager:
     
     async def get_file_errors(self, limit: int = 50) -> List[dict]:
         """Возвращает ошибки файлов."""
-        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM file_errors ORDER BY timestamp DESC LIMIT ?", (limit,))
+        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM file_errors ORDER BY timestamp DESC, id DESC LIMIT ?", (limit,))
         return [dict(r) for r in await cursor.fetchall()]
     
     async def get_system_errors(self, limit: int = 50) -> List[dict]:
         """Возвращает системные ошибки."""
-        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM system_errors ORDER BY timestamp DESC LIMIT ?", (limit,))
+        cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM system_errors ORDER BY timestamp DESC, id DESC LIMIT ?", (limit,))
         return [dict(r) for r in await cursor.fetchall()]
     
     async def clear_errors(self) -> None:
@@ -2352,7 +2341,26 @@ class DatabaseManager:
         if not isinstance(paths, dict):
             return 'downloads'
         download_dir = paths.get('download_dir', 'downloads')
-        return download_dir if isinstance(download_dir, str) and download_dir else 'downloads'
+        if not isinstance(download_dir, str):
+            return 'downloads'
+        download_dir = download_dir.strip()
+        if (
+            not download_dir
+            or len(download_dir) > 512
+            or any(ord(char) < 32 for char in download_dir)
+        ):
+            return 'downloads'
+        try:
+            path = Path(download_dir).expanduser()
+            if (
+                '..' in path.parts
+                or path == Path('.')
+                or (path.is_absolute() and path == Path(path.anchor))
+            ):
+                return 'downloads'
+            return str(path)
+        except (OSError, RuntimeError, ValueError):
+            return 'downloads'
 
     async def get_compression_settings(self) -> dict:
         """Возвращает актуальные настройки сжатия."""
@@ -2704,10 +2712,10 @@ class DatabaseManager:
         return removed
     
     async def clear_windows(self) -> None:
-        """Очищает все окна работы."""
+        """Атомарно очищает окна работы и обновляет кэш после commit."""
         await self.ensure_loaded()
-        self._cache['windows'] = []
         await self._save_key('windows', [])
+        self._cache['windows'] = []
     
     async def set_auto_enabled(self, enabled: bool) -> None:
         """Включает/выключает автозапуск."""
@@ -2911,12 +2919,12 @@ class DatabaseManager:
                 chat_top_rows = await rows(
                     """SELECT cs.*, cn.name FROM chat_stats cs
                        LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id
-                       ORDER BY cs.uploaded DESC LIMIT 10"""
+                       ORDER BY cs.uploaded DESC, cs.chat_id DESC LIMIT 10"""
                 )
                 chat_all_rows = await rows(
                     """SELECT cs.*, cn.name FROM chat_stats cs
                        LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id
-                       ORDER BY cs.uploaded DESC"""
+                       ORDER BY cs.uploaded DESC, cs.chat_id DESC"""
                 )
                 chat_overview_rows = await rows(
                     """SELECT cs.chat_id, cn.name, cs.total, cs.uploaded, cs.errors,
@@ -2936,7 +2944,7 @@ class DatabaseManager:
                        FROM topics t LEFT JOIN files f
                          ON f.chat_id = t.chat_id AND f.topic_id = t.topic_id
                        GROUP BY t.chat_id, t.topic_id, t.topic_name, t.is_selected
-                       ORDER BY t.chat_id, t.topic_name""",
+                       ORDER BY t.chat_id, t.topic_name, t.topic_id""",
                     (STATE_UPLOADED, STATE_NEW, STATE_UNLOADED, STATE_ERROR, STATE_SELECTED, STATE_SKIPPED)
                 )
                 app_rows = await rows(

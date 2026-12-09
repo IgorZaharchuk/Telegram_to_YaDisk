@@ -8,7 +8,7 @@ import os
 import re
 import sqlite3
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -35,7 +35,11 @@ def _make_snapshot(db_path: Path, target: Path) -> None:
 
     source_uri = db_path.resolve().as_uri() + "?mode=ro"
     source = sqlite3.connect(source_uri, uri=True, timeout=30)
-    destination = sqlite3.connect(str(target), timeout=30)
+    try:
+        destination = sqlite3.connect(str(target), timeout=30)
+    except BaseException:
+        source.close()
+        raise
     try:
         source.execute("PRAGMA busy_timeout=30000")
         destination.execute("PRAGMA busy_timeout=30000")
@@ -58,8 +62,10 @@ def _make_snapshot(db_path: Path, target: Path) -> None:
                 "Snapshot is missing required tables: " + ", ".join(sorted(missing))
             )
     finally:
-        destination.close()
-        source.close()
+        try:
+            destination.close()
+        finally:
+            source.close()
 
 
 async def _upload_snapshot(
@@ -152,6 +158,23 @@ def _prune_local(backup_dir: Path, keep_count: int) -> None:
         path.unlink()
 
 
+def cleanup_stale_temporary_backups(backup_dir: str | os.PathLike[str]) -> int:
+    """Remove abandoned snapshot temp files while the caller holds the backup lock."""
+    directory = Path(backup_dir)
+    if not directory.is_dir():
+        return 0
+
+    removed = 0
+    for path in directory.glob(".db_backup_*.tmp"):
+        try:
+            if path.is_file() and not path.is_symlink():
+                path.unlink()
+                removed += 1
+        except OSError:
+            logger.warning("Не удалось удалить временный файл резервной копии: %s", path, exc_info=True)
+    return removed
+
+
 def local_backup_count(backup_dir: Path) -> int:
     """Return the number of retained, valid local database snapshots."""
     if not backup_dir.is_dir():
@@ -209,18 +232,37 @@ def create_database_backup(
             (
                 path for path in destination_dir.iterdir()
                 if path.is_file()
+                and not path.is_symlink()
                 and BACKUP_PATTERN.fullmatch(path.name)
                 and path.name.endswith(f"_{digest}.sqlite3")
+                and _sha256(path) == digest
             ),
             None,
         )
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        snapshot = destination_dir / f"db_{timestamp}_{digest}.sqlite3"
         if existing:
             temporary.unlink(missing_ok=True)
-            snapshot = existing
+            if existing != snapshot:
+                while snapshot.exists():
+                    timestamp_value = datetime.strptime(
+                        timestamp, "%Y%m%dT%H%M%SZ"
+                    ).replace(tzinfo=timezone.utc)
+                    timestamp = (timestamp_value.replace(microsecond=0)
+                                 + timedelta(seconds=1)
+                                 ).strftime("%Y%m%dT%H%M%SZ")
+                    snapshot = destination_dir / f"db_{timestamp}_{digest}.sqlite3"
+                os.replace(existing, snapshot)
             created = False
         else:
-            timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            snapshot = destination_dir / f"db_{timestamp}_{digest}.sqlite3"
+            while snapshot.exists():
+                timestamp_value = datetime.strptime(
+                    timestamp, "%Y%m%dT%H%M%SZ"
+                ).replace(tzinfo=timezone.utc)
+                timestamp = (timestamp_value + timedelta(seconds=1)).strftime(
+                    "%Y%m%dT%H%M%SZ"
+                )
+                snapshot = destination_dir / f"db_{timestamp}_{digest}.sqlite3"
             os.replace(temporary, snapshot)
             created = True
 

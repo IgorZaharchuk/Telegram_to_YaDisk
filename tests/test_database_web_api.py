@@ -98,6 +98,17 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["summary"]["uploaded"], 1)
         self.assertEqual(status["summary"]["downloaded"], 2)
         self.assertEqual(status["chat_names"]["123"], "Test chat")
+        await self.connection.executemany(
+            "INSERT INTO chat_stats (chat_id, uploaded) VALUES (?, ?)",
+            [(124, 1), (125, 1)],
+        )
+        await self.connection.commit()
+        with patch("database._is_main_process_alive", return_value=False):
+            status = await self.manager.generate_status_snapshot()
+        self.assertEqual(
+            [item["chat_id"] for item in status["web"]["chat_stats_all"][:3]],
+            [125, 124, 123],
+        )
         self.assertEqual(status["topics_status"]["123"][0]["uploaded"], 1)
         self.assertEqual(status["web"]["file_counts"]["total"], 2)
         self.assertEqual(status["web"]["file_err_count"], 1)
@@ -155,6 +166,78 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(empty_topic["uploaded_count"], 0)
         self.assertEqual(empty_topic["selected_count"], 0)
         self.assertEqual(empty_topic["error_count"], 0)
+
+
+    async def test_paginated_queries_use_unique_tie_breakers(self):
+        await self.connection.executescript("""
+            INSERT INTO queue_items (key, created_at, status) VALUES
+                ('queue-a', 100, 'pending_check'),
+                ('queue-b', 100, 'pending_check');
+            INSERT INTO history (timestamp, status) VALUES
+                (100, 'history-1'),
+                (100, 'history-2'),
+                (100, 'history-3'),
+                (100, 'history-4');
+            INSERT INTO files
+                (chat_id, topic_id, message_id, filename, size, timestamp)
+            VALUES
+                (123, 0, 10, 'same.jpg', 100, 100),
+                (123, 0, 20, 'same.jpg', 100, 100);
+        """)
+        await self.connection.commit()
+
+        queue_first = await self.manager.get_queue_page(1, 1)
+        queue_second = await self.manager.get_queue_page(2, 1)
+        self.assertEqual(
+            [queue_first["items"][0]["key"], queue_second["items"][0]["key"]],
+            ["queue-b", "queue-a"],
+        )
+
+        history_first = await self.manager.get_history_page(1, 1)
+        history_second = await self.manager.get_history_page(2, 1)
+        self.assertEqual(
+            [history_first["items"][0]["id"], history_second["items"][0]["id"]],
+            [4, 3],
+        )
+
+        files_first = await self.manager.get_topic_files_page(123, 0, sort_by="name", page=1, per_page=1)
+        files_second = await self.manager.get_topic_files_page(123, 0, sort_by="name", page=2, per_page=1)
+        self.assertEqual(
+            [item["message_id"] for item in files_first["files"] + files_second["files"]],
+            [20, 10],
+        )
+
+
+    async def test_recent_lists_and_queue_claims_have_stable_tie_breakers(self):
+        await self.connection.executescript("""
+            INSERT INTO queue_items (key, created_at, status) VALUES
+                ('queue-b', 100, 'pending_check'),
+                ('queue-a', 100, 'pending_check');
+            INSERT INTO history (timestamp, status) VALUES
+                (100, 'history-1'),
+                (100, 'history-2');
+            INSERT INTO file_errors (timestamp, error) VALUES
+                (100, 'file-error-1'),
+                (100, 'file-error-2');
+            INSERT INTO system_errors (timestamp, component, error) VALUES
+                (100, 'component', 'system-error-1'),
+                (100, 'component', 'system-error-2');
+        """)
+        await self.connection.commit()
+
+        claimed = await self.manager.claim_next_queue_item(
+            "pending_check", "worker-1", "download"
+        )
+        self.assertEqual(claimed, "queue-a")
+
+        history = await self.manager.get_history(limit=2)
+        self.assertEqual([item["id"] for item in history], [2, 1])
+
+        file_errors = await self.manager.get_file_errors(limit=2)
+        self.assertEqual([item["id"] for item in file_errors], [2, 1])
+
+        system_errors = await self.manager.get_system_errors(limit=2)
+        self.assertEqual([item["id"] for item in system_errors], [2, 1])
 
 
 if __name__ == "__main__":

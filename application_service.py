@@ -15,12 +15,13 @@ import subprocess
 from urllib.parse import urlsplit
 from typing import Any, Callable
 
-from file_cleanup import cleanup_temp_files
-from process_control import (
+from helpers import (
+    cleanup_temp_files,
     acquire_instance_lock,
     get_owned_main_identity,
     release_instance_lock,
     signal_owned_main,
+    get_telegram_session_dir,
 )
 
 
@@ -107,12 +108,15 @@ class ApplicationService:
                 return OperationResult(False, "credentials_missing")
 
             download_dir = await self.database.get_download_dir()
-            workdir = Path(download_dir or "downloads").expanduser()
-            if not workdir.is_absolute():
-                workdir = self.download_base_dir / workdir
-            workdir.mkdir(parents=True, exist_ok=True)
+            legacy_workdir = Path(download_dir or "downloads").expanduser()
+            if not legacy_workdir.is_absolute():
+                legacy_workdir = self.download_base_dir / legacy_workdir
             session_string = os.getenv("STRING_SESSION", "")
-            if not session_string and not (workdir / "user_session.session").is_file():
+            session_dir = get_telegram_session_dir(
+                None if session_string else legacy_workdir
+            )
+            session_path = session_dir / "user_session.session"
+            if not session_string and not session_path.is_file():
                 return OperationResult(False, "session_missing")
 
             def resolve_membership() -> OperationResult:
@@ -126,13 +130,15 @@ class ApplicationService:
                             "name": "user_session",
                             "api_id": api_id,
                             "api_hash": api_hash,
-                            "workdir": str(workdir),
+                            "workdir": str(session_dir),
                             "in_memory": False,
                         }
                         if session_string:
                             client_kwargs["session_string"] = session_string
                         client = Client(**client_kwargs)
                         await client.start()
+                        if not session_string and session_path.is_file():
+                            os.chmod(session_path, 0o600)
                         chat = await client.get_chat(identifier)
                         member = await client.get_chat_member(chat.id, "me")
                         allowed = {
@@ -263,8 +269,19 @@ class ApplicationService:
         return await self._run_while_stopped(self.database.reset_all_stats)
 
     async def clear_errors(self) -> OperationResult:
-        value = await self.database.clear_errors()
-        return OperationResult(True, "ok", value)
+        return await self._run_while_stopped(self.database.clear_errors)
+
+    async def reset_chat_errors(self, chat_id: int) -> OperationResult:
+        return await self._run_while_stopped(
+            lambda: self.database.reset_chat_errors(int(chat_id))
+        )
+
+    async def reset_topic_errors(
+        self, chat_id: int, topic_id: int
+    ) -> OperationResult:
+        return await self._run_while_stopped(
+            lambda: self.database.reset_topic_errors(int(chat_id), int(topic_id))
+        )
 
     async def cleanup_temporary_files(self) -> OperationResult:
         async def cleanup() -> int:

@@ -14,7 +14,7 @@ os.environ.setdefault("ALLOWED_USERS", "1")
 
 import telegram_client as tg_module
 from telegram_client import TelegramDownloader
-from telegram_bot import FloodControl, _bot_state, _telegram_request, safe_edit
+from telegram_bot import FloodControl, _bot_state, _telegram_request, safe_edit, watch_menu
 from telegram.error import BadRequest, NetworkError, RetryAfter, TimedOut
 
 
@@ -25,6 +25,13 @@ class FakeFloodWait(Exception):
 
 
 class RateLimiterConcurrencyTests(unittest.IsolatedAsyncioTestCase):
+    def test_invalid_rate_limiter_settings_are_rejected(self):
+        with patch("telegram_client.HAS_AIO_LIMITER", False):
+            for max_calls, period in ((0, 60), (-1, 60), (1, 0), (1, float("inf"))):
+                with self.subTest(max_calls=max_calls, period=period):
+                    with self.assertRaises(ValueError):
+                        tg_module.RateLimiter(max_calls=max_calls, period=period)
+
     async def test_fallback_limiter_rechecks_slots_after_concurrent_wakeups(self):
         with patch("telegram_client.HAS_AIO_LIMITER", False):
             limiter = tg_module.RateLimiter(max_calls=2, period=0.05)
@@ -266,6 +273,24 @@ class TelegramFloodWaitTests(unittest.IsolatedAsyncioTestCase):
 
 
 class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
+    async def test_menu_watcher_handles_timedelta_retry_after(self):
+        uid = 987654322
+        get_menu = AsyncMock(side_effect=["test-menu", ""])
+        is_editing = AsyncMock(return_value=False)
+        format_func = AsyncMock(
+            side_effect=RetryAfter(timedelta(seconds=10))
+        )
+        with patch.object(_bot_state, "get_menu", get_menu), patch.object(
+            _bot_state, "is_editing", is_editing
+        ), patch.object(_bot_state, "_last_user_action", time.time()), patch(
+            "telegram_bot.asyncio.sleep", new=AsyncMock()
+        ) as sleep:
+            await watch_menu(uid, None, "test-menu", format_func, lambda: None)
+
+        sleep.assert_any_await(1.0)
+        sleep.assert_any_await(15.0)
+        format_func.assert_awaited_once()
+
     async def test_long_retry_after_is_persisted_without_truncation(self):
         class FakeDB:
             def __init__(self):

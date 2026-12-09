@@ -10,9 +10,12 @@ PROJECT_DIR = str(Path(__file__).resolve().parent.parent)
 if PROJECT_DIR not in sys.path:
     sys.path.insert(0, PROJECT_DIR)
 
-from process_control import acquire_instance_lock, is_instance_locked, is_main_running, release_instance_lock
+from helpers import acquire_instance_lock, is_main_running, release_instance_lock
 from yandex_uploader import PathSanitizer
-from db_backup import create_database_backup, latest_local_backup, local_backup_count
+from db_backup import (
+    cleanup_stale_temporary_backups, create_database_backup,
+    latest_local_backup, local_backup_count,
+)
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
 from database import (
     DB_FILE,
@@ -20,7 +23,7 @@ from database import (
     fmt_size,
     DatabaseManager,
 )
-from web.db_bridge import call_application, call_db
+from helpers import call_application, call_db
 __version__ = "0.20.0"
 """
 Веб-интерфейс Telegram Backup — ПОЛНЫЙ ФУНКЦИОНАЛ
@@ -28,6 +31,7 @@ __version__ = "0.20.0"
 """
 
 import json, time, shutil, threading
+from collections import deque
 from datetime import datetime
 from flask import Flask, abort, render_template, request, redirect, url_for, Blueprint, jsonify
 
@@ -119,20 +123,30 @@ def _save_db_backup_status(status):
 
 
 def _get_db_backup_status():
-    status = call_db("get_app_state", DB_BACKUP_STATE_KEY, None, timeout=5)
+    # Hold the same lock used by backup jobs while reconciling a stale status.
+    # This makes the "no active job" check and the status transition atomic.
+    lock_fd = acquire_instance_lock(DB_BACKUP_LOCK_FILE)
+    if lock_fd is None:
+        status = call_db("get_app_state", DB_BACKUP_STATE_KEY, None, timeout=5)
+    else:
+        try:
+            status = call_db("get_app_state", DB_BACKUP_STATE_KEY, None, timeout=5)
+            if isinstance(status, dict) and status.get("status") == "running":
+                status = {
+                    **status,
+                    "status": "interrupted",
+                    "stage": "interrupted",
+                    "message": "Создание копии прервано перезапуском веб-процесса",
+                    "updated_at": time.time(),
+                }
+                _save_db_backup_status(status)
+        finally:
+            release_instance_lock(lock_fd)
+
     if not isinstance(status, dict) or status.get("status") not in {
         "running", "completed", "failed", "interrupted"
     }:
         return None
-    if status.get("status") == "running" and not is_instance_locked(DB_BACKUP_LOCK_FILE):
-        status = {
-            **status,
-            "status": "interrupted",
-            "stage": "interrupted",
-            "message": "Создание копии прервано перезапуском веб-процесса",
-            "updated_at": time.time(),
-        }
-        _save_db_backup_status(status)
     return status
 
 
@@ -196,9 +210,20 @@ def get_heartbeat_age():
         return 0
 
 def read_log(path, lines=500):
-    if not os.path.exists(path): return []
-    with open(path, 'r', errors='ignore') as f:
-        return f.readlines()[-lines:]
+    if lines <= 0:
+        return []
+    try:
+        with open(path, 'r', errors='ignore') as stream:
+            return list(deque(stream, maxlen=lines))
+    except OSError:
+        return []
+
+
+def _parse_chat_id(chat_id):
+    try:
+        return int(chat_id)
+    except (TypeError, ValueError):
+        abort(404)
 
 
 def get_chat_ids_from_settings():
@@ -418,6 +443,7 @@ def logs():
     
     total_lines = len(all_lines)
     total_pages = max(1, (total_lines + per_page - 1) // per_page)
+    page = max(1, min(page, total_pages))
     # page 1 = самые свежие (конец), page N = старее
     start = total_lines - (page * per_page)
     if start < 0:
@@ -471,7 +497,7 @@ def chats():
 
 @backup_bp.route('/chat/<path:chat_id>')
 def chat_detail(chat_id):
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     details = call_db("get_chat_detail", chat_id, timeout=15)
     return render_template('chat_detail.html',
         chat_id=chat_id, name=details['name'], stats=details['stats'],
@@ -480,7 +506,7 @@ def chat_detail(chat_id):
 @backup_bp.route('/api/chat/<path:chat_id>/status')
 def chat_status(chat_id):
     """Live status for one chat detail page; read-only polling endpoint."""
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     details = call_db("get_chat_detail", chat_id, timeout=10)
     scan = details['scan']
     return jsonify({
@@ -495,7 +521,7 @@ def chat_status(chat_id):
 
 @backup_bp.route('/chat/<path:chat_id>/topic/<int:topic_id>')
 def topic_files(chat_id, topic_id):
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     type_filter = request.form.get('type', request.args.get('type', 'all'))
     status_filter = request.form.get('status', request.args.get('status', 'all'))
     sort_by = request.form.get('sort', request.args.get('sort', 'date'))
@@ -642,6 +668,10 @@ def create_db_backup():
         return redirect(url_for('backup.settings', msg='Создание резервной копии уже выполняется'))
 
     try:
+        # The exclusive backup lock guarantees no active snapshot owns these files.
+        removed_temps = cleanup_stale_temporary_backups(DB_BACKUP_DIR)
+        if removed_temps:
+            logger.info("Удалено оставшихся временных файлов резервной копии БД: %s", removed_temps)
         state = call_db("prepare_database_backup", keep_count, timeout=15)
         if state['active_queue'] or state['active_scan']:
             release_instance_lock(job_lock_fd)
@@ -723,6 +753,17 @@ def save_settings():
             value = request.form.get(f'setting__{group}__{key}', '').strip()
             if not value or len(value) > 512 or any(ord(char) < 32 for char in value):
                 raise ValueError('Некорректное значение пути')
+            if group == 'paths':
+                download_path = Path(value)
+                if (
+                    '..' in download_path.parts
+                    or download_path == Path('.')
+                    or (
+                        download_path.is_absolute()
+                        and download_path == Path(download_path.anchor)
+                    )
+                ):
+                    raise ValueError('Папка загрузок не должна содержать .. или указывать на корень')
             if group == 'upload' and ('..' in value.split('/') or not value.startswith('/')):
                 raise ValueError('Путь на Яндекс.Диске должен быть абсолютным и без ..')
             updates[group][key] = value
@@ -817,7 +858,7 @@ def reset_all_stats():
 @backup_bp.route('/chat/<path:chat_id>/delete', methods=['POST'])
 def delete_chat(chat_id):
     try:
-        chat_id = int(chat_id)
+        chat_id = _parse_chat_id(chat_id)
     except (TypeError, ValueError):
         abort(404)
     try:
@@ -832,14 +873,17 @@ def delete_chat(chat_id):
 
 @backup_bp.route('/chat/<path:chat_id>/reset_errors', methods=['POST'])
 def reset_chat_errors(chat_id):
-    chat_id = int(chat_id)
-    call_db("reset_chat_errors", chat_id)
-    return redirect(url_for('backup.chat_detail', chat_id=chat_id))
+    chat_id = _parse_chat_id(chat_id)
+    result = call_application("reset_chat_errors", chat_id)
+    if not result.ok:
+        message = 'Остановите backup или сканирование перед сбросом ошибок' if result.code == 'running' else 'Процесс запускается; сброс отменён'
+        return redirect(url_for('backup.chat_detail', chat_id=chat_id, msg=message))
+    return redirect(url_for('backup.chat_detail', chat_id=chat_id, msg=f'Сброшено ошибок: {result.value}'))
 
 
 @backup_bp.route('/chat/<path:chat_id>/refresh_cache', methods=['POST'])
 def refresh_cache(chat_id):
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     result = call_application(
         "start_full_scan", [PYTHON, MAIN_PY], PROJECT_DIR, chat_id
     )
@@ -859,19 +903,19 @@ def refresh_all_cache():
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select', methods=['POST'])
 def select_topic(chat_id, topic_id):
-    call_db("select_topic", int(chat_id), topic_id)
+    call_db("select_topic", _parse_chat_id(chat_id), topic_id)
     return redirect(url_for('backup.chat_detail', chat_id=chat_id))
 
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/deselect', methods=['POST'])
 def deselect_topic(chat_id, topic_id):
-    call_db("deselect_topic", int(chat_id), topic_id)
+    call_db("deselect_topic", _parse_chat_id(chat_id), topic_id)
     return redirect(url_for('backup.chat_detail', chat_id=chat_id))
 
 
 @backup_bp.route('/file/<path:chat_id>/<int:message_id>/toggle', methods=['POST'])
 def toggle_file(chat_id, message_id):
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     topic_id = request.args.get('topic_id', 0, type=int)
     call_db("toggle_file_selected", chat_id, topic_id, message_id)
     return redirect(request.referrer or url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id))
@@ -879,14 +923,14 @@ def toggle_file(chat_id, message_id):
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/deselect_all', methods=['POST'])
 def deselect_all_files(chat_id, topic_id):
-    call_db("deselect_all_files", int(chat_id), topic_id)
-    return _redirect_topic_files(int(chat_id), topic_id)
+    call_db("deselect_all_files", _parse_chat_id(chat_id), topic_id)
+    return _redirect_topic_files(_parse_chat_id(chat_id), topic_id)
 
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select_new', methods=['POST'])
 def select_new_files(chat_id, topic_id):
-    call_db("select_new_files", int(chat_id), topic_id)
-    return _redirect_topic_files(int(chat_id), topic_id)
+    call_db("select_new_files", _parse_chat_id(chat_id), topic_id)
+    return _redirect_topic_files(_parse_chat_id(chat_id), topic_id)
 
 
 def _select_topic_files(chat_id, topic_id, include_uploaded):
@@ -908,21 +952,25 @@ def _redirect_topic_files(chat_id, topic_id):
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select_all', methods=['POST'])
 def select_all_topic_files(chat_id, topic_id):
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     _select_topic_files(chat_id, topic_id, include_uploaded=True)
     return _redirect_topic_files(chat_id, topic_id)
 
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select_unuploaded', methods=['POST'])
 def select_unuploaded_files(chat_id, topic_id):
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     _select_topic_files(chat_id, topic_id, include_uploaded=False)
     return _redirect_topic_files(chat_id, topic_id)
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/reset_errors', methods=['POST'])
 def reset_topic_errors(chat_id, topic_id):
-    call_db("reset_topic_errors", int(chat_id), topic_id)
-    return _redirect_topic_files(int(chat_id), topic_id)
+    chat_id = _parse_chat_id(chat_id)
+    result = call_application("reset_topic_errors", chat_id, topic_id)
+    if not result.ok:
+        message = 'Остановите backup или сканирование перед сбросом ошибок' if result.code == 'running' else 'Процесс запускается; сброс отменён'
+        return redirect(url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id, msg=message))
+    return redirect(url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id, msg=f'Сброшено ошибок: {result.value}'))
 
 
 @backup_bp.route('/settings/add_window', methods=['POST'])

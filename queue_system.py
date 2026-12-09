@@ -17,7 +17,7 @@ from typing import Optional, Dict, List, Any, Set, Callable, Tuple
 from enum import Enum
 from pathlib import Path
 
-from file_cleanup import cleanup_temp_files
+from helpers import cleanup_temp_files
 
 from database import (
     DatabaseManager, get_db,
@@ -123,8 +123,9 @@ class QueueItem:
         return self.attempts < self.max_attempts
 
     def get_retry_delay(self) -> float:
-        """Задержка перед повторной попыткой."""
-        return min(5 * (2 ** (self.attempts - 1)), 60.0)
+        """Задержка перед повторной попыткой с потолком в 15 минут."""
+        exponent = min(max(self.attempts - 1, 0), 8)
+        return min(5 * (2 ** exponent), 900.0)
 
     def is_retryable_error(self, error: str) -> bool:
         """Является ли ошибка повторяемой."""
@@ -139,6 +140,41 @@ class QueueItem:
         if "message" in error_lower and "not found" in error_lower:
             return False
         return not any(non.lower() in error_lower for non in non_retryable)
+
+    def is_transient_error(self, error: Any) -> bool:
+        """Распознаёт сетевые сбои, для которых повторы не ограничиваются."""
+        if isinstance(error, (asyncio.TimeoutError, TimeoutError, ConnectionError)):
+            return True
+
+        error_type = type(error).__name__.lower()
+        transient_types = (
+            "connection", "timeout", "clientoserror", "serverdisconnect",
+            "servererror", "toomanyrequests", "ratelimit", "gaierror"
+        )
+        if any(name in error_type for name in transient_types):
+            return True
+
+        status = getattr(error, "status_code", None)
+        if status is None:
+            status = getattr(error, "status", None)
+        if isinstance(status, int) and (status in (408, 425, 429) or 500 <= status <= 599):
+            return True
+
+        message = str(error).lower()
+        transient_markers = (
+            "temporary network", "network is unreachable", "network unreachable",
+            "temporary failure", "connection reset", "connection refused",
+            "connection aborted", "connection error", "connection lost",
+            "connection closed", "server disconnected", "timed out", "timeout",
+            "service unavailable", "temporarily unavailable", "internal server error",
+            "server error", "bad gateway", "gateway timeout",
+            "http 408", "http 425", "http 429", "http 500", "http 502", "http 503", "http 504",
+            "status code 408", "status code 425", "status code 429",
+            "status code 500", "status code 502", "status code 503", "status code 504",
+            "too many requests", "rate limit", "name resolution", "temporary dns",
+            "dns failure"
+        )
+        return any(marker in message for marker in transient_markers)
 
     def record_attempt(self, error: str) -> None:
         """Записывает попытку обработки."""
@@ -743,7 +779,7 @@ class FileProcessor:
             logger.info(f"🔍→📥 {item.filename}")
             return True
         except Exception as e:
-            await self.qs._fail_item(item, str(e), worker_id)
+            await self.qs._fail_item(item, e, worker_id)
             return False
 
     async def download(self, item: QueueItem, worker_id: str) -> bool:
@@ -833,7 +869,7 @@ class FileProcessor:
             return True
 
         except Exception as e:
-            await self.qs._fail_item(item, str(e), worker_id)
+            await self.qs._fail_item(item, e, worker_id)
             return False
 
     async def compress(self, item: QueueItem, worker_id: str) -> bool:
@@ -1131,7 +1167,7 @@ class FileProcessor:
             raise Exception(result.error)
 
         except Exception as e:
-            await self.qs._fail_item(item, str(e), worker_id)
+            await self.qs._fail_item(item, e, worker_id)
             return False
 
 
@@ -1275,9 +1311,11 @@ class QueueSystem:
                 item.key, worker_id
             )
 
-    async def _fail_item(self, item: QueueItem, error: str, worker_id: str = None) -> None:
+    async def _fail_item(self, item: QueueItem, error: Any, worker_id: str = None) -> None:
         """Обрабатывает ошибку через атомарную операцию DatabaseManager."""
-        retryable = item.is_retryable_error(error)
+        error_text = str(error)
+        retryable = item.is_retryable_error(error_text)
+        transient = retryable and item.is_transient_error(error)
         last_attempt_time = time.time()
         if not retryable:
             attempts = item.max_attempts
@@ -1286,10 +1324,11 @@ class QueueSystem:
             failure_kind = "fatal"
         else:
             attempts = item.attempts + 1
-            if attempts < item.max_attempts:
+            if transient or attempts < item.max_attempts:
                 new_status = FileStatus.PENDING_CHECK
-                retry_delay = min(5 * (2 ** (attempts - 1)), 60.0)
-                failure_kind = "retry"
+                exponent = min(max(attempts - 1, 0), 8) if transient else attempts - 1
+                retry_delay = min(5 * (2 ** exponent), 900.0 if transient else 60.0)
+                failure_kind = "transient_retry" if transient else "retry"
             else:
                 new_status = FileStatus.FAILED
                 retry_delay = None
@@ -1305,7 +1344,7 @@ class QueueSystem:
             chat_id=item.chat_id,
             message_id=item.message_id,
             worker_id=worker_id,
-            error=error,
+            error=error_text,
             status=new_status.value,
             attempts=attempts,
             last_attempt_time=last_attempt_time,
@@ -1316,7 +1355,7 @@ class QueueSystem:
             return
 
         item.attempts = attempts
-        item.last_error = error
+        item.last_error = error_text
         item.last_attempt_time = last_attempt_time
         item.status = new_status
 
@@ -1328,26 +1367,33 @@ class QueueSystem:
                     f"❌ Ошибка обработки файла\n"
                     f"Файл: {item.filename}\n"
                     f"Чат ID: {item.chat_id}\n"
-                    f"Причина: {error[:700]}"
+                    f"Причина: {error_text[:700]}"
                 )
-                logger.error("❌ %s: фатальная ошибка — %s", item.filename, error[:200])
+                logger.error("❌ %s: фатальная ошибка — %s", item.filename, error_text[:200])
             else:
                 notification = (
                     f"❌ Ошибка обработки файла после {item.attempts} попыток\n"
                     f"Файл: {item.filename}\n"
                     f"Чат ID: {item.chat_id}\n"
-                    f"Причина: {error[:700]}"
+                    f"Причина: {error_text[:700]}"
                 )
                 logger.error(
                     "❌ %s: окончательная ошибка после %s попыток: %s",
-                    item.filename, item.attempts, error[:200]
+                    item.filename, item.attempts, error_text[:200]
                 )
         else:
-            logger.warning(
-                "⚠️ %s ошибка %s/%s: %s",
-                item.filename, item.attempts, item.max_attempts, error[:200]
-            )
-            logger.info("   🔄 Повтор через %.1fс", retry_delay)
+            if failure_kind == "transient_retry":
+                logger.warning(
+                    "⚠️ %s: временный сетевой сбой, попытка %s: %s",
+                    item.filename, item.attempts, error_text[:200]
+                )
+                logger.info("   🔄 Повтор через %.1fс", retry_delay)
+            else:
+                logger.warning(
+                    "⚠️ %s ошибка %s/%s: %s",
+                    item.filename, item.attempts, item.max_attempts, error_text[:200]
+                )
+                logger.info("   🔄 Повтор через %.1fс", retry_delay)
 
         if notification:
             notifier = getattr(self, "notifier", None)
@@ -1401,7 +1447,7 @@ class QueueSystem:
         except Exception as error:
             logger.exception("Unexpected queue worker failure for %s", item.key)
             try:
-                await self._fail_item(item, str(error), worker_id)
+                await self._fail_item(item, error, worker_id)
             except Exception:
                 logger.exception("Failed to persist unexpected queue worker failure for %s", item.key)
                 try:

@@ -12,6 +12,7 @@ import time
 import uuid
 import re
 import logging
+import math
 from dataclasses import dataclass
 from typing import Optional, Dict, List, Tuple, Set, Callable, Any, Union
 from pathlib import Path
@@ -23,6 +24,7 @@ from database import (
     fmt_size, build_local_path, calculate_md5
 )
 from yandex_uploader import PathSanitizer
+from helpers import get_telegram_session_dir
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +66,14 @@ class RateLimiter:
     
     def __init__(self, max_calls: int, period: float) -> None:
         """Инициализирует ограничитель."""
+        if type(max_calls) is not int or max_calls <= 0:
+            raise ValueError("max_calls must be a positive integer")
+        if (
+            type(period) not in (int, float)
+            or period <= 0
+            or (type(period) is float and not math.isfinite(period))
+        ):
+            raise ValueError("period must be a finite positive number")
         if HAS_AIO_LIMITER:
             self._limiter: Optional[AsyncLimiter] = AsyncLimiter(max_calls, period)
         else:
@@ -463,12 +473,13 @@ class TelegramDownloader:
 
         client: Optional[Client] = None
         try:
+            session_dir = None if self.session_string else get_telegram_session_dir(self.download_dir)
             client_kwargs = {
                 'name': self.session_file,
                 'api_id': self.api_id,
                 'api_hash': self.api_hash,
                 'in_memory': False,
-                'workdir': self.download_dir
+                'workdir': str(session_dir) if session_dir else self.download_dir
             }
             if self.session_string:
                 client_kwargs['session_string'] = self.session_string
@@ -476,6 +487,10 @@ class TelegramDownloader:
             client = Client(**client_kwargs)
             self.client = client
             await client.start()
+            if session_dir is not None:
+                session_path = session_dir / f"{self.session_file}.session"
+                if session_path.is_file():
+                    os.chmod(session_path, 0o600)
             self._me = client.me
             await self._get_dialogs()
             logger.info(f"✅ Подключено к Telegram как {self._me.first_name}")

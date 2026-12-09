@@ -65,7 +65,7 @@ from queue_system import QueueSystem
 from telegram_client import TelegramDownloader
 from yandex_uploader import YandexUploader
 from compressor import Compressor
-from telegram_notifications import TelegramNotifier
+from helpers import TelegramNotifier
 
 PID_FILE: str = os.getenv("TG2YA_PID_FILE", str(Path(__file__).resolve().with_name("backup.pid")))
 LOCK_FILE: str = os.getenv("TG2YA_LOCK_FILE", str(Path(__file__).resolve().with_name("backup.lock")))
@@ -77,7 +77,7 @@ def write_pid() -> None:
     global _instance_lock_fd
     if _instance_lock_fd is not None:
         return
-    from process_control import acquire_instance_lock, get_owned_main_pid, write_pid_file
+    from helpers import acquire_instance_lock, get_owned_main_pid, write_pid_file
 
     lock_fd = acquire_instance_lock(LOCK_FILE)
     if lock_fd is None:
@@ -91,7 +91,7 @@ def write_pid() -> None:
         _instance_lock_fd = lock_fd
         logger.debug("📝 PID %s записан в %s", os.getpid(), PID_FILE)
     except BaseException:
-        from process_control import release_instance_lock
+        from helpers import release_instance_lock
         release_instance_lock(lock_fd)
         raise
 
@@ -99,7 +99,7 @@ def write_pid() -> None:
 def remove_pid() -> None:
     """Удаляет только собственную регистрацию и освобождает lock."""
     global _instance_lock_fd
-    from process_control import remove_pid_file, release_instance_lock
+    from helpers import remove_pid_file, release_instance_lock
 
     try:
         remove_pid_file(PID_FILE, os.getpid())

@@ -12,6 +12,7 @@ import hashlib
 import time
 import re
 import logging
+import math
 import inspect
 from dataclasses import dataclass
 from typing import Optional, Tuple, Set, Callable, Dict, Any
@@ -35,6 +36,14 @@ class RateLimiter:
     
     def __init__(self, max_calls: int, period: float) -> None:
         """Инициализирует ограничитель."""
+        if type(max_calls) is not int or max_calls <= 0:
+            raise ValueError("max_calls must be a positive integer")
+        if (
+            type(period) not in (int, float)
+            or period <= 0
+            or (type(period) is float and not math.isfinite(period))
+        ):
+            raise ValueError("period must be a finite positive number")
         self._limiter: AsyncLimiter = AsyncLimiter(max_calls, period)
         self.stats: Dict[str, float] = {'total_waited': 0.0, 'max_wait': 0.0, 'wait_count': 0}
 
@@ -154,11 +163,9 @@ class ProgressReader:
 
     def seek(self, offset: int, whence: int = 0) -> int:
         result: int = self.file.seek(offset, whence)
-        self._position = (
-            offset if whence == 0
-            else self._position + offset if whence == 1
-            else self.total_size + offset
-        )
+        # Use the actual file position returned by seek(), including SEEK_END.
+        # total_size is only a progress denominator and may be stale if the file changed.
+        self._position = result
         return result
 
     def tell(self) -> int:
