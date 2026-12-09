@@ -45,6 +45,7 @@ from dotenv import load_dotenv
 
 from process_control import acquire_instance_lock, find_owned_script_process, get_owned_main_identity, is_main_running, release_instance_lock, signal_owned_main
 from application_service import ApplicationService
+from log_reader import read_log_page
 from telegram_notifications import (
     REPORT_CHAT_STATE_KEY,
     parse_report_chat_input,
@@ -1350,29 +1351,25 @@ class MenuRenderer:
         """Рендерит меню логов."""
         log_file: Path = Path("logs/backup.log")
         try:
-            if not log_file.exists():
-                raise Exception("Файл не найден")
-            with open(log_file, 'r', encoding='utf-8', errors='ignore') as f:
-                all_lines: List[str] = f.readlines()
-            total: int = len(all_lines)
-            if total == 0:
-                raise Exception("Файл пуст")
-            total_pages: int = (total + C.LOG_LINES_PER_PAGE - 1) // C.LOG_LINES_PER_PAGE
+            all_lines, total_pages = read_log_page(
+                log_file, page, C.LOG_LINES_PER_PAGE
+            )
+            if not all_lines:
+                raise FileNotFoundError("Файл пуст или не найден")
             page = max(1, min(page, total_pages))
-            page_idx: int = total_pages - page
-            start: int = page_idx * C.LOG_LINES_PER_PAGE
-            end: int = min(start + C.LOG_LINES_PER_PAGE, total)
-            lines: List[str] = [f"📋 ЛОГ (стр. {page}/{total_pages})\n", "```"]
-            lines.extend([line.strip()[:147] + "..." if len(line.strip()) > 150 else line.strip() 
-                         for line in all_lines[start:end]])
+            lines: List[str] = [f"📋 ЛОГ (стр. {page}/{total_pages})\\n", "```"]
+            lines.extend([
+                line.strip()[:147] + "..." if len(line.strip()) > 150 else line.strip()
+                for line in all_lines
+            ])
             lines.append("```")
-            text: str = "\n".join(lines)[:C.MAX_MSG_LEN]
+            text: str = "\\n".join(lines)[:C.MAX_MSG_LEN]
             kb: InlineKeyboardMarkup = Keyboard.logs(page, total_pages)
-        except Exception:
+        except (OSError, ValueError):
             text = "📋 Лог пуст или файл не найден"
             kb = Keyboard.back("main")
         return text, kb
-    
+
     async def _render_settings(self, **kwargs) -> Tuple[str, InlineKeyboardMarkup]:
         """Рендерит меню настроек."""
         return "⚙️ <b>НАСТРОЙКИ</b>\nВыберите раздел:", Keyboard.settings()
