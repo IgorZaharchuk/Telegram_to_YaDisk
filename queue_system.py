@@ -1679,7 +1679,7 @@ class QueueSystem:
                             'checked': self.pools['check']._processed_count if 'check' in self.pools else 0,
                             'downloaded': self.pools['download']._processed_count if 'download' in self.pools else 0,
                             'compressed': self.session_compressed,
-                            'uploaded': self.pools['upload']._processed_count if 'upload' in self.pools else 0,
+                            'uploaded': self.session_uploaded,
                             'skipped': self.session_skipped,
                             'errors': self.session_errors
                         })
