@@ -394,6 +394,7 @@ class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
         uploader = YandexUploader.__new__(YandexUploader)
         uploader.semaphore = asyncio.Semaphore(1)
         uploader.rate_limiter = SimpleNamespace(acquire=AsyncMock())
+        uploader.upload_timeout = 60
         uploader.client = SimpleNamespace(
             upload=AsyncMock(side_effect=RuntimeError("temporary upload failure"))
         )
