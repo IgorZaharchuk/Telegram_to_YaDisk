@@ -233,12 +233,12 @@ class DatabaseBackupTests(unittest.TestCase):
             }
         }
         failed_delete = Mock(status_code=500)
-        failed_delete.raise_for_status.side_effect = requests.HTTPError("delete failed")
+        failed_delete.raise_for_status.side_effect = db_backup.requests.HTTPError("delete failed")
 
         with (
             patch.object(db_backup.requests, "get", return_value=listing),
             patch.object(db_backup.requests, "delete", return_value=failed_delete) as delete,
-            self.assertRaises(requests.HTTPError),
+            self.assertRaises(db_backup.requests.HTTPError),
         ):
             db_backup._prune_remote("token", "/backups", 1)
 
