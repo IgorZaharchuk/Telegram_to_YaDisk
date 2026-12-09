@@ -124,10 +124,13 @@
                 <p class="muted">Копия создаётся на сервере и загружается на Яндекс.Диск. Если содержимое БД не изменилось, повторная копия не создаётся.</p>
                 <p class="muted">Последняя локальная копия: {% if last_db_backup %}{{ last_db_backup }}{% else %}ещё не создавалась{% endif %}</p>
                 <p class="muted">Сохранено локальных копий: {{ db_backup_count }}</p>
-                <form method="POST" action="{{ url_for('backup.create_db_backup') }}" class="form-row">
+                <p id="db-backup-status" class="muted" data-active="{{ 'true' if db_backup_status and db_backup_status.status == 'running' else 'false' }}">
+                    {% if db_backup_status %}{{ db_backup_status.message }}{% else %}Нет активной операции{% endif %}
+                </p>
+                <form id="db-backup-form" method="POST" action="{{ url_for('backup.create_db_backup') }}" class="form-row">
                     <label for="db-backup-keep">Количество хранимых копий</label>
                     <input id="db-backup-keep" type="number" name="keep_count" min="1" max="50" value="{{ db_backup_keep }}" required>
-                    <button type="submit" class="btn btn-blue" {% if running %}disabled{% endif %} onclick="return confirm('Создать проверенную копию базы данных?')">🗄️ Создать копию</button>
+                    <button id="db-backup-submit" type="submit" class="btn btn-blue" {% if running or (db_backup_status and db_backup_status.status == 'running') %}disabled{% endif %} onclick="return confirm('Создать проверенную копию базы данных?')">🗄️ Создать копию</button>
                 </form>
             </div>
         </details>
@@ -163,5 +166,35 @@
         </details>
     </div>
 </div>
+<script>
+(() => {
+    const statusNode = document.getElementById('db-backup-status');
+    const submitButton = document.getElementById('db-backup-submit');
+    if (!statusNode || !submitButton || statusNode.dataset.active !== 'true') return;
+
+    const statusUrl = {{ url_for('backup.api_db_backup_status')|tojson }};
+    const refreshStatus = async () => {
+        try {
+            const response = await fetch(statusUrl, {cache: 'no-store'});
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const payload = await response.json();
+            const job = payload.status;
+            if (!job) return;
+            statusNode.textContent = job.message || 'Резервная копия выполняется';
+            if (job.status === 'running') {
+                submitButton.disabled = true;
+                window.setTimeout(refreshStatus, 2000);
+            } else {
+                statusNode.dataset.active = 'false';
+                submitButton.disabled = false;
+                window.setTimeout(() => window.location.reload(), 1200);
+            }
+        } catch (error) {
+            window.setTimeout(refreshStatus, 5000);
+        }
+    };
+    refreshStatus();
+})();
+</script>
 </body>
 </html>
