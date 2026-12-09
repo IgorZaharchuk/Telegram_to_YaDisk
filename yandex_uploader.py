@@ -12,6 +12,7 @@ import hashlib
 import time
 import re
 import logging
+import math
 import inspect
 from dataclasses import dataclass
 from typing import Optional, Tuple, Set, Callable, Dict, Any
@@ -35,6 +36,10 @@ class RateLimiter:
     
     def __init__(self, max_calls: int, period: float) -> None:
         """Инициализирует ограничитель."""
+        if type(max_calls) is not int or max_calls <= 0:
+            raise ValueError("max_calls must be a positive integer")
+        if type(period) not in (int, float) or not math.isfinite(period) or period <= 0:
+            raise ValueError("period must be a finite positive number")
         self._limiter: AsyncLimiter = AsyncLimiter(max_calls, period)
         self.stats: Dict[str, float] = {'total_waited': 0.0, 'max_wait': 0.0, 'wait_count': 0}
 
