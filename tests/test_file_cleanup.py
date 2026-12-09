@@ -65,6 +65,8 @@ class CleanupTests(unittest.TestCase):
                 cleanup_temp_files(base, set(), base_dir=base)
             with self.assertRaises(ValueError):
                 cleanup_temp_files(base.parent, set(), base_dir=base)
+            with self.assertRaises(ValueError):
+                cleanup_temp_files("../outside", set(), base_dir=base)
             self.assertTrue(protected.exists())
 
 
