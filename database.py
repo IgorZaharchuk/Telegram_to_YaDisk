@@ -1204,7 +1204,6 @@ class DatabaseManager:
 
             for row in stuck_rows:
                 attempts = row['attempts'] or 0
-                max_attempts = row['max_attempts'] if row['max_attempts'] else 3
                 key = row['key']
                 await db_conn.execute("DELETE FROM queue_processing WHERE key = ?", (key,))
                 await db_conn.execute("DELETE FROM active_progress WHERE key = ?", (key,))
@@ -1214,31 +1213,21 @@ class DatabaseManager:
                     await db_conn.execute("DELETE FROM queue_items WHERE key = ?", (key,))
                     continue
 
+                # A claimed item is in-flight, so a crash is not a completed
+                # processing attempt. Restore it regardless of the retry count.
+                rollback_status = rollback_map.get(row['status'], STATUS_PENDING_CHECK)
                 now = time.time()
-                if attempts >= max_attempts:
-                    await db_conn.execute(
-                        """UPDATE queue_items
-                           SET status = ?, attempts = ?, last_error = ?, updated_at = ?
-                           WHERE key = ?""",
-                        (STATUS_FAILED, attempts, "Recovery: max attempts exceeded", now, key)
+                await db_conn.execute(
+                    """UPDATE queue_items
+                       SET status = ?, attempts = ?, last_error = ?, updated_at = ?
+                       WHERE key = ?""",
+                    (
+                        rollback_status, attempts,
+                        f"Recovered from {row['status']} after crash", now, key
                     )
-                    await db_conn.execute(
-                        "UPDATE files SET state = ? WHERE chat_id = ? AND message_id = ?",
-                        (STATE_ERROR, row['chat_id'], row['message_id'])
-                    )
-                else:
-                    rollback_status = rollback_map.get(row['status'], STATUS_PENDING_CHECK)
-                    await db_conn.execute(
-                        """UPDATE queue_items
-                           SET status = ?, attempts = ?, last_error = ?, updated_at = ?
-                           WHERE key = ?""",
-                        (
-                            rollback_status, attempts,
-                            f"Recovered from {row['status']} after crash", now, key
-                        )
-                    )
-                    recovered.append((row['filename'], row['status'], rollback_status))
-                    stuck_count += 1
+                )
+                recovered.append((row['filename'], row['status'], rollback_status))
+                stuck_count += 1
 
             cursor = await db_conn.execute(
                 "DELETE FROM queue_processing WHERE key NOT IN (SELECT key FROM queue_items)"
