@@ -150,7 +150,12 @@ class ApplicationService:
                         except Exception:
                             pass
 
-                return asyncio.run(resolve())
+                try:
+                    return asyncio.run(asyncio.wait_for(
+                        resolve(), timeout=self.TELEGRAM_RESOLVE_TIMEOUT_SECONDS
+                    ))
+                except asyncio.TimeoutError:
+                    return OperationResult(False, "telegram_timeout")
 
             # Pyrogram owns its own event loop; do not block the shared DB loop
             # while Telegram performs network I/O.

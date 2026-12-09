@@ -179,6 +179,34 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
             database.add_chat_id.assert_awaited_once_with(-1001234567890)
             client.stop.assert_awaited_once()
 
+    async def test_resolve_and_add_chat_times_out_and_stops_client(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Mock()
+            database.get_download_dir = AsyncMock(return_value="downloads")
+            database.add_chat_id = AsyncMock()
+            client = Mock()
+            client.is_connected = True
+            client.start = AsyncMock()
+            client.stop = AsyncMock()
+            async def slow_get_chat(identifier):
+                await asyncio.sleep(0.05)
+            client.get_chat = AsyncMock(side_effect=slow_get_chat)
+            service = self.make_service(directory, database)
+            service.TELEGRAM_RESOLVE_TIMEOUT_SECONDS = 0.01
+            with (
+                patch.dict(os.environ, {
+                    "API_ID": "12345",
+                    "API_HASH": "test-hash",
+                    "STRING_SESSION": "test-session",
+                }),
+                patch("pyrogram.Client", return_value=client),
+            ):
+                result = await service.resolve_and_add_chat("https://t.me/Public_Channel")
+
+        self.assertEqual(result, OperationResult(False, "telegram_timeout"))
+        client.stop.assert_awaited_once()
+        database.add_chat_id.assert_not_awaited()
+
     async def test_resolve_and_add_chat_rejects_non_members(self):
         from pyrogram.enums import ChatMemberStatus
 

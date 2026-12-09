@@ -2247,6 +2247,7 @@ async def handle_add_chat_input(update: Update, context: ContextTypes.DEFAULT_TY
             "session_missing": "❌ Не найдена существующая пользовательская Telegram-сессия",
             "not_member": "❌ Аккаунт Telegram не состоит в этом чате",
             "telegram_or_database_error": "❌ Не удалось проверить чат или сохранить его",
+            "telegram_timeout": "⏱️ Telegram не ответил за 35 секунд. Попробуйте ещё раз позже",
         }
         await send_temp_message(bot=context.bot, uid=uid, text=messages.get(result.code, "❌ Не удалось добавить чат"))
         await show_chats(uid, context.bot, context.user_data.get('current_edit_id'))
