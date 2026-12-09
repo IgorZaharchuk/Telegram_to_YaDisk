@@ -124,7 +124,7 @@ class ApplicationService:
                             "name": "user_session",
                             "api_id": api_id,
                             "api_hash": api_hash,
-                            "workdir": str(workdir),
+                            "workdir": str(session_dir),
                             "in_memory": False,
                         }
                         if session_string:
