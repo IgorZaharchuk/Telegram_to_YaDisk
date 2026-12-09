@@ -2003,13 +2003,13 @@ class QueueSystem:
                 if self._shutdown_manager and self._shutdown_manager.is_requested():
                     completed = False
                     break
-                
+
                 chat_name = await self.processor._get_chat_name(cid)
                 await self.db.update_scan_progress(cid, chat_name, 0, 0, 0, None, False)
-                
+
                 async def progress_callback(chat_id, chat_name, current_id, max_id, files_found, current_topic, completed):
                     await self.db.update_scan_progress(chat_id, chat_name, current_id, max_id, files_found, current_topic, completed)
-                
+
                 total_found += await self.tg.incremental_scan_chat(
                     cid, self.db, progress_callback
                 )
