@@ -148,10 +148,16 @@ class QueueItem:
 
         error_type = type(error).__name__.lower()
         transient_types = (
-            "clientconnectorerror", "clientoserror", "serverdisconnect",
-            "servertimeout", "connecttimeout", "readtimeout", "gaierror"
+            "connection", "timeout", "clientoserror", "serverdisconnect",
+            "servererror", "toomanyrequests", "ratelimit", "gaierror"
         )
         if any(name in error_type for name in transient_types):
+            return True
+
+        status = getattr(error, "status_code", None)
+        if status is None:
+            status = getattr(error, "status", None)
+        if isinstance(status, int) and (status in (408, 425, 429) or 500 <= status <= 599):
             return True
 
         message = str(error).lower()
@@ -160,11 +166,13 @@ class QueueItem:
             "temporary failure", "connection reset", "connection refused",
             "connection aborted", "connection error", "connection lost",
             "connection closed", "server disconnected", "timed out", "timeout",
-            "service unavailable", "bad gateway", "gateway timeout",
-            "http 500", "http 502", "http 503", "http 504",
-            "status code 500", "status code 502", "status code 503",
-            "status code 504", "too many requests", "rate limit",
-            "name resolution", "temporary dns", "dns failure"
+            "service unavailable", "temporarily unavailable", "internal server error",
+            "server error", "bad gateway", "gateway timeout",
+            "http 408", "http 425", "http 429", "http 500", "http 502", "http 503", "http 504",
+            "status code 408", "status code 425", "status code 429",
+            "status code 500", "status code 502", "status code 503", "status code 504",
+            "too many requests", "rate limit", "name resolution", "temporary dns",
+            "dns failure"
         )
         return any(marker in message for marker in transient_markers)
 
