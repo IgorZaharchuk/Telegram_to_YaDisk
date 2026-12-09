@@ -14,6 +14,7 @@ import os
 import re
 import signal
 import subprocess
+import threading
 from urllib.parse import urlsplit
 from typing import Any, Callable
 
@@ -205,6 +206,14 @@ class ApplicationService:
             )
         except OSError:
             return OperationResult(False, "launch_error")
+
+        # Gunicorn workers must reap every child they launch. Keep wait()
+        # off the request/event-loop thread so the backup remains detached.
+        threading.Thread(
+            target=process.wait,
+            name=f"backup-reaper-{process.pid}",
+            daemon=True,
+        ).start()
         return OperationResult(True, "started", process.pid)
 
     async def start_full_scan(

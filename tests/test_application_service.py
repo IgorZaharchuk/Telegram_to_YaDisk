@@ -31,11 +31,15 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(normalize("http://t.me/Public_Channel"))
         self.assertIsNone(normalize("@Public_Channel"))
 
-    async def test_start_backup_uses_detached_worker_process(self):
+    async def test_start_backup_uses_detached_worker_process_and_reaps_it(self):
         with tempfile.TemporaryDirectory() as directory:
             service = self.make_service(directory, Mock())
-            with patch("application_service.subprocess.Popen") as popen:
-                popen.return_value.pid = 321
+            with (
+                patch("application_service.subprocess.Popen") as popen,
+                patch("application_service.threading.Thread") as thread_factory,
+            ):
+                process = popen.return_value
+                process.pid = 321
                 result = await service.start_backup(["python", "main.py"], directory)
 
         self.assertEqual(result, OperationResult(True, "started", 321))
@@ -46,6 +50,12 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
+        thread_factory.assert_called_once_with(
+            target=process.wait,
+            name="backup-reaper-321",
+            daemon=True,
+        )
+        thread_factory.return_value.start.assert_called_once_with()
 
     async def test_full_scan_clears_progress_before_launch(self):
         with tempfile.TemporaryDirectory() as directory:
