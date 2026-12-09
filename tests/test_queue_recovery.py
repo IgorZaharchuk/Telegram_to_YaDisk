@@ -385,6 +385,17 @@ class QueueFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(queue.db.args["attempts"], 4)
         self.assertEqual(queue.db.args["retry_delay"], 40)
 
+    async def test_http_server_errors_are_transient(self):
+        class HttpError(Exception):
+            status_code = 503
+
+        item = QueueItem(
+            chat_id=123, message_id=460, filename="archive.zip",
+            remote_dir="/backup/chat"
+        )
+        self.assertTrue(item.is_transient_error(HttpError("upstream failure")))
+        self.assertFalse(item.is_transient_error(RuntimeError("invalid media metadata")))
+
     async def test_non_network_retryable_error_still_obeys_attempt_limit(self):
         class FakeDB:
             def __init__(self):
