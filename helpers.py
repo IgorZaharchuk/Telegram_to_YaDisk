@@ -547,9 +547,8 @@ async def _invoke_application(method: str, args: tuple[Any, ...], kwargs: dict[s
     if _manager is None:
         _manager = DatabaseManager()
     from application_service import ApplicationService
-    from helpers import is_main_running
 
-    project_dir = Path(__file__).resolve().parents[1]
+    project_dir = Path(__file__).resolve().parent
     lock_path = Path(os.getenv("TG2YA_LOCK_FILE", str(project_dir / "backup.lock")))
     pid_path = Path(os.getenv("TG2YA_PID_FILE", str(project_dir / "backup.pid")))
     main_script = project_dir / "main.py"
