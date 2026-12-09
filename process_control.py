@@ -110,7 +110,7 @@ def _matches_main(pid: int, script: str, expected_start: Optional[float]) -> boo
             if candidate.resolve() == expected:
                 return True
         return False
-    except (psutil.NoSuchProcess, psutil.ZombieProcess, ProcessLookupError, OSError, ValueError):
+    except (psutil.NoSuchProcess, psutil.ZombieProcess, ProcessLookupError, OSError, RuntimeError, ValueError):
         return False
     except psutil.AccessDenied:
         return False
@@ -135,7 +135,7 @@ def find_owned_script_process(
                     candidate = cwd / candidate
                 if candidate.resolve() == expected:
                     return pid
-        except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied, OSError, TypeError, ValueError):
+        except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied, OSError, RuntimeError, TypeError, ValueError):
             continue
     return None
 
