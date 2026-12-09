@@ -62,26 +62,15 @@ class WebTemplateTests(unittest.TestCase):
                 parser.close()
                 self.assertEqual(parser.errors, [], "\n".join(parser.errors))
 
-    def test_topic_file_paths_use_safe_json_serialization(self):
+    def test_topic_media_preview_uses_streaming_proxy_without_direct_link_fetch(self):
         source = (TEMPLATE_DIR / "topic_files.html").read_text(encoding="utf-8")
-        self.assertIn("disk_paths|tojson", source)
-        self.assertIn("data-disk-path", source)
+        self.assertIn("url_for('backup.yadisk_file'", source)
         self.assertIn("f.remote_filename or f.filename", source)
-        self.assertIn("JSON.stringify({ paths: batch })", source)
-        self.assertIn("const batchSize = 6", source)
-        self.assertIn("diskPaths.slice(i, i + batchSize)", source)
-        self.assertNotIn('var fp=[{% for f in files %}', source)
-
-    def test_topic_preview_fetch_uses_post_json(self):
-        source = (TEMPLATE_DIR / "topic_files.html").read_text(encoding="utf-8")
-        self.assertIn('method: "POST"', source)
-        self.assertIn('headers: { "Content-Type": "application/json" }', source)
-        self.assertIn('JSON.stringify({ paths: batch })', source)
-        self.assertIn("Promise.allSettled(batches.map(function (batch)", source)
-        self.assertIn('if (result.status === "fulfilled") Object.assign(links, result.value)', source)
-        self.assertIn("const batchSize = 6", source)
-        self.assertNotIn('JSON.stringify({ paths: diskPaths })', source)
-        self.assertNotIn('fetch("/backup/yadisk/links?paths=', source)
+        self.assertNotIn("data-disk-path", source)
+        self.assertNotIn("disk_paths|tojson", source)
+        self.assertNotIn("/backup/yadisk/links", source)
+        self.assertNotIn("downloader.disk.yandex.ru", source)
+        self.assertNotIn("JSON.stringify({ paths:", source)
 
     def test_dashboard_chat_names_link_to_chat_detail(self):
         source = (TEMPLATE_DIR / "dashboard.html").read_text(encoding="utf-8")

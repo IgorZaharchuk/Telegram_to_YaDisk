@@ -540,11 +540,6 @@ def topic_files(chat_id, topic_id):
     total_pages = max(1, (result['total'] + per_page - 1) // per_page)
 
     disk_path = _build_topic_disk_path(chat_name, topic.get('topic_name'))
-    disk_paths = [
-        f"{disk_path}/{file.get('remote_filename') or file['filename']}"
-        for file in files
-        if file['state'] in (STATE_UPLOADED, STATE_SKIPPED)
-    ]
     return render_template('topic_files.html',
         chat_id=chat_id, topic_id=topic_id,
         chat_name=chat_name, topic=topic, files=files,
@@ -553,7 +548,7 @@ def topic_files(chat_id, topic_id):
         page=page, total_pages=total_pages,
         fmt_size=fmt_size, FILE_EMOJI=FILE_EMOJI,
         TYPE_NAMES=TYPE_NAMES, STATUS_NAMES=STATUS_NAMES,
-        disk_path=disk_path, disk_paths=disk_paths)
+        disk_path=disk_path)
 
 @backup_bp.route('/settings')
 def settings():
