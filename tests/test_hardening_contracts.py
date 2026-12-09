@@ -40,6 +40,24 @@ class HardeningContractTests(unittest.TestCase):
         self.assertIn("SQLite 3.35+", readme)
         self.assertIn("RETURNING", readme)
 
+    def test_main_preserves_unhandled_exception_reporting(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertNotIn("_sys.excepthook =", source)
+        self.assertNotIn("def _quiet_excepthook", source)
+
+    def test_signal_shutdown_request_is_retained(self):
+        import main
+
+        manager = main.ShutdownManager()
+
+        async def run():
+            with patch.object(main, "shutdown", manager):
+                main.signal_handler(15, None)
+                self.assertIsNotNone(manager._signal_task)
+                await manager._signal_task
+
+        asyncio.run(run())
+
     def test_scheduler_uses_database_always_on_policy_for_empty_windows(self):
         source = (ROOT / "telegram_bot.py").read_text(encoding="utf-8")
         start = source.index("async def schedule_manager(")
