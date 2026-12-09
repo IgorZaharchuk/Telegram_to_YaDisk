@@ -26,6 +26,23 @@ class WebSecurityTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 404)
         call_db.assert_not_called()
 
+    def test_invalid_chat_ids_in_topic_mutations_return_not_found(self):
+        paths = (
+            "/backup/topic/not-a-number/1/select",
+            "/backup/topic/not-a-number/1/deselect",
+            "/backup/topic/not-a-number/1/deselect_all",
+            "/backup/topic/not-a-number/1/select_new",
+            "/backup/topic/not-a-number/1/reset_errors",
+        )
+        with patch.object(web_server, "call_db") as call_db:
+            for path in paths:
+                with self.subTest(path=path):
+                    response = self.client.post(
+                        path, headers={"Origin": "http://localhost"}
+                    )
+                    self.assertEqual(response.status_code, 404)
+        call_db.assert_not_called()
+
     def test_read_log_returns_only_requested_tail(self):
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False) as stream:
             path = stream.name
