@@ -131,6 +131,8 @@ class ApplicationService:
                             client_kwargs["session_string"] = session_string
                         client = Client(**client_kwargs)
                         await client.start()
+                        if not session_string and session_path.is_file():
+                            os.chmod(session_path, 0o600)
                         chat = await client.get_chat(identifier)
                         member = await client.get_chat_member(chat.id, "me")
                         allowed = {
