@@ -38,7 +38,11 @@ class RateLimiter:
         """Инициализирует ограничитель."""
         if type(max_calls) is not int or max_calls <= 0:
             raise ValueError("max_calls must be a positive integer")
-        if type(period) not in (int, float) or not math.isfinite(period) or period <= 0:
+        if (
+            type(period) not in (int, float)
+            or period <= 0
+            or (type(period) is float and not math.isfinite(period))
+        ):
             raise ValueError("period must be a finite positive number")
         self._limiter: AsyncLimiter = AsyncLimiter(max_calls, period)
         self.stats: Dict[str, float] = {'total_waited': 0.0, 'max_wait': 0.0, 'wait_count': 0}
