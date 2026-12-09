@@ -116,24 +116,31 @@
 <script>
 const diskPaths = {{ disk_paths|tojson }};
 if (diskPaths.length) {
-    fetch("/backup/yadisk/links", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ paths: diskPaths })
-    })
-        .then(function (response) {
+    // Keep each request small and update links even if one batch fails.
+    const batchSize = 6;
+    const batches = [];
+    for (let i = 0; i < diskPaths.length; i += batchSize) {
+        batches.push(diskPaths.slice(i, i + batchSize));
+    }
+    const links = {};
+    Promise.allSettled(batches.map(function (batch) {
+        return fetch("/backup/yadisk/links", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ paths: batch })
+        }).then(function (response) {
             if (!response.ok) throw new Error("Не удалось получить ссылки Яндекс.Диска");
             return response.json();
-        })
-        .then(function (links) {
-            document.querySelectorAll("a[data-disk-path]").forEach(function (anchor) {
-                const url = links[anchor.dataset.diskPath];
-                if (url) anchor.href = url;
-            });
-        })
-        .catch(function (error) {
-            console.warn("Не удалось обновить ссылки на файлы:", error);
         });
+    })).then(function (results) {
+        results.forEach(function (result) {
+            if (result.status === "fulfilled") Object.assign(links, result.value);
+        });
+        document.querySelectorAll("a[data-disk-path]").forEach(function (anchor) {
+            const url = links[anchor.dataset.diskPath];
+            if (url) anchor.href = url;
+        });
+    });
 }
 </script>
 </body>
