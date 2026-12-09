@@ -614,7 +614,7 @@ class Keyboard:
         if windows:
             buttons.append([Keyboard._btn("❌ Удалить окно", "remove_window")])
             buttons.append([Keyboard._btn("🗑️ Очистить все окна", "clear_windows")])
-        buttons.append([Keyboard._btn(f"🔄 Автозапуск: {'✅' if auto else '❌'}", "toggle_auto")])
+            buttons.append([Keyboard._btn(f"🔄 Автозапуск: {'✅' if auto else '❌'}", "toggle_auto")])
         buttons.append([Keyboard._btn("◀️ Назад", "settings")])
         return InlineKeyboardMarkup(buttons)
     
@@ -1414,12 +1414,14 @@ class MenuRenderer:
         windows = _visible_schedule_windows(status.get('windows', []))
         auto: bool = status.get('auto_enabled', False)
         
-        lines: List[str] = [f"🕐 ОКНА РАБОТЫ\n", f"🤖 Автозапуск: {'✅ Вкл' if auto else '❌ Выкл'}\n"]
+        lines: List[str] = ["🕐 ОКНА РАБОТЫ\n"]
         if windows:
+            lines.append(f"🤖 Автозапуск: {'✅ Вкл' if auto else '❌ Выкл'}\n")
             lines.append("📋 Окна:")
             lines.extend([f"   • {w['start']} – {w['end']}" for w in windows])
         else:
             lines.append("❌ Окна не заданы")
+            lines.append("Добавьте окно, чтобы настроить автозапуск")
         return "\n".join(lines), Keyboard.windows(windows, auto)
     
     async def _render_chats(self, **kwargs) -> Tuple[str, InlineKeyboardMarkup]:

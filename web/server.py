@@ -945,6 +945,9 @@ def clear_windows():
 
 @backup_bp.route('/settings/toggle_auto', methods=['POST'])
 def toggle_auto():
+    windows = call_db("get_windows")
+    if not windows:
+        return redirect(url_for('backup.settings'))
     call_db("toggle_auto_enabled")
     return redirect(url_for('backup.settings'))
 

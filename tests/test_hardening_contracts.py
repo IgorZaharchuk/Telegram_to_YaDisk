@@ -77,6 +77,18 @@ class HardeningContractTests(unittest.TestCase):
             with patch.object(db, "get_windows", new=AsyncMock(return_value=[])):
                 self.assertFalse(asyncio.run(db.should_run_now()))
 
+    def test_telegram_auto_toggle_is_hidden_without_schedule_windows(self):
+        from telegram_bot import Keyboard
+
+        markup = Keyboard.windows([], auto=True)
+        callback_data = [
+            button.callback_data
+            for row in markup.inline_keyboard
+            for button in row
+        ]
+        self.assertNotIn("toggle_auto", callback_data)
+        self.assertIn("add_window", callback_data)
+
     def test_scheduler_uses_database_policy_for_empty_windows(self):
         source = (ROOT / "telegram_bot.py").read_text(encoding="utf-8")
         start = source.index("async def schedule_manager(")

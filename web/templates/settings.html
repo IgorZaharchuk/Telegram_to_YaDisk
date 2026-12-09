@@ -59,11 +59,13 @@
         <p class="muted">Нет окон работы</p>
         {% endif %}
 
+        {% if windows %}
         <form method="POST" action="{{ url_for('backup.toggle_auto') }}" class="mt-10">
             <button class="btn btn-blue btn-lg">
                 {% if auto %}🔄 Автозапуск: ✅ ВКЛ{% else %}🔄 Автозапуск: ❌ ВЫКЛ{% endif %}
             </button>
         </form>
+        {% endif %}
             </div>
         </details>
     </div>

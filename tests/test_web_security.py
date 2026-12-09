@@ -51,6 +51,15 @@ class WebSecurityTests(unittest.TestCase):
         self.assertIn(b"/backup/settings/remove_window/1", response.data)
         self.assertNotIn(b"/backup/settings/remove_window/0", response.data)
 
+    def test_auto_toggle_is_ignored_without_schedule_windows(self):
+        with patch.object(web_server, "call_db", return_value=[]) as call_db:
+            response = self.client.post(
+                "/backup/settings/toggle_auto",
+                headers={"Origin": "http://localhost"},
+            )
+        self.assertEqual(response.status_code, 302)
+        call_db.assert_called_once_with("get_windows")
+
     def test_manual_database_backup_starts_in_background(self):
         state = {
             "active_queue": False,
