@@ -1841,7 +1841,20 @@ async def handle_force_kill_confirm(uid: int, bot: Any, edit_id: Optional[int] =
     await show_main(uid, bot, edit_id)
 
 async def handle_clear_queue(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Очищает очередь через общий прикладной сервис."""
+    """Запрашивает подтверждение перед очисткой всей очереди."""
+    kb = InlineKeyboardMarkup([
+        [Keyboard._btn("✅ ДА, ОЧИСТИТЬ", "clear_queue_confirm")],
+        [Keyboard._btn("❌ НЕТ, НАЗАД", "admin")],
+    ])
+    await safe_edit_or_send(
+        bot, uid, edit_id,
+        "⚠️ Очистить всю очередь?\\n\\nБудут удалены все записи задач и данные об их обработке. Продолжить?",
+        kb, is_user_action=True
+    )
+
+
+async def handle_clear_queue_confirm(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
+    """Очищает очередь только после явного подтверждения."""
     service = await get_application_service()
     result = await service.clear_queue()
     if not result.ok:
@@ -1904,7 +1917,20 @@ async def handle_refresh_all_cache(uid: int, bot: Any, edit_id: Optional[int] = 
     await show_chats(uid, bot, edit_id)
 
 async def handle_remove_chat(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Удаляет чат через общий прикладной сервис."""
+    """Запрашивает подтверждение перед удалением чата и его данных."""
+    kb = InlineKeyboardMarkup([
+        [Keyboard._btn("✅ ДА, УДАЛИТЬ", f"remove_chat_confirm:{chat_id}")],
+        [Keyboard._btn("❌ НЕТ, НАЗАД", f"chat_manage:{chat_id}")],
+    ])
+    await safe_edit_or_send(
+        bot, uid, edit_id,
+        f"⚠️ Удалить чат {chat_id} полностью?\\n\\nИстория, очередь и статистика этого чата будут удалены. Файлы на Яндекс.Диске и в папке загрузок останутся.",
+        kb, is_user_action=True
+    )
+
+
+async def handle_remove_chat_confirm(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
+    """Удаляет чат только после явного подтверждения."""
     service = await get_application_service()
     result = await service.delete_chat(chat_id)
     if not result.ok:
@@ -2403,6 +2429,7 @@ class CallbackRouter:
             "force_kill": lambda c, b, u, a, e, ctx: handle_force_kill(u, b, e, c),
             "force_kill_confirm": lambda c, b, u, a, e, ctx: handle_force_kill_confirm(u, b, e, c),
             "clear_queue": lambda c, b, u, a, e, ctx: handle_clear_queue(u, b, e, c),
+            "clear_queue_confirm": lambda c, b, u, a, e, ctx: handle_clear_queue_confirm(u, b, e, c),
             "cleanup_temp": lambda c, b, u, a, e, ctx: handle_cleanup_temp(u, b, e, c),
             "errors_clear": lambda c, b, u, a, e, ctx: handle_errors_clear(u, b, e, c),
             "refresh_all_cache": lambda c, b, u, a, e, ctx: handle_refresh_all_cache(u, b, e, c),
@@ -2413,6 +2440,7 @@ class CallbackRouter:
             "add_chat": lambda c, b, u, a, e, ctx: handle_add_chat(u, b, ctx, e, c),
             "chat_manage": lambda c, b, u, a, e, ctx: show_chat_manage(u, b, int(a[0]), e),
             "remove_chat": lambda c, b, u, a, e, ctx: handle_remove_chat(u, b, int(a[0]), e, c),
+            "remove_chat_confirm": lambda c, b, u, a, e, ctx: handle_remove_chat_confirm(u, b, int(a[0]), e, c),
             "reset_errors": lambda c, b, u, a, e, ctx: handle_reset_errors(u, b, int(a[0]), e, c),
             "refresh_cache": lambda c, b, u, a, e, ctx: handle_refresh_cache(u, b, int(a[0]), e, c),
             "remove_window_idx": lambda c, b, u, a, e, ctx: handle_remove_window_idx(u, b, int(a[0]), e, c),
