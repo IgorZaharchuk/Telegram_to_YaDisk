@@ -39,6 +39,6 @@ echo
 echo "Зависимости и права доступа настроены."
 echo "Скрипт не изменял Nginx, htpasswd, сертификаты, SSL или сайты."
 echo "Запуск веб-панели (из каталога проекта):"
-echo "  venv/bin/gunicorn -w 1 -b 127.0.0.1:5000 web.server:app --timeout 30"
+echo "  venv/bin/gunicorn -w 1 -b 127.0.0.1:5000 web.server:app --timeout 60"
 echo
 echo "Настройте существующий reverse proxy вручную, сохранив текущую авторизацию и TLS."
