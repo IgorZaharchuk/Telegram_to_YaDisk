@@ -157,5 +157,43 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(empty_topic["error_count"], 0)
 
 
+    async def test_paginated_queries_use_unique_tie_breakers(self):
+        await self.connection.executescript("""
+            INSERT INTO queue_items (key, created_at, status) VALUES
+                ('queue-a', 100, 'pending_check'),
+                ('queue-b', 100, 'pending_check');
+            INSERT INTO history (timestamp, status) VALUES
+                (100, 'older-id'),
+                (100, 'newer-id');
+            INSERT INTO files
+                (chat_id, topic_id, message_id, filename, size, timestamp)
+            VALUES
+                (123, 0, 10, 'same.jpg', 100, 100),
+                (123, 0, 20, 'same.jpg', 100, 100);
+        """)
+        await self.connection.commit()
+
+        queue_first = await self.manager.get_queue_page(1, 1)
+        queue_second = await self.manager.get_queue_page(2, 1)
+        self.assertEqual(
+            [queue_first["items"][0]["key"], queue_second["items"][0]["key"]],
+            ["queue-b", "queue-a"],
+        )
+
+        history_first = await self.manager.get_history_page(1, 1)
+        history_second = await self.manager.get_history_page(2, 1)
+        self.assertEqual(
+            [item["id"] for item in history_first["items"][:1] + history_second["items"][:1]],
+            [2, 1],
+        )
+
+        files_first = await self.manager.get_topic_files_page(123, 0, sort_by="name", page=1, per_page=1)
+        files_second = await self.manager.get_topic_files_page(123, 0, sort_by="name", page=2, per_page=1)
+        self.assertEqual(
+            [item["message_id"] for item in files_first["files"] + files_second["files"]],
+            [10, 20],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
