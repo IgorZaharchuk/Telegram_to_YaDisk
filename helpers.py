@@ -6,6 +6,7 @@ safe .env updates live here to avoid scattering small production modules.
 from __future__ import annotations
 
 import asyncio
+import errno
 import fcntl
 import json
 import logging
@@ -24,15 +25,50 @@ from telegram import Bot
 from database import DatabaseManager
 
 
-def get_telegram_session_dir() -> Path:
-    """Return the private project session directory, enforcing owner-only access."""
-    session_dir = Path(__file__).resolve().parent / "sessions"
+def get_telegram_session_dir(legacy_workdir: str | os.PathLike[str] | None = None) -> Path:
+    """Return the private session directory and migrate a safe legacy session if present."""
+    project_dir = Path(__file__).resolve().parent
+    session_dir = project_dir / "sessions"
     if session_dir.is_symlink():
         raise RuntimeError("Telegram session directory must not be a symlink")
     session_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not session_dir.is_dir():
         raise RuntimeError("Telegram session path is not a directory")
     os.chmod(session_dir, 0o700)
+
+    if legacy_workdir is not None:
+        legacy_dir = Path(legacy_workdir).expanduser()
+        if not legacy_dir.is_absolute():
+            legacy_dir = project_dir / legacy_dir
+        legacy_session = legacy_dir / "user_session.session"
+        target_session = session_dir / "user_session.session"
+        if (
+            legacy_dir.resolve() != session_dir.resolve()
+            and not target_session.exists()
+            and legacy_session.is_file()
+            and not legacy_session.is_symlink()
+        ):
+            sidecars = [
+                Path(f"{legacy_session}-wal"),
+                Path(f"{legacy_session}-shm"),
+            ]
+            if not any(path.exists() for path in sidecars):
+                try:
+                    os.replace(legacy_session, target_session)
+                except OSError as error:
+                    if error.errno != errno.EXDEV:
+                        raise
+                else:
+                    os.chmod(target_session, 0o600)
+                    return session_dir
+            # Keep a legacy database with SQLite sidecars (or on another
+            # filesystem) in place, but protect every session file explicitly.
+            os.chmod(legacy_session, 0o600)
+            for sidecar in sidecars:
+                if sidecar.is_file() and not sidecar.is_symlink():
+                    os.chmod(sidecar, 0o600)
+            return legacy_dir
+
     return session_dir
 
 
