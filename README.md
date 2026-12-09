@@ -27,7 +27,7 @@
 - FFmpeg (для сжатия видео)
 - cpulimit (опционально, для ограничения CPU при сжатии)
 - libheif-examples (для конвертации HEIC)
-- SQLite3
+- SQLite 3.35+ (требуется для SQL `RETURNING`)
 - Система Linux (рекомендуется) или macOS
 
 ## 🛠 БЫСТРАЯ УСТАНОВКА
