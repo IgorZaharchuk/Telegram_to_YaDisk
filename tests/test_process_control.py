@@ -49,6 +49,23 @@ class ProcessControlTests(unittest.TestCase):
             with mock.patch.object(process_control.psutil, 'process_iter', return_value=[process]):
                 self.assertEqual(process_control.find_owned_script_process(script), 12345)
                 self.assertIsNone(process_control.find_owned_script_process(script, exclude_pid=12345))
+    def test_legacy_numeric_pid_file_is_read_as_legacy_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "backup.pid"
+            path.write_text("12345\\n", encoding="utf-8")
+
+            self.assertEqual(
+                process_control._read_record(path),
+                {"pid": 12345, "script": None, "start_time": None},
+            )
+
+    def test_invalid_legacy_pid_file_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "backup.pid"
+            path.write_text("1", encoding="utf-8")
+
+            self.assertIsNone(process_control._read_record(path))
+
     def test_pid_file_is_atomic_json_with_owner_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "backup.pid"
