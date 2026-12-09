@@ -153,7 +153,8 @@ class WebSecurityTests(unittest.TestCase):
         }
         with (
             patch.object(web_server, "call_db", side_effect=[running, None]) as call_db,
-            patch.object(web_server, "is_instance_locked", return_value=False),
+            patch.object(web_server, "acquire_instance_lock", return_value=303) as acquire,
+            patch.object(web_server, "release_instance_lock") as release,
         ):
             response = self.client.get("/backup/settings/db-backup/status")
 
@@ -161,6 +162,8 @@ class WebSecurityTests(unittest.TestCase):
         self.assertEqual(response.get_json()["status"]["status"], "interrupted")
         self.assertIn("прерван", response.get_json()["status"]["message"])
         self.assertEqual(call_db.call_args.args[0], "set_app_state")
+        acquire.assert_called_once_with(web_server.DB_BACKUP_LOCK_FILE)
+        release.assert_called_once_with(303)
 
     def test_add_chat_uses_shared_telegram_verification_service(self):
         with patch.object(
