@@ -123,6 +123,29 @@ class DatabaseBackupTests(unittest.TestCase):
         prune_remote.assert_not_called()
         prune_local.assert_not_called()
 
+    def test_corrupted_matching_snapshot_is_not_reused(self):
+        with (
+            patch.object(db_backup, "_upload_snapshot", new=AsyncMock()),
+            patch.object(db_backup, "_prune_remote"),
+            patch.object(db_backup, "_prune_local"),
+        ):
+            first = self._create()
+
+        old_path = Path(first["local_path"])
+        old_path.write_bytes(b"corrupted snapshot")
+
+        with (
+            patch.object(db_backup, "_upload_snapshot", new=AsyncMock()),
+            patch.object(db_backup, "_prune_remote"),
+            patch.object(db_backup, "_prune_local"),
+        ):
+            second = self._create()
+
+        self.assertTrue(second["created"])
+        self.assertNotEqual(second["local_path"], str(old_path))
+        self.assertTrue(Path(second["local_path"]).is_file())
+        self.assertEqual(db_backup._sha256(Path(second["local_path"])), second["sha256"])
+
     def test_reused_snapshot_is_renamed_newest_before_local_pruning(self):
         with (
             patch.object(db_backup, "_upload_snapshot", new=AsyncMock()),
