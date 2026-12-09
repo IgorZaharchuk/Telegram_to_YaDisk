@@ -70,6 +70,13 @@ class WebTemplateTests(unittest.TestCase):
         self.assertIn("JSON.stringify(diskPaths)", source)
         self.assertNotIn('var fp=[{% for f in files %}', source)
 
+    def test_topic_preview_fetch_uses_post_json(self):
+        source = (TEMPLATE_DIR / "topic_files.html").read_text(encoding="utf-8")
+        self.assertIn('method: "POST"', source)
+        self.assertIn('headers: { "Content-Type": "application/json" }', source)
+        self.assertIn('JSON.stringify({ paths: diskPaths })', source)
+        self.assertNotIn('fetch("/backup/yadisk/links?paths=', source)
+
     def test_dashboard_chat_names_link_to_chat_detail(self):
         source = (TEMPLATE_DIR / "dashboard.html").read_text(encoding="utf-8")
         self.assertIn("url_for('backup.chat_detail', chat_id=c.chat_id)", source)

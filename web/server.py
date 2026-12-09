@@ -1161,28 +1161,37 @@ def yadisk_file():
         return "Ошибка обработки файла", 500
 
 
-@backup_bp.route('/yadisk/links')
+@backup_bp.route('/yadisk/links', methods=['GET', 'POST'])
 def yadisk_links():
     """Возвращает ограниченное число прямых ссылок для файлов бэкапа."""
-    raw_paths = request.args.get('paths', '')
-    if not raw_paths or not YA_TOKEN:
-        return jsonify({})
-
-    # This endpoint is called for one paginated topic view (30 files).
-    # Bound request work and reject paths outside the configured backup root.
-    if len(raw_paths) > 50 * 1024:
-        abort(413)
-    try:
-        decoded_paths = json.loads(raw_paths)
-        if not isinstance(decoded_paths, list) or not all(
-            isinstance(path, str) for path in decoded_paths
+    if request.method == 'POST':
+        payload = request.get_json(silent=True)
+        requested_paths = payload.get('paths') if isinstance(payload, dict) else None
+        if not isinstance(requested_paths, list) or not all(
+            isinstance(path, str) for path in requested_paths
         ):
             abort(400)
-        requested_paths = decoded_paths
-    except json.JSONDecodeError:
-        # Keep support for older clients that used comma-separated paths.
-        requested_paths = raw_paths.split(',')
+    else:
+        raw_paths = request.args.get('paths', '')
+        if not raw_paths:
+            return jsonify({})
+        # Keep support for older clients that used JSON or comma-separated GET paths.
+        if len(raw_paths) > 50 * 1024:
+            abort(413)
+        try:
+            decoded_paths = json.loads(raw_paths)
+            if not isinstance(decoded_paths, list) or not all(
+                isinstance(path, str) for path in decoded_paths
+            ):
+                abort(400)
+            requested_paths = decoded_paths
+        except json.JSONDecodeError:
+            requested_paths = raw_paths.split(',')
 
+    if not YA_TOKEN:
+        return jsonify({})
+
+    # Bound request work and reject paths outside the configured backup root.
     paths = list(dict.fromkeys(path for path in requested_paths if path))
     if len(paths) > 50:
         abort(413)
