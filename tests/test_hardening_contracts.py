@@ -40,6 +40,10 @@ class HardeningContractTests(unittest.TestCase):
         self.assertIn("SQLite 3.35+", readme)
         self.assertIn("RETURNING", readme)
 
+    def test_readme_documents_actual_upload_recovery(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("pending_upload откатываются на pending_compress", readme)
+
     def test_main_preserves_unhandled_exception_reporting(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertNotIn("_sys.excepthook =", source)
