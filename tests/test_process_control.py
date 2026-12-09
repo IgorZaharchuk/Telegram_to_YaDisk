@@ -51,8 +51,18 @@ class ProcessControlTests(unittest.TestCase):
                 "cwd": directory,
                 "status": process_control.psutil.STATUS_RUNNING,
             }
-            with mock.patch.object(
-                process_control.psutil, "process_iter", return_value=[process]
+            original_resolve = Path.resolve
+
+            def resolve(path, *args, **kwargs):
+                if path == loop:
+                    raise RuntimeError("symlink loop")
+                return original_resolve(path, *args, **kwargs)
+
+            with (
+                mock.patch.object(
+                    process_control.psutil, "process_iter", return_value=[process]
+                ),
+                mock.patch.object(Path, "resolve", resolve),
             ):
                 self.assertIsNone(
                     process_control.find_owned_script_process(script)
