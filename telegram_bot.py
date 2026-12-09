@@ -1357,13 +1357,13 @@ class MenuRenderer:
             if not all_lines:
                 raise FileNotFoundError("Файл пуст или не найден")
             page = max(1, min(page, total_pages))
-            lines: List[str] = [f"📋 ЛОГ (стр. {page}/{total_pages})\\n", "```"]
+            lines: List[str] = [f"📋 ЛОГ (стр. {page}/{total_pages})\n", "```"]
             lines.extend([
                 line.strip()[:147] + "..." if len(line.strip()) > 150 else line.strip()
                 for line in all_lines
             ])
             lines.append("```")
-            text: str = "\\n".join(lines)[:C.MAX_MSG_LEN]
+            text: str = "\n".join(lines)[:C.MAX_MSG_LEN]
             kb: InlineKeyboardMarkup = Keyboard.logs(page, total_pages)
         except (OSError, ValueError):
             text = "📋 Лог пуст или файл не найден"
