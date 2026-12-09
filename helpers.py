@@ -23,6 +23,19 @@ import psutil
 from telegram import Bot
 from database import DatabaseManager
 
+
+def get_telegram_session_dir() -> Path:
+    """Return the private project session directory, enforcing owner-only access."""
+    session_dir = Path(__file__).resolve().parent / "sessions"
+    if session_dir.is_symlink():
+        raise RuntimeError("Telegram session directory must not be a symlink")
+    session_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not session_dir.is_dir():
+        raise RuntimeError("Telegram session path is not a directory")
+    os.chmod(session_dir, 0o700)
+    return session_dir
+
+
 def acquire_instance_lock(lock_path: str | os.PathLike[str]) -> Optional[int]:
     """Acquire an exclusive lifetime lock; return its fd or None if already held."""
     path = Path(lock_path)
