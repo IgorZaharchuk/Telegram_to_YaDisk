@@ -2911,12 +2911,12 @@ class DatabaseManager:
                 chat_top_rows = await rows(
                     """SELECT cs.*, cn.name FROM chat_stats cs
                        LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id
-                       ORDER BY cs.uploaded DESC LIMIT 10"""
+                       ORDER BY cs.uploaded DESC, cs.chat_id DESC LIMIT 10"""
                 )
                 chat_all_rows = await rows(
                     """SELECT cs.*, cn.name FROM chat_stats cs
                        LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id
-                       ORDER BY cs.uploaded DESC"""
+                       ORDER BY cs.uploaded DESC, cs.chat_id DESC"""
                 )
                 chat_overview_rows = await rows(
                     """SELECT cs.chat_id, cn.name, cs.total, cs.uploaded, cs.errors,
@@ -2936,7 +2936,7 @@ class DatabaseManager:
                        FROM topics t LEFT JOIN files f
                          ON f.chat_id = t.chat_id AND f.topic_id = t.topic_id
                        GROUP BY t.chat_id, t.topic_id, t.topic_name, t.is_selected
-                       ORDER BY t.chat_id, t.topic_name""",
+                       ORDER BY t.chat_id, t.topic_name, t.topic_id""",
                     (STATE_UPLOADED, STATE_NEW, STATE_UNLOADED, STATE_ERROR, STATE_SELECTED, STATE_SKIPPED)
                 )
                 app_rows = await rows(
