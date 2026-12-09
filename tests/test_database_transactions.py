@@ -356,26 +356,29 @@ class QueueRecoveryDatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.connection.close()
 
-    async def test_recovery_rolls_back_or_fails_or_discards_items_atomically(self):
+    async def test_recovery_rolls_back_inflight_items_regardless_of_retry_count(self):
         result = await self.manager.recover_stuck_queue_items(10)
-        self.assertEqual(result['stuck_count'], 1)
+        self.assertEqual(result['stuck_count'], 2)
         self.assertEqual(result['orphan_processing'], 1)
         self.assertEqual(result['orphan_progress'], 1)
         self.assertEqual(
             result['recovered'],
-            [('recover.jpg', 'pending_upload', 'pending_compress')],
+            [
+                ('recover.jpg', 'pending_upload', 'pending_compress'),
+                ('failed.jpg', 'pending_download', 'pending_check'),
+            ],
         )
         cursor = await self.connection.execute(
             "SELECT key, status FROM queue_items ORDER BY key"
         )
         self.assertEqual(
             [(row['key'], row['status']) for row in await cursor.fetchall()],
-            [('10:101', 'pending_compress'), ('10:102', 'failed')],
+            [('10:101', 'pending_compress'), ('10:102', 'pending_check')],
         )
         cursor = await self.connection.execute(
             "SELECT state FROM files WHERE chat_id=10 AND message_id=102"
         )
-        self.assertEqual((await cursor.fetchone())[0], database.STATE_ERROR)
+        self.assertEqual((await cursor.fetchone())[0], database.STATE_SELECTED)
 
     async def test_new_files_are_selected_only_inside_selected_topics(self):
         await self.connection.executescript("""
