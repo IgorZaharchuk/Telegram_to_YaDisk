@@ -232,8 +232,10 @@ def create_database_backup(
             (
                 path for path in destination_dir.iterdir()
                 if path.is_file()
+                and not path.is_symlink()
                 and BACKUP_PATTERN.fullmatch(path.name)
                 and path.name.endswith(f"_{digest}.sqlite3")
+                and _sha256(path) == digest
             ),
             None,
         )
