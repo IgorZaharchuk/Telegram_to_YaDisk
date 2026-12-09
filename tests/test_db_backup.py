@@ -276,6 +276,54 @@ class DatabaseBackupTests(unittest.TestCase):
         get.assert_called_once()
         self.assertEqual(deleted, [f"/backups/{names[0]}"])
 
+    def test_remote_backup_listing_paginates_by_full_page_size(self):
+        first_page = [
+            {"type": "file", "name": f"notes-{index}.txt", "path": f"/backups/notes-{index}.txt"}
+            for index in range(999)
+        ]
+        first_page.append({
+            "type": "file",
+            "name": "db_20261207T100000Z_" + "a" * 64 + ".sqlite3",
+            "path": "/backups/first.sqlite3",
+        })
+        second_page = [{
+            "type": "file",
+            "name": "db_20261207T110000Z_" + "b" * 64 + ".sqlite3",
+            "path": "/backups/second.sqlite3",
+        }]
+        first_response = Mock(status_code=200)
+        first_response.json.return_value = {"_embedded": {"items": first_page}}
+        second_response = Mock(status_code=200)
+        second_response.json.return_value = {"_embedded": {"items": second_page}}
+
+        with patch.object(
+            db_backup.requests, "get",
+            side_effect=[first_response, second_response],
+        ) as get:
+            items = db_backup._remote_backup_files("token", "/backups")
+
+        self.assertEqual([item["path"] for item in items], [
+            "/backups/first.sqlite3", "/backups/second.sqlite3"
+        ])
+        self.assertEqual(
+            [call.kwargs["params"]["offset"] for call in get.call_args_list],
+            [0, 1000],
+        )
+
+    def test_remote_listing_failure_prevents_any_pruning_deletes(self):
+        failed_listing = Mock(status_code=503)
+        failed_listing.raise_for_status.side_effect = db_backup.requests.HTTPError(
+            "temporary listing failure"
+        )
+        with (
+            patch.object(db_backup.requests, "get", return_value=failed_listing),
+            patch.object(db_backup.requests, "delete") as delete,
+            self.assertRaisesRegex(db_backup.requests.HTTPError, "temporary listing failure"),
+        ):
+            db_backup._prune_remote("token", "/backups", 1)
+
+        delete.assert_not_called()
+
     def test_remote_pruning_stops_after_delete_failure(self):
         names = [
             "db_20261207T100000Z_" + "a" * 64 + ".sqlite3",
