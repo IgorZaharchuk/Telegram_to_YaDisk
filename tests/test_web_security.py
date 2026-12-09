@@ -407,6 +407,29 @@ class WebSecurityTests(unittest.TestCase):
         self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(response.get_data(), b"payload")
 
+    def test_topic_media_links_stay_on_streaming_preview_proxy(self):
+        page = {
+            "files": [{
+                "state": 2, "remote_filename": "photo.jpg", "filename": "photo.jpg",
+                "file_type": "photo", "size": 1024, "message_id": 456,
+            }],
+            "chat_name": "chat",
+            "topic": {"topic_name": "topic"},
+            "stats": {"total": 1, "uploaded": 1, "selected": 0, "new": 0, "error": 0},
+            "total": 1,
+        }
+        with patch.object(
+            web_server, "call_db",
+            side_effect=[page, {"base_path": "/tg_backup"}],
+        ):
+            response = self.client.get("/backup/chat/123/topic/7")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"/backup/yadisk/file?path=", response.data)
+        self.assertNotIn(b"data-disk-path", response.data)
+        self.assertNotIn(b"/backup/yadisk/links", response.data)
+        self.assertNotIn(b"downloader.disk.yandex.ru", response.data)
+
     def test_project_paths_are_relative_to_source_tree(self):
         self.assertTrue(os.path.isfile(os.path.join(PROJECT_DIR, "main.py")))
         self.assertTrue(os.path.isfile(os.path.join(PROJECT_DIR, "web", "server.py")))
