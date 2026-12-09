@@ -1879,11 +1879,12 @@ async def handle_cleanup_temp(uid: int, bot: Any, edit_id: Optional[int] = None,
     )
 
 async def handle_errors_clear(uid: int, bot: Any, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Очищает ошибки через общий прикладной сервис."""
+    """Очищает ошибки только при остановленном backup/scan."""
     service = await get_application_service()
     result = await service.clear_errors()
     if not result.ok:
-        await send_temp_message(bot, uid, "⚠️ Не удалось очистить ошибки: backup/scan выполняется")
+        message = "⚠️ Сначала остановите backup или текущее сканирование" if result.code == "running" else "⚠️ Процесс запускается. Очистка отменена"
+        await send_temp_message(bot, uid, message)
         return
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, "✅ Ошибки очищены")
@@ -1942,9 +1943,14 @@ async def handle_remove_chat_confirm(uid: int, bot: Any, chat_id: int, edit_id: 
     await show_chats(uid, bot, edit_id)
 
 async def handle_reset_errors(uid: int, bot: Any, chat_id: int, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
-    """Сбрасывает ошибки чата."""
-    db: DatabaseManager = await get_db()
-    count: int = await db.reset_chat_errors(chat_id)
+    """Сбрасывает ошибки чата только при остановленном backup/scan."""
+    service = await get_application_service()
+    result = await service.reset_chat_errors(chat_id)
+    if not result.ok:
+        message = "⚠️ Сначала остановите backup или текущее сканирование" if result.code == "running" else "⚠️ Процесс запускается. Сброс отменён"
+        await send_temp_message(bot, uid, message)
+        return
+    count = result.value
     invalidate_bot_status_cache()
     if count > 0:
         await send_temp_message(bot, uid, f"✅ Сброшено {count} ошибок")
@@ -2138,13 +2144,18 @@ async def handle_files_save(uid: int, bot: Any, chat_id: int, topic_id: str, edi
 async def handle_files_reset_errors(uid: int, bot: Any, chat_id: int, topic_id: str,
                                     type_filter: str, status_filter: str, edit_id: Optional[int] = None, callback: Optional[Any] = None) -> None:
     """Сбрасывает ошибки файлов."""
-    db: DatabaseManager = await get_db()
     tid: int = int(topic_id) if topic_id != "0" else 0
     state: dict = await _bot_state.get_files_state(f"{uid}_{chat_id}_{topic_id}")
     current_page: int = state.get('page', 0)
     sort_by: str = state.get('sort_by', 'date')
     sort_order: str = state.get('sort_order', 'desc')
-    count = await db.reset_topic_errors(chat_id, tid)
+    service = await get_application_service()
+    result = await service.reset_topic_errors(chat_id, tid)
+    if not result.ok:
+        message = "⚠️ Сначала остановите backup или текущее сканирование" if result.code == "running" else "⚠️ Процесс запускается. Сброс отменён"
+        await send_temp_message(bot, uid, message)
+        return
+    count = result.value
     invalidate_bot_status_cache()
     await send_temp_message(bot, uid, f"✅ Сброшено {count} ошибок")
     await show_files(uid, bot, chat_id, topic_id, current_page, type_filter, status_filter, sort_by, sort_order, edit_id)
