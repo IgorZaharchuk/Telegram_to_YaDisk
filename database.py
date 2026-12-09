@@ -2712,10 +2712,10 @@ class DatabaseManager:
         return removed
     
     async def clear_windows(self) -> None:
-        """Очищает все окна работы."""
+        """Атомарно очищает окна работы и обновляет кэш после commit."""
         await self.ensure_loaded()
-        self._cache['windows'] = []
         await self._save_key('windows', [])
+        self._cache['windows'] = []
     
     async def set_auto_enabled(self, enabled: bool) -> None:
         """Включает/выключает автозапуск."""
