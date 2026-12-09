@@ -293,7 +293,10 @@ async function refresh() {
         }
 
         const statusDot = document.querySelector('.status-dot');
-        if (statusDot) statusDot.className = 'status-dot ' + (data.running ? 'running' : 'stopped');
+        if (statusDot) {
+            statusDot.classList.toggle('running', !!data.running);
+            statusDot.classList.toggle('stopped', !data.running);
+        }
         const blinker = document.getElementById('blinker');
         if (blinker) {
             blinker.textContent = '🟢';
