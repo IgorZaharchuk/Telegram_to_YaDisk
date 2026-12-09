@@ -88,7 +88,7 @@ class ApplicationService:
         return parts[0]
 
     async def resolve_and_add_chat(self, raw_identifier: str) -> OperationResult:
-        """Verify existing Telegram membership and add the chat under backup.lock."""
+        """Verify Telegram membership off-loop, then persist the chat under backup.lock."""
         identifier = self.normalize_chat_identifier(raw_identifier)
         if identifier is None:
             return OperationResult(False, "invalid_input")
@@ -98,7 +98,6 @@ class ApplicationService:
         if lock_fd is None:
             return OperationResult(False, "busy")
 
-        client = None
         try:
             api_id = int(os.getenv("API_ID", "0"))
             api_hash = os.getenv("API_HASH", "")
@@ -114,44 +113,56 @@ class ApplicationService:
             if not session_string and not (workdir / "user_session.session").is_file():
                 return OperationResult(False, "session_missing")
 
-            from pyrogram import Client
-            from pyrogram.enums import ChatMemberStatus
+            def resolve_membership() -> OperationResult:
+                async def resolve() -> OperationResult:
+                    from pyrogram import Client
+                    from pyrogram.enums import ChatMemberStatus
 
-            client_kwargs = {
-                "name": "user_session",
-                "api_id": api_id,
-                "api_hash": api_hash,
-                "workdir": str(workdir),
-                "in_memory": False,
-            }
-            if session_string:
-                client_kwargs["session_string"] = session_string
-            client = Client(**client_kwargs)
-            await client.start()
-            chat = await client.get_chat(identifier)
-            member = await client.get_chat_member(chat.id, "me")
-            allowed = {
-                ChatMemberStatus.OWNER,
-                ChatMemberStatus.ADMINISTRATOR,
-                ChatMemberStatus.MEMBER,
-            }
-            if member.status not in allowed and not (
-                member.status == ChatMemberStatus.RESTRICTED and member.is_member
-            ):
-                return OperationResult(False, "not_member")
-            chat_id = int(chat.id)
-            await self.database.add_chat_id(chat_id)
-            return OperationResult(True, "ok", chat_id)
+                    client = None
+                    try:
+                        client_kwargs = {
+                            "name": "user_session",
+                            "api_id": api_id,
+                            "api_hash": api_hash,
+                            "workdir": str(workdir),
+                            "in_memory": False,
+                        }
+                        if session_string:
+                            client_kwargs["session_string"] = session_string
+                        client = Client(**client_kwargs)
+                        await client.start()
+                        chat = await client.get_chat(identifier)
+                        member = await client.get_chat_member(chat.id, "me")
+                        allowed = {
+                            ChatMemberStatus.OWNER,
+                            ChatMemberStatus.ADMINISTRATOR,
+                            ChatMemberStatus.MEMBER,
+                        }
+                        if member.status not in allowed and not (
+                            member.status == ChatMemberStatus.RESTRICTED and member.is_member
+                        ):
+                            return OperationResult(False, "not_member")
+                        return OperationResult(True, "ok", int(chat.id))
+                    finally:
+                        try:
+                            if client is not None and client.is_connected:
+                                await client.stop()
+                        except Exception:
+                            pass
+
+                return asyncio.run(resolve())
+
+            # Pyrogram owns its own event loop; do not block the shared DB loop
+            # while Telegram performs network I/O.
+            result = await asyncio.to_thread(resolve_membership)
+            if not result.ok:
+                return result
+            await self.database.add_chat_id(int(result.value))
+            return result
         except Exception:
             return OperationResult(False, "telegram_or_database_error")
         finally:
-            try:
-                if client is not None and client.is_connected:
-                    await client.stop()
-            except Exception:
-                pass
-            finally:
-                release_instance_lock(lock_fd)
+            release_instance_lock(lock_fd)
 
     async def start_backup(
         self,
