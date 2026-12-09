@@ -1848,7 +1848,7 @@ async def handle_clear_queue(uid: int, bot: Any, edit_id: Optional[int] = None, 
     ])
     await safe_edit_or_send(
         bot, uid, edit_id,
-        "⚠️ Очистить всю очередь?\\n\\nБудут удалены все записи задач и данные об их обработке. Продолжить?",
+        "⚠️ Очистить всю очередь?\n\nБудут удалены все записи задач и данные об их обработке. Продолжить?",
         kb, is_user_action=True
     )
 
@@ -1924,7 +1924,7 @@ async def handle_remove_chat(uid: int, bot: Any, chat_id: int, edit_id: Optional
     ])
     await safe_edit_or_send(
         bot, uid, edit_id,
-        f"⚠️ Удалить чат {chat_id} полностью?\\n\\nИстория, очередь и статистика этого чата будут удалены. Файлы на Яндекс.Диске и в папке загрузок останутся.",
+        f"⚠️ Удалить чат {chat_id} полностью?\n\nИстория, очередь и статистика этого чата будут удалены. Файлы на Яндекс.Диске и в папке загрузок останутся.",
         kb, is_user_action=True
     )
 
