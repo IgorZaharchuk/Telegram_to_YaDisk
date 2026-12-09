@@ -25,6 +25,13 @@ class FakeFloodWait(Exception):
 
 
 class RateLimiterConcurrencyTests(unittest.IsolatedAsyncioTestCase):
+    def test_invalid_rate_limiter_settings_are_rejected(self):
+        with patch("telegram_client.HAS_AIO_LIMITER", False):
+            for max_calls, period in ((0, 60), (-1, 60), (1, 0), (1, float("inf"))):
+                with self.subTest(max_calls=max_calls, period=period):
+                    with self.assertRaises(ValueError):
+                        tg_module.RateLimiter(max_calls=max_calls, period=period)
+
     async def test_fallback_limiter_rechecks_slots_after_concurrent_wakeups(self):
         with patch("telegram_client.HAS_AIO_LIMITER", False):
             limiter = tg_module.RateLimiter(max_calls=2, period=0.05)
