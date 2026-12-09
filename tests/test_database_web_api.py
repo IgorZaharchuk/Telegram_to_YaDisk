@@ -163,8 +163,10 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
                 ('queue-a', 100, 'pending_check'),
                 ('queue-b', 100, 'pending_check');
             INSERT INTO history (timestamp, status) VALUES
-                (100, 'older-id'),
-                (100, 'newer-id');
+                (100, 'history-1'),
+                (100, 'history-2'),
+                (100, 'history-3'),
+                (100, 'history-4');
             INSERT INTO files
                 (chat_id, topic_id, message_id, filename, size, timestamp)
             VALUES
@@ -183,8 +185,8 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         history_first = await self.manager.get_history_page(1, 1)
         history_second = await self.manager.get_history_page(2, 1)
         self.assertEqual(
-            [item["id"] for item in history_first["items"][:1] + history_second["items"][:1]],
-            [2, 1],
+            [item["id"] for item in history_first["items"] + history_second["items"]],
+            [4, 3, 2, 1],
         )
 
         files_first = await self.manager.get_topic_files_page(123, 0, sort_by="name", page=1, per_page=1)
