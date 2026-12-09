@@ -1474,7 +1474,7 @@ class SettingsJsonValidationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await manager.is_auto_enabled())
 
     async def test_download_dir_rejects_invalid_values(self):
-        invalid_values = (123, "", "   ", "../outside", ".", "/", "bad\\x00path", "x" * 513)
+        invalid_values = (123, "", "   ", "../outside", ".", "/", "bad" + chr(0) + "path", "x" * 513)
         for value in invalid_values:
             with self.subTest(value=value):
                 manager = object.__new__(DatabaseManager)
