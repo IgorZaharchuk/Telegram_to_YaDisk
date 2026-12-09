@@ -20,7 +20,7 @@ import secrets
 from html import escape as html_escape
 from pathlib import Path
 from typing import Optional, Dict, List, Tuple, Any, Set, Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from dataclasses import dataclass, field
 
 from telegram import (
@@ -1120,7 +1120,13 @@ async def watch_menu(uid: int, bot: Any, menu_name: str, format_func: Callable, 
                         finally:
                             await _bot_state.set_editing(uid, False)
             except RetryAfter as e:
-                wait = min(e.retry_after + 5, 120)
+                raw_wait = e.retry_after
+                retry_seconds = (
+                    raw_wait.total_seconds()
+                    if isinstance(raw_wait, timedelta)
+                    else float(raw_wait)
+                )
+                wait = min(retry_seconds + 5, 120)
                 logger.warning(f"🌊 Watcher flood: ждём {wait}с")
                 await asyncio.sleep(wait)
                 errors = 0
