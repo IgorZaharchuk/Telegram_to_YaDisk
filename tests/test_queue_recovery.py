@@ -643,6 +643,30 @@ class QueueScanNotificationTests(unittest.IsolatedAsyncioTestCase):
             "Проверено чатов: 2\n"
             "Найдено новых файлов: 5"
         )
+    
+    async def test_incremental_scan_failure_clears_stale_progress_and_propagates(self):
+        queue = QueueSystem.__new__(QueueSystem)
+        queue._shutdown_manager = None
+        queue.processor = type("Processor", (), {
+            "_get_chat_name": AsyncMock(return_value="Chat A")
+        })()
+        queue.db = type("FakeDB", (), {
+            "update_scan_progress": AsyncMock(),
+            "clear_scan_progress": AsyncMock(),
+        })()
+        queue.tg = type("Telegram", (), {
+            "incremental_scan_chat": AsyncMock(
+                side_effect=RuntimeError("Telegram history unavailable")
+            )
+        })()
+        queue.notifier = type("Notifier", (), {"send": AsyncMock()})()
+
+        with self.assertRaisesRegex(RuntimeError, "Telegram history unavailable"):
+            await queue._scan_new_files([1])
+
+        queue.db.clear_scan_progress.assert_awaited_once()
+        queue.notifier.send.assert_not_awaited()
+
 
 
 if __name__ == "__main__":
