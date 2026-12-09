@@ -202,7 +202,7 @@ def read_log(path, lines=500):
     try:
         with open(path, 'r', errors='ignore') as stream:
             return list(deque(stream, maxlen=lines))
-    except FileNotFoundError:
+    except OSError:
         return []
 
 
@@ -430,6 +430,7 @@ def logs():
     
     total_lines = len(all_lines)
     total_pages = max(1, (total_lines + per_page - 1) // per_page)
+    page = max(1, min(page, total_pages))
     # page 1 = самые свежие (конец), page N = старее
     start = total_lines - (page * per_page)
     if start < 0:
