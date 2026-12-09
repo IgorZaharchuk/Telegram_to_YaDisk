@@ -13,6 +13,36 @@ class WebSecurityTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
 
+
+    def test_invalid_chat_ids_return_not_found_without_database_calls(self):
+        with patch.object(web_server, "call_db") as call_db:
+            for path in (
+                "/backup/chat/not-a-number",
+                "/backup/api/chat/not-a-number/status",
+                "/backup/chat/not-a-number/topic/1",
+            ):
+                with self.subTest(path=path):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 404)
+        call_db.assert_not_called()
+
+    def test_read_log_returns_only_requested_tail(self):
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False) as stream:
+            path = stream.name
+            stream.writelines(f"line-{number}\\n" for number in range(10000))
+        try:
+            self.assertEqual(
+                web_server.read_log(path, 3),
+                ["line-9997\\n", "line-9998\\n", "line-9999\\n"],
+            )
+            self.assertEqual(web_server.read_log(path, 0), [])
+        finally:
+            os.unlink(path)
+
+    def test_read_log_returns_empty_for_missing_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(web_server.read_log(os.path.join(directory, "missing.log")), [])
+
     def test_cross_origin_mutation_is_rejected(self):
         response = self.client.post(
             "/backup/not-a-real-action",

@@ -28,6 +28,7 @@ __version__ = "0.20.0"
 """
 
 import json, time, shutil, threading
+from collections import deque
 from datetime import datetime
 from flask import Flask, abort, render_template, request, redirect, url_for, Blueprint, jsonify
 
@@ -196,9 +197,20 @@ def get_heartbeat_age():
         return 0
 
 def read_log(path, lines=500):
-    if not os.path.exists(path): return []
-    with open(path, 'r', errors='ignore') as f:
-        return f.readlines()[-lines:]
+    if lines <= 0:
+        return []
+    try:
+        with open(path, 'r', errors='ignore') as stream:
+            return list(deque(stream, maxlen=lines))
+    except FileNotFoundError:
+        return []
+
+
+def _parse_chat_id(chat_id):
+    try:
+        return int(chat_id)
+    except (TypeError, ValueError):
+        abort(404)
 
 
 def get_chat_ids_from_settings():
@@ -471,7 +483,7 @@ def chats():
 
 @backup_bp.route('/chat/<path:chat_id>')
 def chat_detail(chat_id):
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     details = call_db("get_chat_detail", chat_id, timeout=15)
     return render_template('chat_detail.html',
         chat_id=chat_id, name=details['name'], stats=details['stats'],
@@ -480,7 +492,7 @@ def chat_detail(chat_id):
 @backup_bp.route('/api/chat/<path:chat_id>/status')
 def chat_status(chat_id):
     """Live status for one chat detail page; read-only polling endpoint."""
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     details = call_db("get_chat_detail", chat_id, timeout=10)
     scan = details['scan']
     return jsonify({
@@ -495,7 +507,7 @@ def chat_status(chat_id):
 
 @backup_bp.route('/chat/<path:chat_id>/topic/<int:topic_id>')
 def topic_files(chat_id, topic_id):
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     type_filter = request.form.get('type', request.args.get('type', 'all'))
     status_filter = request.form.get('status', request.args.get('status', 'all'))
     sort_by = request.form.get('sort', request.args.get('sort', 'date'))
@@ -817,7 +829,7 @@ def reset_all_stats():
 @backup_bp.route('/chat/<path:chat_id>/delete', methods=['POST'])
 def delete_chat(chat_id):
     try:
-        chat_id = int(chat_id)
+        chat_id = _parse_chat_id(chat_id)
     except (TypeError, ValueError):
         abort(404)
     try:
@@ -832,14 +844,14 @@ def delete_chat(chat_id):
 
 @backup_bp.route('/chat/<path:chat_id>/reset_errors', methods=['POST'])
 def reset_chat_errors(chat_id):
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     call_db("reset_chat_errors", chat_id)
     return redirect(url_for('backup.chat_detail', chat_id=chat_id))
 
 
 @backup_bp.route('/chat/<path:chat_id>/refresh_cache', methods=['POST'])
 def refresh_cache(chat_id):
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     result = call_application(
         "start_full_scan", [PYTHON, MAIN_PY], PROJECT_DIR, chat_id
     )
@@ -871,7 +883,7 @@ def deselect_topic(chat_id, topic_id):
 
 @backup_bp.route('/file/<path:chat_id>/<int:message_id>/toggle', methods=['POST'])
 def toggle_file(chat_id, message_id):
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     topic_id = request.args.get('topic_id', 0, type=int)
     call_db("toggle_file_selected", chat_id, topic_id, message_id)
     return redirect(request.referrer or url_for('backup.topic_files', chat_id=chat_id, topic_id=topic_id))
@@ -908,14 +920,14 @@ def _redirect_topic_files(chat_id, topic_id):
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select_all', methods=['POST'])
 def select_all_topic_files(chat_id, topic_id):
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     _select_topic_files(chat_id, topic_id, include_uploaded=True)
     return _redirect_topic_files(chat_id, topic_id)
 
 
 @backup_bp.route('/topic/<path:chat_id>/<int:topic_id>/select_unuploaded', methods=['POST'])
 def select_unuploaded_files(chat_id, topic_id):
-    chat_id = int(chat_id)
+    chat_id = _parse_chat_id(chat_id)
     _select_topic_files(chat_id, topic_id, include_uploaded=False)
     return _redirect_topic_files(chat_id, topic_id)
 
