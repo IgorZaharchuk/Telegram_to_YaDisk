@@ -1473,11 +1473,27 @@ class SettingsJsonValidationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(await manager.is_auto_enabled())
 
-    async def test_download_dir_must_be_a_nonempty_string(self):
-        manager = object.__new__(DatabaseManager)
-        manager._get_setting_value = AsyncMock(return_value={"download_dir": 123})
+    async def test_download_dir_rejects_invalid_values(self):
+        invalid_values = (123, "", "   ", "../outside", ".", "/", "bad\\x00path", "x" * 513)
+        for value in invalid_values:
+            with self.subTest(value=value):
+                manager = object.__new__(DatabaseManager)
+                manager._get_setting_value = AsyncMock(
+                    return_value={"download_dir": value}
+                )
+                self.assertEqual(await manager.get_download_dir(), "downloads")
 
-        self.assertEqual(await manager.get_download_dir(), "downloads")
+    async def test_download_dir_expands_home_directory(self):
+        with tempfile.TemporaryDirectory() as home:
+            with patch.dict("os.environ", {"HOME": home}):
+                manager = object.__new__(DatabaseManager)
+                manager._get_setting_value = AsyncMock(
+                    return_value={"download_dir": "~/custom-downloads"}
+                )
+                self.assertEqual(
+                    await manager.get_download_dir(),
+                    str(Path(home) / "custom-downloads"),
+                )
 
 
 class AppStateJsonValidationTests(unittest.IsolatedAsyncioTestCase):
