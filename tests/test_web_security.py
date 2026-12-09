@@ -60,6 +60,19 @@ class WebSecurityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(web_server.read_log(os.path.join(directory, "missing.log")), [])
 
+    def test_read_log_returns_empty_when_file_cannot_be_read(self):
+        with patch("builtins.open", side_effect=PermissionError("denied")):
+            self.assertEqual(web_server.read_log("/protected/backup.log"), [])
+
+    def test_logs_route_clamps_page_to_available_range(self):
+        with (
+            patch.object(web_server, "read_log", return_value=["line\\n"]),
+            patch.object(web_server, "render_template", return_value="ok") as render,
+        ):
+            response = self.client.get("/backup/logs?page=999")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(render.call_args.kwargs["page"], 1)
+
     def test_cross_origin_mutation_is_rejected(self):
         response = self.client.post(
             "/backup/not-a-real-action",
