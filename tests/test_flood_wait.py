@@ -466,5 +466,24 @@ class BotApiFloodWaitTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(db.values[-1], db.values[0])
 
 
+class ScanProgressCleanupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_scan_only_failure_clears_stale_progress_and_propagates(self):
+        downloader = TelegramDownloader.__new__(TelegramDownloader)
+        downloader._shutdown = False
+        downloader.full_scan_chat = AsyncMock(
+            side_effect=RuntimeError("Telegram history unavailable")
+        )
+        db = type("FakeDB", (), {
+            "get_chat_ids": AsyncMock(return_value=[42]),
+            "get_chat_name": AsyncMock(return_value="Test chat"),
+            "clear_scan_progress": AsyncMock(),
+        })()
+
+        with self.assertRaisesRegex(RuntimeError, "Telegram history unavailable"):
+            await downloader.scan_all_chats(db, full=True)
+
+        db.clear_scan_progress.assert_awaited_once()
+
+
 if __name__ == "__main__":
     unittest.main()
