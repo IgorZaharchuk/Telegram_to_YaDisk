@@ -29,11 +29,11 @@ class WebSecurityTests(unittest.TestCase):
     def test_read_log_returns_only_requested_tail(self):
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False) as stream:
             path = stream.name
-            stream.writelines(f"line-{number}\\n" for number in range(10000))
+            stream.writelines(f"line-{number}\n" for number in range(10000))
         try:
             self.assertEqual(
                 web_server.read_log(path, 3),
-                ["line-9997\\n", "line-9998\\n", "line-9999\\n"],
+                ["line-9997\n", "line-9998\n", "line-9999\n"],
             )
             self.assertEqual(web_server.read_log(path, 0), [])
         finally:
