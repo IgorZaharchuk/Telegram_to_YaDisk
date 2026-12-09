@@ -377,6 +377,46 @@ class FileProcessor:
         self.qs = queue_system
         self._chat_name_cache: Dict[int, str] = {}
         self._topic_name_cache: Dict[str, str] = {}
+        self._md5_cache: Dict[str, Tuple[Tuple[int, int, int, int, int], str]] = {}
+
+    def _get_cached_md5(self, path: str) -> str:
+        """Reuse a hash only while the file's identity and metadata stay unchanged."""
+        cache = self._md5_cache
+        cache_path = os.path.abspath(path)
+
+        def signature(stat_result: os.stat_result) -> Tuple[int, int, int, int, int]:
+            return (
+                stat_result.st_dev, stat_result.st_ino, stat_result.st_size,
+                stat_result.st_mtime_ns, stat_result.st_ctime_ns,
+            )
+
+        try:
+            before = signature(os.stat(cache_path))
+        except OSError:
+            cache.pop(cache_path, None)
+            return ""
+
+        cached = cache.get(cache_path)
+        if cached and cached[0] == before:
+            return cached[1]
+
+        md5 = calculate_md5(cache_path)
+        if not md5:
+            cache.pop(cache_path, None)
+            return ""
+
+        try:
+            after = signature(os.stat(cache_path))
+        except OSError:
+            cache.pop(cache_path, None)
+            return md5
+        if after == before:
+            if cache_path not in cache and len(cache) >= 256:
+                cache.pop(next(iter(cache)))
+            cache[cache_path] = (after, md5)
+        else:
+            cache.pop(cache_path, None)
+        return md5
 
     # -------------------------------------------------------------------------
     # КЭШИРОВАНИЕ ИМЁН
@@ -474,7 +514,7 @@ class FileProcessor:
 
         local_md5 = None
         if local_path and os.path.exists(local_path):
-            local_md5 = await asyncio.to_thread(calculate_md5, local_path)
+            local_md5 = await asyncio.to_thread(self._get_cached_md5, local_path)
         if not local_md5:
             local_md5 = await self.db.get_file_md5(item.chat_id, item.message_id)
 
