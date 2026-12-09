@@ -1483,6 +1483,17 @@ class SettingsJsonValidationTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(await manager.get_download_dir(), "downloads")
 
+    async def test_download_dir_allows_absolute_custom_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manager = object.__new__(DatabaseManager)
+            manager._get_setting_value = AsyncMock(
+                return_value={"download_dir": str(Path(directory) / "downloads")}
+            )
+            self.assertEqual(
+                await manager.get_download_dir(),
+                str(Path(directory) / "downloads"),
+            )
+
     async def test_download_dir_expands_home_directory(self):
         with tempfile.TemporaryDirectory() as home:
             with patch.dict("os.environ", {"HOME": home}):
