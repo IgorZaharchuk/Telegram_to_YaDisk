@@ -41,15 +41,18 @@ class ProcessControlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / "main.py"
             script.write_text("")
+            loop = Path(directory) / "loop" / "main.py"
+            loop.parent.mkdir()
+            loop.symlink_to(loop)
             process = mock.Mock()
             process.info = {
                 "pid": 12345,
-                "cmdline": ["python3", "main.py"],
+                "cmdline": ["python3", str(loop)],
                 "cwd": directory,
                 "status": process_control.psutil.STATUS_RUNNING,
             }
             with mock.patch.object(
-                Path, "resolve", side_effect=RuntimeError("symlink loop")
+                process_control.psutil, "process_iter", return_value=[process]
             ):
                 self.assertIsNone(
                     process_control.find_owned_script_process(script)
