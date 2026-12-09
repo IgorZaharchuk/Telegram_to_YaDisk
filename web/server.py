@@ -736,6 +736,17 @@ def save_settings():
             value = request.form.get(f'setting__{group}__{key}', '').strip()
             if not value or len(value) > 512 or any(ord(char) < 32 for char in value):
                 raise ValueError('Некорректное значение пути')
+            if group == 'paths':
+                download_path = Path(value)
+                if (
+                    '..' in download_path.parts
+                    or download_path == Path('.')
+                    or (
+                        download_path.is_absolute()
+                        and download_path == Path(download_path.anchor)
+                    )
+                ):
+                    raise ValueError('Папка загрузок не должна содержать .. или указывать на корень')
             if group == 'upload' and ('..' in value.split('/') or not value.startswith('/')):
                 raise ValueError('Путь на Яндекс.Диске должен быть абсолютным и без ..')
             updates[group][key] = value
