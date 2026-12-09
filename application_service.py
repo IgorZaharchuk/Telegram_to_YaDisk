@@ -107,13 +107,10 @@ class ApplicationService:
             if not api_id or not api_hash:
                 return OperationResult(False, "credentials_missing")
 
-            download_dir = await self.database.get_download_dir()
-            workdir = Path(download_dir or "downloads").expanduser()
-            if not workdir.is_absolute():
-                workdir = self.download_base_dir / workdir
-            workdir.mkdir(parents=True, exist_ok=True)
+            session_dir = get_telegram_session_dir()
             session_string = os.getenv("STRING_SESSION", "")
-            if not session_string and not (workdir / "user_session.session").is_file():
+            session_path = session_dir / "user_session.session"
+            if not session_string and not session_path.is_file():
                 return OperationResult(False, "session_missing")
 
             def resolve_membership() -> OperationResult:
