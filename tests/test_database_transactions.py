@@ -1277,6 +1277,28 @@ class DatabaseTransactionTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await connection.close()
 
+    async def test_clear_windows_updates_cache_only_after_database_save(self):
+        manager = object.__new__(DatabaseManager)
+        manager.ensure_loaded = AsyncMock()
+        manager._cache = {
+            "windows": [{"start": "09:00", "end": "10:00"}]
+        }
+        manager._save_key = AsyncMock(side_effect=RuntimeError("database unavailable"))
+
+        with self.assertRaisesRegex(RuntimeError, "database unavailable"):
+            await manager.clear_windows()
+
+        self.assertEqual(
+            manager._cache["windows"],
+            [{"start": "09:00", "end": "10:00"}],
+        )
+        manager._save_key.assert_awaited_once_with("windows", [])
+
+        manager._save_key = AsyncMock()
+        await manager.clear_windows()
+        self.assertEqual(manager._cache["windows"], [])
+        manager._save_key.assert_awaited_once_with("windows", [])
+
     async def test_concurrent_settings_mutations_do_not_overwrite_each_other(self):
         with tempfile.TemporaryDirectory() as directory:
             db_path = str(Path(directory) / "settings.db")
