@@ -1,6 +1,8 @@
 import asyncio
 import unittest
 import tempfile
+from pathlib import Path
+import stat
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -27,6 +29,30 @@ class AdaptiveDownloaderLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TelegramClientLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_file_session_uses_private_directory_and_restricts_file_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            session_dir = Path(directory) / "sessions"
+            session_dir.mkdir(mode=0o755)
+            downloader = TelegramDownloader({"api_id": 1, "api_hash": "test"})
+            fake_client = unittest.mock.Mock()
+            fake_client.start = AsyncMock(side_effect=lambda: (session_dir / "user_session.session").touch())
+            fake_client.stop = AsyncMock()
+            fake_client.is_connected = True
+            fake_client.me = unittest.mock.Mock(first_name="Test")
+            downloader._get_dialogs = AsyncMock(return_value={})
+
+            with (
+                patch("telegram_client.get_telegram_session_dir", return_value=session_dir),
+                patch("telegram_client.Client", return_value=fake_client) as client_factory,
+            ):
+                self.assertTrue(await downloader.connect())
+
+            self.assertEqual(client_factory.call_args.kwargs["workdir"], str(session_dir))
+            self.assertEqual(
+                stat.S_IMODE((session_dir / "user_session.session").stat().st_mode),
+                0o600,
+            )
+
     async def test_failed_dialog_load_closes_started_client(self):
         downloader = TelegramDownloader({"api_id": 1, "api_hash": "test"})
         fake_client = unittest.mock.Mock()
