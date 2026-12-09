@@ -70,7 +70,7 @@ class FFmpegRunnerLifecycleTests(unittest.IsolatedAsyncioTestCase):
         runner = FFmpegRunner()
         stderr = asyncio.StreamReader()
         for number in range(250):
-            stderr.feed_data(f"line-{number}\\n".encode())
+            stderr.feed_data(f"line-{number}\n".encode())
         stderr.feed_eof()
         process = SimpleNamespace(
             pid=12345,
