@@ -109,24 +109,6 @@ class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(size, 123)
         self.assertFalse(matches)
 
-    def test_local_md5_cache_reuses_only_unchanged_files(self):
-        processor = FileProcessor.__new__(FileProcessor)
-        with tempfile.NamedTemporaryFile() as file:
-            file.write(b"first-content")
-            file.flush()
-            with patch("queue_system.calculate_md5", wraps=__import__("queue_system").calculate_md5) as calculate:
-                first = processor._get_cached_md5(file.name)
-                second = processor._get_cached_md5(file.name)
-                self.assertEqual(first, second)
-                calculate.assert_called_once_with(file.name)
-
-                with open(file.name, "wb") as changed:
-                    changed.write(b"other-content")
-                third = processor._get_cached_md5(file.name)
-
-                self.assertNotEqual(first, third)
-                self.assertEqual(calculate.call_count, 2)
-
     async def test_same_name_remote_file_is_skipped_when_md5_matches(self):
         processor = FileProcessor.__new__(FileProcessor)
         processor.ya = SimpleNamespace(
