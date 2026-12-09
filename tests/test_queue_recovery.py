@@ -643,7 +643,7 @@ class QueueScanNotificationTests(unittest.IsolatedAsyncioTestCase):
             "Проверено чатов: 2\n"
             "Найдено новых файлов: 5"
         )
-    
+
     async def test_incremental_scan_failure_clears_stale_progress_and_propagates(self):
         queue = QueueSystem.__new__(QueueSystem)
         queue._shutdown_manager = None
