@@ -54,7 +54,13 @@ def _read_record(pid_file: str | os.PathLike[str]) -> Optional[dict]:
         raw = Path(pid_file).read_text(encoding="utf-8").strip()
         try:
             record = json.loads(raw)
-            return record if isinstance(record, dict) else None
+            if isinstance(record, dict):
+                return record
+            # Legacy versions stored only the PID as plain decimal text.
+            # A numeric PID is valid JSON too, so handle it explicitly.
+            if type(record) is int and record > 1:
+                return {"pid": record, "script": None, "start_time": None}
+            return None
         except json.JSONDecodeError:
             return {"pid": int(raw), "script": None, "start_time": None}
     except (OSError, ValueError, TypeError):
