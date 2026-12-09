@@ -10,7 +10,7 @@ PROJECT_DIR = str(Path(__file__).resolve().parent.parent)
 if PROJECT_DIR not in sys.path:
     sys.path.insert(0, PROJECT_DIR)
 
-from helpers import acquire_instance_lock, is_instance_locked, is_main_running, release_instance_lock
+from helpers import acquire_instance_lock, is_main_running, release_instance_lock
 from yandex_uploader import PathSanitizer
 from db_backup import (
     cleanup_stale_temporary_backups, create_database_backup,
@@ -123,20 +123,30 @@ def _save_db_backup_status(status):
 
 
 def _get_db_backup_status():
-    status = call_db("get_app_state", DB_BACKUP_STATE_KEY, None, timeout=5)
+    # Hold the same lock used by backup jobs while reconciling a stale status.
+    # This makes the "no active job" check and the status transition atomic.
+    lock_fd = acquire_instance_lock(DB_BACKUP_LOCK_FILE)
+    if lock_fd is None:
+        status = call_db("get_app_state", DB_BACKUP_STATE_KEY, None, timeout=5)
+    else:
+        try:
+            status = call_db("get_app_state", DB_BACKUP_STATE_KEY, None, timeout=5)
+            if isinstance(status, dict) and status.get("status") == "running":
+                status = {
+                    **status,
+                    "status": "interrupted",
+                    "stage": "interrupted",
+                    "message": "Создание копии прервано перезапуском веб-процесса",
+                    "updated_at": time.time(),
+                }
+                _save_db_backup_status(status)
+        finally:
+            release_instance_lock(lock_fd)
+
     if not isinstance(status, dict) or status.get("status") not in {
         "running", "completed", "failed", "interrupted"
     }:
         return None
-    if status.get("status") == "running" and not is_instance_locked(DB_BACKUP_LOCK_FILE):
-        status = {
-            **status,
-            "status": "interrupted",
-            "stage": "interrupted",
-            "message": "Создание копии прервано перезапуском веб-процесса",
-            "updated_at": time.time(),
-        }
-        _save_db_backup_status(status)
     return status
 
 
