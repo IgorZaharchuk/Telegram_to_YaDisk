@@ -12,7 +12,10 @@ if PROJECT_DIR not in sys.path:
 
 from helpers import acquire_instance_lock, is_instance_locked, is_main_running, release_instance_lock
 from yandex_uploader import PathSanitizer
-from db_backup import (\n    cleanup_stale_temporary_backups, create_database_backup,\n    latest_local_backup, local_backup_count,\n)
+from db_backup import (
+    cleanup_stale_temporary_backups, create_database_backup,
+    latest_local_backup, local_backup_count,
+)
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
 from database import (
     DB_FILE,
