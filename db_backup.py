@@ -8,7 +8,7 @@ import os
 import re
 import sqlite3
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -237,13 +237,29 @@ def create_database_backup(
             ),
             None,
         )
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        snapshot = destination_dir / f"db_{timestamp}_{digest}.sqlite3"
         if existing:
             temporary.unlink(missing_ok=True)
-            snapshot = existing
+            if existing != snapshot:
+                while snapshot.exists():
+                    timestamp_value = datetime.strptime(
+                        timestamp, "%Y%m%dT%H%M%SZ"
+                    ).replace(tzinfo=timezone.utc)
+                    timestamp = (timestamp_value.replace(microsecond=0)
+                                 + timedelta(seconds=1)
+                                 ).strftime("%Y%m%dT%H%M%SZ")
+                    snapshot = destination_dir / f"db_{timestamp}_{digest}.sqlite3"
+                os.replace(existing, snapshot)
             created = False
         else:
-            timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            snapshot = destination_dir / f"db_{timestamp}_{digest}.sqlite3"
+            while snapshot.exists():
+                timestamp_value = datetime.strptime(
+                    timestamp, "%Y%m%dT%H%M%SZ"
+                ).replace(tzinfo=timezone.utc)
+                timestamp = (timestamp_value + __import__("datetime").timedelta(seconds=1)
+                             ).strftime("%Y%m%dT%H%M%SZ")
+                snapshot = destination_dir / f"db_{timestamp}_{digest}.sqlite3"
             os.replace(temporary, snapshot)
             created = True
 
