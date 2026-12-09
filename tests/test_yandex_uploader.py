@@ -7,12 +7,18 @@ import yadisk
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from yandex_uploader import PathSanitizer, ProgressReader, YandexUploader
+from yandex_uploader import PathSanitizer, ProgressReader, RateLimiter, YandexUploader
 from queue_system import FileProcessor, QueueItem
 from database import build_local_path, build_compressed_path
 
 
 class YandexMetadataSafetyTests(unittest.IsolatedAsyncioTestCase):
+    def test_invalid_rate_limiter_settings_are_rejected(self):
+        for max_calls, period in ((0, 60), (-1, 60), (1, 0), (1, float("inf"))):
+            with self.subTest(max_calls=max_calls, period=period):
+                with self.assertRaises(ValueError):
+                    RateLimiter(max_calls=max_calls, period=period)
+
     async def test_general_is_preserved_as_a_chat_or_file_name(self):
         self.assertEqual(
             PathSanitizer.build_path("/backup/chat", "general"),
