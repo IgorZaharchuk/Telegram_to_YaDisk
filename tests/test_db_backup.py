@@ -133,6 +133,24 @@ class DatabaseBackupTests(unittest.TestCase):
         self.assertEqual(db_backup.local_backup_count(self.backup_dir), 1)
         self.assertEqual(db_backup.local_backup_count(self.root / "missing"), 0)
 
+    def test_cleanup_removes_only_abandoned_backup_temp_files(self):
+        self.backup_dir.mkdir()
+        stale = self.backup_dir / ".db_backup_abandoned.tmp"
+        unrelated = self.backup_dir / "other.tmp"
+        valid = self.backup_dir / (
+            "db_20261207T120000Z_" + "a" * 64 + ".sqlite3"
+        )
+        stale.write_bytes(b"partial")
+        unrelated.write_bytes(b"keep")
+        valid.write_bytes(b"snapshot")
+
+        removed = db_backup.cleanup_stale_temporary_backups(self.backup_dir)
+
+        self.assertEqual(removed, 1)
+        self.assertFalse(stale.exists())
+        self.assertTrue(unrelated.exists())
+        self.assertTrue(valid.exists())
+
     def test_invalid_retention_is_rejected(self):
         with self.assertRaises(ValueError):
             db_backup.create_database_backup(
