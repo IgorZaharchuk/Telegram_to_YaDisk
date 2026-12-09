@@ -271,11 +271,11 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
         database.reset_topic_errors = AsyncMock(return_value=2)
         with tempfile.TemporaryDirectory() as directory:
             service = self.make_service(directory, database)
-            results = await asyncio.gather(
-                service.clear_errors(),
-                service.reset_chat_errors(10),
-                service.reset_topic_errors(10, 2),
-            )
+            results = [
+                await service.clear_errors(),
+                await service.reset_chat_errors(10),
+                await service.reset_topic_errors(10, 2),
+            ]
 
             self.assertEqual(
                 results,
