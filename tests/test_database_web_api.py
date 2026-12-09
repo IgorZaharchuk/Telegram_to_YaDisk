@@ -185,8 +185,8 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         history_first = await self.manager.get_history_page(1, 1)
         history_second = await self.manager.get_history_page(2, 1)
         self.assertEqual(
-            [item["id"] for item in history_first["items"] + history_second["items"]],
-            [4, 3, 2, 1],
+            [history_first["items"][0]["id"], history_second["items"][0]["id"]],
+            [4, 3],
         )
 
         files_first = await self.manager.get_topic_files_page(123, 0, sort_by="name", page=1, per_page=1)
