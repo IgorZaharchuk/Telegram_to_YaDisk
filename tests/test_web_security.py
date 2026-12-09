@@ -51,6 +51,57 @@ class WebSecurityTests(unittest.TestCase):
         self.assertIn(b"/backup/settings/remove_window/1", response.data)
         self.assertNotIn(b"/backup/settings/remove_window/0", response.data)
 
+    def test_auto_toggle_is_ignored_without_schedule_windows(self):
+        with patch.object(web_server, "call_db", return_value=[]) as call_db:
+            response = self.client.post(
+                "/backup/settings/toggle_auto",
+                headers={"Origin": "http://localhost"},
+            )
+        self.assertEqual(response.status_code, 302)
+        call_db.assert_called_once_with("get_windows")
+
+    def test_manual_database_backup_starts_in_background(self):
+        state = {
+            "active_queue": False,
+            "active_scan": False,
+            "upload_settings": {"base_path": "/custom/archive"},
+        }
+        with (
+            patch.object(web_server, "acquire_instance_lock", side_effect=[101, 202]),
+            patch.object(web_server, "call_db", return_value=state),
+            patch.object(web_server, "_save_db_backup_status") as save_status,
+            patch.object(web_server.threading, "Thread") as thread_factory,
+        ):
+            response = self.client.post(
+                "/backup/settings/db-backup",
+                data={"keep_count": "7"},
+                headers={"Origin": "http://localhost"},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/backup/settings?", response.headers["Location"])
+        save_status.assert_called_once()
+        thread_factory.assert_called_once()
+        thread_factory.return_value.start.assert_called_once()
+
+    def test_manual_database_backup_marks_orphaned_job_interrupted(self):
+        running = {
+            "status": "running",
+            "stage": "upload",
+            "message": "Загрузка копии",
+            "updated_at": 123.0,
+        }
+        with (
+            patch.object(web_server, "call_db", side_effect=[running, None]) as call_db,
+            patch.object(web_server, "is_instance_locked", return_value=False),
+        ):
+            response = self.client.get("/backup/settings/db-backup/status")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["status"]["status"], "interrupted")
+        self.assertIn("прерван", response.get_json()["status"]["message"])
+        self.assertEqual(call_db.call_args.args[0], "set_app_state")
+
     def test_add_chat_uses_shared_telegram_verification_service(self):
         with patch.object(
             web_server, "call_application",

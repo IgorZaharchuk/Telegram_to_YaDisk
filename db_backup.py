@@ -10,7 +10,7 @@ import sqlite3
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -179,6 +179,7 @@ def create_database_backup(
     token: str,
     remote_dir: str,
     keep_count: int = 10,
+    progress_callback: Callable[[str, str], None] | None = None,
 ) -> dict[str, Any]:
     """Create a consistent local snapshot, upload and verify it, then prune old copies."""
     if not 1 <= int(keep_count) <= 50:
@@ -193,7 +194,15 @@ def create_database_backup(
     os.close(fd)
     temporary = Path(temporary_name)
 
+    def notify(stage: str, message: str) -> None:
+        if progress_callback is not None:
+            try:
+                progress_callback(stage, message)
+            except Exception:
+                logger.exception("Не удалось обновить статус резервной копии БД")
+
     try:
+        notify("snapshot", "Создание и проверка снимка базы данных")
         _make_snapshot(database, temporary)
         digest = _sha256(temporary)
         existing = next(
@@ -217,6 +226,7 @@ def create_database_backup(
 
         # Keep the verified local snapshot even when Yandex credentials or
         # connectivity are unavailable; never prune until remote verification.
+        notify("upload", "Проверка и загрузка копии на Яндекс.Диск")
         if not token:
             raise RuntimeError(
                 f"Локальная копия сохранена, но YA_DISK_TOKEN не задан: {snapshot}"
@@ -229,6 +239,7 @@ def create_database_backup(
             ) from error
 
         warnings: list[str] = []
+        notify("cleanup", "Очистка старых резервных копий")
         try:
             _prune_remote(token, remote_dir, int(keep_count))
         except Exception as error:

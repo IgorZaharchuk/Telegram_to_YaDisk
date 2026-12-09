@@ -1,3 +1,4 @@
+import asyncio
 import os
 import subprocess
 import signal
@@ -147,7 +148,14 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
             client.is_connected = True
             client.start = AsyncMock()
             client.stop = AsyncMock()
-            client.get_chat = AsyncMock(return_value=SimpleNamespace(id=-1001234567890))
+            caller_loop = asyncio.get_running_loop()
+            client_loops = []
+
+            async def get_chat(identifier):
+                client_loops.append(asyncio.get_running_loop())
+                return SimpleNamespace(id=-1001234567890)
+
+            client.get_chat = AsyncMock(side_effect=get_chat)
             client.get_chat_member = AsyncMock(return_value=SimpleNamespace(
                 status=ChatMemberStatus.MEMBER, is_member=True
             ))
@@ -165,9 +173,39 @@ class ApplicationServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result, OperationResult(True, "ok", -1001234567890))
             client_factory.assert_called_once()
             client.get_chat.assert_awaited_once_with("Public_Channel")
+            self.assertEqual(len(client_loops), 1)
+            self.assertIsNot(client_loops[0], caller_loop)
             client.get_chat_member.assert_awaited_once_with(-1001234567890, "me")
             database.add_chat_id.assert_awaited_once_with(-1001234567890)
             client.stop.assert_awaited_once()
+
+    async def test_resolve_and_add_chat_times_out_and_stops_client(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Mock()
+            database.get_download_dir = AsyncMock(return_value="downloads")
+            database.add_chat_id = AsyncMock()
+            client = Mock()
+            client.is_connected = True
+            client.start = AsyncMock()
+            client.stop = AsyncMock()
+            async def slow_get_chat(identifier):
+                await asyncio.sleep(0.05)
+            client.get_chat = AsyncMock(side_effect=slow_get_chat)
+            service = self.make_service(directory, database)
+            service.TELEGRAM_RESOLVE_TIMEOUT_SECONDS = 0.01
+            with (
+                patch.dict(os.environ, {
+                    "API_ID": "12345",
+                    "API_HASH": "test-hash",
+                    "STRING_SESSION": "test-session",
+                }),
+                patch("pyrogram.Client", return_value=client),
+            ):
+                result = await service.resolve_and_add_chat("https://t.me/Public_Channel")
+
+        self.assertEqual(result, OperationResult(False, "telegram_timeout"))
+        client.stop.assert_awaited_once()
+        database.add_chat_id.assert_not_awaited()
 
     async def test_resolve_and_add_chat_rejects_non_members(self):
         from pyrogram.enums import ChatMemberStatus

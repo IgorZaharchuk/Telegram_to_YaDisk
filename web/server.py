@@ -10,7 +10,7 @@ PROJECT_DIR = str(Path(__file__).resolve().parent.parent)
 if PROJECT_DIR not in sys.path:
     sys.path.insert(0, PROJECT_DIR)
 
-from process_control import acquire_instance_lock, is_main_running, release_instance_lock
+from process_control import acquire_instance_lock, is_instance_locked, is_main_running, release_instance_lock
 from yandex_uploader import PathSanitizer
 from db_backup import create_database_backup, latest_local_backup, local_backup_count
 load_dotenv(os.path.join(PROJECT_DIR, ".env"))
@@ -27,7 +27,7 @@ __version__ = "0.20.0"
 Автообновление, прогресс-бары, сессионные счётчики
 """
 
-import json, time, shutil
+import json, time, shutil, threading
 from datetime import datetime
 from flask import Flask, abort, render_template, request, redirect, url_for, Blueprint, jsonify
 
@@ -75,6 +75,8 @@ PYTHON = os.getenv("TG2YA_PYTHON", os.path.join(PROJECT_DIR, "venv", "bin", "pyt
 YA_TOKEN = os.getenv("YA_DISK_TOKEN", "")
 YA_BASE_PATH = os.getenv("YA_DISK_PATH", "/tg_backup")
 DB_BACKUP_DIR = os.getenv("TG2YA_DB_BACKUP_DIR", os.path.join(PROJECT_DIR, "db_backups"))
+DB_BACKUP_LOCK_FILE = os.getenv("TG2YA_DB_BACKUP_LOCK_FILE", os.path.join(PROJECT_DIR, "db_backup.lock"))
+DB_BACKUP_STATE_KEY = "manual_db_backup"
 
 MAIN_PY = os.getenv("TG2YA_MAIN_PY", os.path.join(PROJECT_DIR, "main.py"))
 FILE_EMOJI = {
@@ -110,6 +112,81 @@ def fmt_bar(p, width=13):
 
 def is_running():
     return is_main_running(PID_FILE, LOCK_FILE, MAIN_PY)
+
+
+def _save_db_backup_status(status):
+    call_db("set_app_state", DB_BACKUP_STATE_KEY, status, timeout=15)
+
+
+def _get_db_backup_status():
+    status = call_db("get_app_state", DB_BACKUP_STATE_KEY, None, timeout=5)
+    if not isinstance(status, dict) or status.get("status") not in {
+        "running", "completed", "failed", "interrupted"
+    }:
+        return None
+    if status.get("status") == "running" and not is_instance_locked(DB_BACKUP_LOCK_FILE):
+        status = {
+            **status,
+            "status": "interrupted",
+            "stage": "interrupted",
+            "message": "Создание копии прервано перезапуском веб-процесса",
+            "updated_at": time.time(),
+        }
+        _save_db_backup_status(status)
+    return status
+
+
+def _run_db_backup_job(main_lock_fd, job_lock_fd, keep_count, remote_dir):
+    def update_progress(stage, message):
+        try:
+            _save_db_backup_status({
+                "status": "running",
+                "stage": stage,
+                "message": message,
+                "updated_at": time.time(),
+            })
+        except Exception:
+            logger.exception("Не удалось сохранить статус резервной копии БД")
+
+    try:
+        result = create_database_backup(
+            DB_PATH, DB_BACKUP_DIR, YA_TOKEN, remote_dir, keep_count,
+            progress_callback=update_progress,
+        )
+        message = (
+            f"Копия БД создана и проверена: {fmt_size(result['size'])}"
+            if result["created"]
+            else "Содержимое БД не изменилось: новая копия не потребовалась"
+        )
+        if result["warnings"]:
+            message += "; " + "; ".join(result["warnings"])
+        _save_db_backup_status({
+            "status": "completed",
+            "stage": "completed",
+            "message": message,
+            "filename": result["filename"],
+            "size": result["size"],
+            "created": result["created"],
+            "warnings": result["warnings"],
+            "updated_at": time.time(),
+        })
+    except Exception as error:
+        logger.exception("Не удалось создать резервную копию БД")
+        try:
+            _save_db_backup_status({
+                "status": "failed",
+                "stage": "failed",
+                "message": f"Не удалось создать или загрузить копию БД: {error}",
+                "updated_at": time.time(),
+            })
+        except Exception:
+            logger.exception("Не удалось сохранить ошибку резервной копии БД")
+    finally:
+        try:
+            release_instance_lock(job_lock_fd)
+        finally:
+            release_instance_lock(main_lock_fd)
+
 
 def get_heartbeat_age():
     """Возраст последнего heartbeat через DatabaseManager."""
@@ -529,30 +606,46 @@ def settings():
         if last_backup_path else None
     )
     db_backup_count = local_backup_count(backup_dir)
+    try:
+        db_backup_status = _get_db_backup_status()
+    except Exception:
+        logger.exception("Не удалось загрузить статус резервной копии БД")
+        db_backup_status = None
     return render_template('settings.html',
         windows=windows, auto=auto, settings=settings_dict,
         editable_fields=field_rows, running=is_running(),
         db_backup_keep=db_backup_keep, last_db_backup=last_db_backup,
-        db_backup_count=db_backup_count)
+        db_backup_count=db_backup_count, db_backup_status=db_backup_status)
+
+
+@backup_bp.route('/settings/db-backup/status')
+def api_db_backup_status():
+    return jsonify({"status": _get_db_backup_status()})
 
 
 @backup_bp.route('/settings/db-backup', methods=['POST'])
 def create_db_backup():
-    """Создаёт ручную проверенную копию SQLite без вмешательства в активный backup/scan."""
-    lock_fd = acquire_instance_lock(LOCK_FILE)
-    if lock_fd is None:
+    """Starts a verified database snapshot in a background thread."""
+    try:
+        keep_count = int(request.form.get('keep_count', '10'))
+    except (TypeError, ValueError, OverflowError):
+        return redirect(url_for('backup.settings', msg='Количество копий должно быть числом от 1 до 50'))
+    if not 1 <= keep_count <= 50:
+        return redirect(url_for('backup.settings', msg='Количество копий должно быть числом от 1 до 50'))
+
+    main_lock_fd = acquire_instance_lock(LOCK_FILE)
+    if main_lock_fd is None:
         return redirect(url_for('backup.settings', msg='Копирование недоступно: выполняется backup или сканирование'))
+    job_lock_fd = acquire_instance_lock(DB_BACKUP_LOCK_FILE)
+    if job_lock_fd is None:
+        release_instance_lock(main_lock_fd)
+        return redirect(url_for('backup.settings', msg='Создание резервной копии уже выполняется'))
 
     try:
-        try:
-            keep_count = int(request.form.get('keep_count', '10'))
-        except (TypeError, ValueError, OverflowError):
-            raise ValueError('Количество копий должно быть числом от 1 до 50')
-        if not 1 <= keep_count <= 50:
-            raise ValueError('Количество копий должно быть от 1 до 50')
-
         state = call_db("prepare_database_backup", keep_count, timeout=15)
         if state['active_queue'] or state['active_scan']:
+            release_instance_lock(job_lock_fd)
+            release_instance_lock(main_lock_fd)
             return redirect(url_for(
                 'backup.settings',
                 msg='Копирование недоступно: ещё выполняется обработка очереди или сканирование'
@@ -561,26 +654,25 @@ def create_db_backup():
         upload_settings = state['upload_settings']
         remote_base = str(upload_settings.get('base_path') or YA_BASE_PATH).rstrip('/')
         remote_dir = remote_base + '/database_backups'
-        result = create_database_backup(
-            DB_PATH, DB_BACKUP_DIR, YA_TOKEN, remote_dir, keep_count
+        _save_db_backup_status({
+            "status": "running",
+            "stage": "starting",
+            "message": "Резервная копия поставлена в работу",
+            "updated_at": time.time(),
+        })
+        worker = threading.Thread(
+            target=_run_db_backup_job,
+            args=(main_lock_fd, job_lock_fd, keep_count, remote_dir),
+            name="database-backup-job",
+            daemon=True,
         )
-        if result['created']:
-            message = f"Копия БД создана и проверена: {fmt_size(result['size'])}"
-        else:
-            message = "Содержимое БД не изменилось: новая копия не потребовалась"
-        if result['warnings']:
-            message += "; " + '; '.join(result['warnings'])
-        return redirect(url_for('backup.settings', msg=message))
-    except ValueError as error:
-        return redirect(url_for('backup.settings', msg=str(error)))
+        worker.start()
     except Exception:
-        logger.exception("Не удалось создать резервную копию БД")
-        return redirect(url_for(
-            'backup.settings',
-            msg='Не удалось создать или загрузить копию БД. Локальный снимок, если он создан, сохранён.'
-        ))
-    finally:
-        release_instance_lock(lock_fd)
+        release_instance_lock(job_lock_fd)
+        release_instance_lock(main_lock_fd)
+        logger.exception("Не удалось запустить фоновое создание резервной копии БД")
+        return redirect(url_for('backup.settings', msg='Не удалось запустить создание резервной копии'))
+    return redirect(url_for('backup.settings', msg='Создание резервной копии запущено'))
 
 
 @backup_bp.route('/settings/save', methods=['POST'])
@@ -853,6 +945,9 @@ def clear_windows():
 
 @backup_bp.route('/settings/toggle_auto', methods=['POST'])
 def toggle_auto():
+    windows = call_db("get_windows")
+    if not windows:
+        return redirect(url_for('backup.settings'))
     call_db("toggle_auto_enabled")
     return redirect(url_for('backup.settings'))
 

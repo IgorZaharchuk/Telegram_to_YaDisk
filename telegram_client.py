@@ -1275,49 +1275,53 @@ class TelegramDownloader:
     # СКАНИРОВАНИЕ ВСЕХ ЧАТОВ
     # ========================================================================
 
-    async def scan_all_chats(self, db: DatabaseManager, full: bool = True, 
+    async def scan_all_chats(self, db: DatabaseManager, full: bool = True,
                              chat_id: Optional[int] = None) -> int:
         """Сканирует все чаты на наличие файлов."""
         mode: str = "ПОЛНОГО" if full else "ИНКРЕМЕНТАЛЬНОГО"
         logger.info(f"📋 РЕЖИМ {mode} СКАНИРОВАНИЯ")
-        
+
         chat_ids: List[int] = await db.get_chat_ids()
         if chat_id:
             chat_ids = [cid for cid in chat_ids if cid == chat_id]
-        
+
         total_files: int = 0
-        
-        for cid in chat_ids:
-            if self._shutdown:
-                break
-                
-            chat_name: str = await db.get_chat_name(cid)
-            logger.info(f"🔍 {mode.lower()} сканирование чата {chat_name} ({cid})")
-            
-            async def progress_callback(chat_id: int, chat_name: str, current_id: int, max_id: int,
-                                        files_found: int, current_topic: Optional[str], completed: bool) -> None:
+
+        try:
+            for cid in chat_ids:
+                if self._shutdown:
+                    break
+
+                chat_name: str = await db.get_chat_name(cid)
+                logger.info(f"🔍 {mode.lower()} сканирование чата {chat_name} ({cid})")
+
+                async def progress_callback(chat_id: int, chat_name: str, current_id: int, max_id: int,
+                                            files_found: int, current_topic: Optional[str], completed: bool) -> None:
+                    await db.update_scan_progress(
+                        chat_id=chat_id, chat_name=chat_name,
+                        current_id=current_id, max_id=max_id,
+                        files_found=files_found, current_topic=current_topic,
+                        completed=completed
+                    )
+
+                if full:
+                    files_count: int = await self.full_scan_chat(cid, db, progress_callback)
+                else:
+                    files_count = await self.incremental_scan_chat(cid, db, progress_callback)
+
+                total_files += files_count
+                logger.info(f"   ✅ Сохранено {files_count} файлов в кэш")
+
                 await db.update_scan_progress(
-                    chat_id=chat_id, chat_name=chat_name,
-                    current_id=current_id, max_id=max_id,
-                    files_found=files_found, current_topic=current_topic,
-                    completed=completed
+                    chat_id=cid, chat_name=chat_name,
+                    current_id=0, max_id=0,
+                    files_found=files_count, current_topic=None,
+                    completed=True
                 )
-            
-            if full:
-                files_count: int = await self.full_scan_chat(cid, db, progress_callback)
-            else:
-                files_count = await self.incremental_scan_chat(cid, db, progress_callback)
-            
-            total_files += files_count
-            logger.info(f"   ✅ Сохранено {files_count} файлов в кэш")
-            
-            await db.update_scan_progress(
-                chat_id=cid, chat_name=chat_name,
-                current_id=0, max_id=0,
-                files_found=files_count, current_topic=None,
-                completed=True
-            )
-        
-        await db.clear_scan_progress()
+        finally:
+            # A failed or cancelled scan must not leave the dashboard showing
+            # progress that can no longer advance.
+            await db.clear_scan_progress()
+
         logger.info(f"✅ {mode} сканирование завершено. Всего файлов: {total_files}")
         return total_files

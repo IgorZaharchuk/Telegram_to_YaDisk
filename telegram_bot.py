@@ -614,7 +614,7 @@ class Keyboard:
         if windows:
             buttons.append([Keyboard._btn("❌ Удалить окно", "remove_window")])
             buttons.append([Keyboard._btn("🗑️ Очистить все окна", "clear_windows")])
-        buttons.append([Keyboard._btn(f"🔄 Автозапуск: {'✅' if auto else '❌'}", "toggle_auto")])
+            buttons.append([Keyboard._btn(f"🔄 Автозапуск: {'✅' if auto else '❌'}", "toggle_auto")])
         buttons.append([Keyboard._btn("◀️ Назад", "settings")])
         return InlineKeyboardMarkup(buttons)
     
@@ -1414,12 +1414,14 @@ class MenuRenderer:
         windows = _visible_schedule_windows(status.get('windows', []))
         auto: bool = status.get('auto_enabled', False)
         
-        lines: List[str] = [f"🕐 ОКНА РАБОТЫ\n", f"🤖 Автозапуск: {'✅ Вкл' if auto else '❌ Выкл'}\n"]
+        lines: List[str] = ["🕐 ОКНА РАБОТЫ\n"]
         if windows:
+            lines.append(f"🤖 Автозапуск: {'✅ Вкл' if auto else '❌ Выкл'}\n")
             lines.append("📋 Окна:")
             lines.extend([f"   • {w['start']} – {w['end']}" for w in windows])
         else:
             lines.append("❌ Окна не заданы")
+            lines.append("Добавьте окно, чтобы настроить автозапуск")
         return "\n".join(lines), Keyboard.windows(windows, auto)
     
     async def _render_chats(self, **kwargs) -> Tuple[str, InlineKeyboardMarkup]:
@@ -2247,6 +2249,7 @@ async def handle_add_chat_input(update: Update, context: ContextTypes.DEFAULT_TY
             "session_missing": "❌ Не найдена существующая пользовательская Telegram-сессия",
             "not_member": "❌ Аккаунт Telegram не состоит в этом чате",
             "telegram_or_database_error": "❌ Не удалось проверить чат или сохранить его",
+            "telegram_timeout": "⏱️ Telegram не ответил за 35 секунд. Попробуйте ещё раз позже",
         }
         await send_temp_message(bot=context.bot, uid=uid, text=messages.get(result.code, "❌ Не удалось добавить чат"))
         await show_chats(uid, context.bot, context.user_data.get('current_edit_id'))
@@ -2485,8 +2488,7 @@ async def schedule_manager(app: Application) -> None:
                 _manual_stop_suppressed = False
                 await asyncio.sleep(check_interval)
                 continue
-            # should_run_now() defines an empty window list as always-on.
-            # Do not short-circuit here; keep scheduler behavior consistent with the DB policy.
+            # Keep schedule decisions centralized in the database policy.
             should_run: bool = await db.should_run_now()
             
             if should_run:

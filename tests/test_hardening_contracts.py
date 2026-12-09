@@ -7,6 +7,7 @@ import tempfile
 from unittest.mock import AsyncMock, patch
 from pathlib import Path
 
+from database import DatabaseManager
 from yandex_uploader import PathSanitizer
 from web import server
 from util.check_project import MIN_PYTHON_VERSION, is_env_configured, is_bot_configured, get_local_session_path
@@ -35,7 +36,60 @@ class HardeningContractTests(unittest.TestCase):
     def test_project_python_minimum_is_consistent(self):
         self.assertEqual(MIN_PYTHON_VERSION, (3, 14))
 
-    def test_scheduler_uses_database_always_on_policy_for_empty_windows(self):
+    def test_readme_documents_sqlite_returning_minimum(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("SQLite 3.35+", readme)
+        self.assertIn("RETURNING", readme)
+
+    def test_readme_documents_actual_upload_recovery(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("pending_upload откатываются на pending_compress", readme)
+
+    def test_main_preserves_unhandled_exception_reporting(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertNotIn("_sys.excepthook =", source)
+        self.assertNotIn("def _quiet_excepthook", source)
+
+    def test_signal_shutdown_request_is_retained(self):
+        import main
+
+        manager = main.ShutdownManager()
+
+        async def run():
+            with patch.object(main, "shutdown", manager):
+                main.signal_handler(15, None)
+                self.assertIsNotNone(manager._signal_task)
+                await manager._signal_task
+
+        asyncio.run(run())
+
+    def test_idle_upload_stats_use_confirmed_upload_counter(self):
+        source = (ROOT / "queue_system.py").read_text(encoding="utf-8")
+        self.assertEqual(source.count("'uploaded': self.session_uploaded"), 2)
+        self.assertNotIn(
+            "'uploaded': self.pools['upload']._processed_count",
+            source,
+        )
+
+    def test_empty_schedule_windows_disable_automatic_backup(self):
+        db = DatabaseManager()
+        with patch.object(db, "is_auto_enabled", new=AsyncMock(return_value=True)):
+            with patch.object(db, "get_windows", new=AsyncMock(return_value=[])):
+                self.assertFalse(asyncio.run(db.should_run_now()))
+
+    def test_telegram_auto_toggle_is_hidden_without_schedule_windows(self):
+        from telegram_bot import Keyboard
+
+        markup = Keyboard.windows([], auto=True)
+        callback_data = [
+            button.callback_data
+            for row in markup.inline_keyboard
+            for button in row
+        ]
+        self.assertNotIn("toggle_auto", callback_data)
+        self.assertIn("add_window", callback_data)
+
+    def test_scheduler_uses_database_policy_for_empty_windows(self):
         source = (ROOT / "telegram_bot.py").read_text(encoding="utf-8")
         start = source.index("async def schedule_manager(")
         end = source.index("\n\nasync def start(", start)

@@ -78,6 +78,23 @@ class DatabaseBackupTests(unittest.TestCase):
         self.assertNotEqual(first["sha256"], second["sha256"])
         self.assertNotEqual(first["local_path"], second["local_path"])
 
+    def test_progress_callback_reports_backup_stages(self):
+        stages = []
+        with (
+            patch.object(db_backup, "_upload_snapshot", new=AsyncMock()),
+            patch.object(db_backup, "_prune_remote"),
+            patch.object(db_backup, "_prune_local"),
+        ):
+            db_backup.create_database_backup(
+                self.database,
+                self.backup_dir,
+                "test-token",
+                "/tg_backup/database_backups",
+                keep_count=3,
+                progress_callback=lambda stage, message: stages.append(stage),
+            )
+        self.assertEqual(stages, ["snapshot", "upload", "cleanup"])
+
     def test_failed_yandex_upload_keeps_local_copy_and_does_not_prune(self):
         with (
             patch.object(
