@@ -473,7 +473,7 @@ class TelegramDownloader:
 
         client: Optional[Client] = None
         try:
-            session_dir = None if self.session_string else get_telegram_session_dir()
+            session_dir = None if self.session_string else get_telegram_session_dir(self.download_dir)
             client_kwargs = {
                 'name': self.session_file,
                 'api_id': self.api_id,
