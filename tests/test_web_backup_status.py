@@ -13,11 +13,15 @@ class DatabaseBackupStatusRecoveryTests(unittest.TestCase):
             self.assertTrue(acquire.called)
             return running
 
+        def save_status(status):
+            self.assertFalse(release.called)
+            self.assertEqual(status["status"], "interrupted")
+
         with (
             patch.object(server, "acquire_instance_lock", return_value=lock_fd) as acquire,
             patch.object(server, "release_instance_lock") as release,
             patch.object(server, "call_db", side_effect=get_status),
-            patch.object(server, "_save_db_backup_status") as save,
+            patch.object(server, "_save_db_backup_status", side_effect=save_status) as save,
         ):
             status = server._get_db_backup_status()
 
@@ -58,6 +62,32 @@ class DatabaseBackupStatusRecoveryTests(unittest.TestCase):
         save.assert_not_called()
         release.assert_called_once_with(lock_fd)
 
+    def test_recovery_lock_is_released_when_status_read_fails(self):
+        lock_fd = 789
+
+        with (
+            patch.object(server, "acquire_instance_lock", return_value=lock_fd),
+            patch.object(server, "release_instance_lock") as release,
+            patch.object(server, "call_db", side_effect=RuntimeError("database unavailable")),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "database unavailable"):
+                server._get_db_backup_status()
+
+        release.assert_called_once_with(lock_fd)
+
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_recovery_lock_is_released_when_status_read_fails(self):
+        lock_fd = 789
+
+        with (
+            patch.object(server, "acquire_instance_lock", return_value=lock_fd),
+            patch.object(server, "release_instance_lock") as release,
+            patch.object(server, "call_db", side_effect=RuntimeError("database unavailable")),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "database unavailable"):
+                server._get_db_backup_status()
+
+        release.assert_called_once_with(lock_fd)
