@@ -2202,13 +2202,38 @@ class DatabaseManager:
         cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM system_errors ORDER BY timestamp DESC, id DESC LIMIT ?", (limit,))
         return [dict(r) for r in await cursor.fetchall()]
     
-    async def clear_errors(self) -> None:
-        """Атомарно очищает ошибки."""
+    async def clear_errors(self) -> int:
+        """Сбрасывает ошибочные файлы для ручного повторного выбора и очищает журналы."""
         async def op(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT chat_id, message_id FROM files WHERE state = ?",
+                (STATE_ERROR,)
+            )
+            error_rows = await cursor.fetchall()
+            error_keys = [
+                f"{row['chat_id']}:{row['message_id']}" for row in error_rows
+            ]
+            await db_conn.execute(
+                "UPDATE files SET state = ?, attempts = 0, last_error = NULL "
+                "WHERE state = ?",
+                (STATE_UNLOADED, STATE_ERROR)
+            )
+            for key in error_keys:
+                for table in ("queue_retry", "active_progress", "queue_processing"):
+                    await db_conn.execute(
+                        f"DELETE FROM {table} WHERE key = ?", (key,)
+                    )
+                await db_conn.execute(
+                    "DELETE FROM queue_items WHERE key = ? AND status = ?",
+                    (key, STATUS_FAILED)
+                )
+            await db_conn.execute("UPDATE chat_stats SET errors = 0")
             await db_conn.execute("DELETE FROM file_errors")
             await db_conn.execute("DELETE FROM system_errors")
-        await self._with_transaction(op)
-        logger.info("📋 Ошибки очищены")
+            return len(error_rows)
+        count = await self._with_transaction(op)
+        logger.info("📋 Ошибки сброшены для %s файлов; журналы очищены", count)
+        return count
     
     async def update_scan_progress(self, chat_id: int, chat_name: str, current_id: int, max_id: int, files_found: int, current_topic: Optional[str] = None, completed: bool = False) -> None:
         """Обновляет прогресс сканирования."""
