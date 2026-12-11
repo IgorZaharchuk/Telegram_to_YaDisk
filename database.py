@@ -566,9 +566,29 @@ class DatabaseManager:
     ) -> dict:
         """Returns file and system errors from one read snapshot."""
         async def op(db):
+            limit = max(1, min(int(file_limit), 5000))
             cursor = await db.execute(
-                "SELECT * FROM file_errors ORDER BY timestamp DESC, id DESC LIMIT ?",
-                (max(1, min(int(file_limit), 5000)),)
+                """SELECT f.chat_id, cn.name AS chat_name, f.topic_id,
+                          t.topic_name, f.message_id, f.filename,
+                          COALESCE(h.stage, 'queue') AS stage,
+                          COALESCE(NULLIF(h.error, ''), NULLIF(q.last_error, ''),
+                                   NULLIF(f.last_error, ''), 'Ошибка без описания') AS error,
+                          COALESCE(h.timestamp, q.updated_at, f.timestamp, 0) AS timestamp
+                   FROM files f
+                   LEFT JOIN chat_names cn ON cn.chat_id = f.chat_id
+                   LEFT JOIN topics t ON t.chat_id = f.chat_id AND t.topic_id = f.topic_id
+                   LEFT JOIN queue_items q
+                     ON q.chat_id = f.chat_id AND q.message_id = f.message_id
+                   LEFT JOIN history h ON h.id = (
+                       SELECT h2.id FROM history h2
+                       WHERE h2.chat_id = f.chat_id AND h2.message_id = f.message_id
+                         AND h2.error IS NOT NULL AND h2.error != ''
+                       ORDER BY h2.timestamp DESC, h2.id DESC LIMIT 1
+                   )
+                   WHERE f.state = ?
+                   ORDER BY timestamp DESC, f.chat_id, f.message_id DESC
+                   LIMIT ?""",
+                (STATE_ERROR, limit)
             )
             file_errors = [dict(item) for item in await cursor.fetchall()]
             cursor = await db.execute(
@@ -596,6 +616,12 @@ class DatabaseManager:
                     "SELECT * FROM chat_stats WHERE chat_id = ?", (chat_id,)
                 )
                 stats_row = await cursor.fetchone()
+                stats = dict(stats_row) if stats_row else {}
+                cursor = await db.execute(
+                    "SELECT COUNT(*) AS errors FROM files WHERE chat_id = ? AND state = ?",
+                    (chat_id, STATE_ERROR)
+                )
+                stats["errors"] = (await cursor.fetchone())["errors"]
                 cursor = await db.execute(
                     "SELECT * FROM scan_progress WHERE chat_id = ?", (chat_id,)
                 )
@@ -607,7 +633,7 @@ class DatabaseManager:
                 result.append({
                     'id': chat_id,
                     'name': name_row['name'] if name_row and name_row['name'] else f"Chat {chat_id}",
-                    'stats': dict(stats_row) if stats_row else {},
+                    'stats': stats,
                     'topics_count': topics_count,
                     'scan': dict(scan_row) if scan_row else {},
                 })
@@ -625,6 +651,12 @@ class DatabaseManager:
                 "SELECT * FROM chat_stats WHERE chat_id = ?", (chat_id,)
             )
             stats_row = await cursor.fetchone()
+            stats = dict(stats_row) if stats_row else {}
+            cursor = await db.execute(
+                "SELECT COUNT(*) AS errors FROM files WHERE chat_id = ? AND state = ?",
+                (chat_id, STATE_ERROR)
+            )
+            stats["errors"] = (await cursor.fetchone())["errors"]
             cursor = await db.execute(
                 "SELECT * FROM scan_progress WHERE chat_id = ?", (chat_id,)
             )
@@ -649,7 +681,7 @@ class DatabaseManager:
             return {
                 'chat_id': chat_id,
                 'name': name_row['name'] if name_row and name_row['name'] else f"Chat {chat_id}",
-                'stats': dict(stats_row) if stats_row else {},
+                'stats': stats,
                 'scan': dict(scan_row) if scan_row else {},
                 'topics': topics,
             }
@@ -2170,13 +2202,38 @@ class DatabaseManager:
         cursor: aiosqlite.Cursor = await self.execute("SELECT * FROM system_errors ORDER BY timestamp DESC, id DESC LIMIT ?", (limit,))
         return [dict(r) for r in await cursor.fetchall()]
     
-    async def clear_errors(self) -> None:
-        """Атомарно очищает ошибки."""
+    async def clear_errors(self) -> int:
+        """Сбрасывает ошибочные файлы для ручного повторного выбора и очищает журналы."""
         async def op(db_conn):
+            cursor = await db_conn.execute(
+                "SELECT chat_id, message_id FROM files WHERE state = ?",
+                (STATE_ERROR,)
+            )
+            error_rows = await cursor.fetchall()
+            error_keys = [
+                f"{row['chat_id']}:{row['message_id']}" for row in error_rows
+            ]
+            await db_conn.execute(
+                "UPDATE files SET state = ?, attempts = 0, last_error = NULL "
+                "WHERE state = ?",
+                (STATE_UNLOADED, STATE_ERROR)
+            )
+            for key in error_keys:
+                for table in ("queue_retry", "active_progress", "queue_processing"):
+                    await db_conn.execute(
+                        f"DELETE FROM {table} WHERE key = ?", (key,)
+                    )
+                await db_conn.execute(
+                    "DELETE FROM queue_items WHERE key = ? AND status = ?",
+                    (key, STATUS_FAILED)
+                )
+            await db_conn.execute("UPDATE chat_stats SET errors = 0")
             await db_conn.execute("DELETE FROM file_errors")
             await db_conn.execute("DELETE FROM system_errors")
-        await self._with_transaction(op)
-        logger.info("📋 Ошибки очищены")
+            return len(error_rows)
+        count = await self._with_transaction(op)
+        logger.info("📋 Ошибки сброшены для %s файлов; журналы очищены", count)
+        return count
     
     async def update_scan_progress(self, chat_id: int, chat_name: str, current_id: int, max_id: int, files_found: int, current_topic: Optional[str] = None, completed: bool = False) -> None:
         """Обновляет прогресс сканирования."""
@@ -2908,11 +2965,20 @@ class DatabaseManager:
                     active_items.append(item)
                 chat_stats_rows = await rows("SELECT * FROM chat_stats")
                 chat_stats = {str(item['chat_id']): dict(item) for item in chat_stats_rows}
+                chat_error_rows = await rows(
+                    "SELECT chat_id, COUNT(*) AS errors FROM files "
+                    "WHERE state = ? GROUP BY chat_id",
+                    (STATE_ERROR,)
+                )
+                chat_error_counts = {
+                    int(item['chat_id']): item['errors'] for item in chat_error_rows
+                }
                 stage_rows = await rows("SELECT * FROM stage_stats")
                 stage_stats = {item['stage']: dict(item) for item in stage_rows}
                 error_counts = await row(
-                    "SELECT (SELECT COUNT(*) FROM file_errors) AS files, "
-                    "(SELECT COUNT(*) FROM system_errors) AS system"
+                    "SELECT (SELECT COUNT(*) FROM files WHERE state = ?) AS files, "
+                    "(SELECT COUNT(*) FROM system_errors) AS system",
+                    (STATE_ERROR,)
                 )
                 scan_rows = await rows("SELECT * FROM scan_progress WHERE completed = 0")
                 scan_progress = {str(item['chat_id']): dict(item) for item in scan_rows}
@@ -2926,10 +2992,21 @@ class DatabaseManager:
                        LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id
                        ORDER BY cs.uploaded DESC, cs.chat_id DESC"""
                 )
+                chat_top_rows = [
+                    {**dict(item), 'errors': chat_error_counts.get(int(item['chat_id']), 0)}
+                    for item in chat_top_rows
+                ]
+                chat_all_rows = [
+                    {**dict(item), 'errors': chat_error_counts.get(int(item['chat_id']), 0)}
+                    for item in chat_all_rows
+                ]
                 chat_overview_rows = await rows(
-                    """SELECT cs.chat_id, cn.name, cs.total, cs.uploaded, cs.errors,
+                    """SELECT cs.chat_id, cn.name, cs.total, cs.uploaded,
+                              (SELECT COUNT(*) FROM files f
+                               WHERE f.chat_id = cs.chat_id AND f.state = ?) AS errors,
                               cs.compressed, cs.uploaded_bytes, cs.total_bytes
-                       FROM chat_stats cs LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id"""
+                       FROM chat_stats cs LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id""",
+                    (STATE_ERROR,)
                 )
                 name_rows = await rows("SELECT chat_id, name FROM chat_names")
                 topic_rows = await rows(
