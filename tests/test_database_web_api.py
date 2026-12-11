@@ -62,7 +62,7 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
             INSERT INTO files (chat_id, topic_id, message_id, filename, file_type, size, state, timestamp)
             VALUES
                 (123, 0, 10, 'uploaded.jpg', 'photo', 100, 2, 10),
-                (123, 0, 11, 'pending.jpg', 'photo', 200, 5, 11);
+                (123, 0, 11, 'pending.jpg', 'photo', 200, 4, 11);
             INSERT INTO chat_names (chat_id, name) VALUES (123, 'Test chat');
             INSERT INTO chat_stats (chat_id, total, uploaded, uploaded_bytes)
             VALUES (123, 2, 1, 100);
@@ -247,6 +247,8 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
             INSERT INTO chat_names (chat_id, name) VALUES (321, 'Error chat');
             INSERT INTO chat_stats (chat_id, total, errors)
             VALUES (321, 3, 0);
+            INSERT INTO settings (key, value, updated_at)
+            VALUES ('chat_ids', '[321]', 1);
             INSERT INTO files
                 (chat_id, topic_id, message_id, filename, file_type, size, state, last_error, timestamp)
             VALUES
@@ -274,6 +276,10 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         details = await self.manager.get_chat_detail(321)
         self.assertEqual(details["stats"]["errors"], 1)
         self.assertEqual(details["topics"][0]["error_count"], 1)
+        with patch("database._is_main_process_alive", return_value=False):
+            snapshot = await self.manager.generate_status_snapshot()
+        self.assertEqual(snapshot["web"]["chat_overview"][0]["errors"], 1)
+        self.assertEqual(snapshot["web"]["file_counts"]["errors"], 1)
 
 
 if __name__ == "__main__":
