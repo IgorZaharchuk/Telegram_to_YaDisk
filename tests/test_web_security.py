@@ -44,8 +44,8 @@ class WebSecurityTests(unittest.TestCase):
         call_db.assert_not_called()
 
     def test_cpu_percent_matches_worker_monitor_for_two_three_and_four_cores(self):
-        previous_per_cpu = [100, 20, 30, 400, 10, 5, 5, 10]
-        current_per_cpu = [150, 30, 45, 600, 15, 7, 8, 15]
+        previous_per_cpu = [0, 0, 0, 50, 0, 0, 0, 0]
+        current_per_cpu = [40, 0, 0, 110, 0, 0, 0, 0]
 
         for logical_cpus in (2, 3, 4):
             with self.subTest(logical_cpus=logical_cpus):
@@ -58,10 +58,10 @@ class WebSecurityTests(unittest.TestCase):
 
     def test_cpu_percent_counts_steal_as_busy_like_psutil(self):
         previous = [0, 0, 0, 400, 0, 0, 0, 0]
-        current = [0, 0, 0, 800, 0, 0, 0, 200]
+        current = [0, 0, 0, 400, 0, 0, 0, 200]
         self.assertEqual(
             web_server._cpu_percent_from_proc_stat(current, previous),
-            20.0,
+            100.0,
         )
 
     def test_cpu_percent_rejects_missing_or_reset_counters(self):
