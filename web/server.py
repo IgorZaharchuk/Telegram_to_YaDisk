@@ -105,6 +105,30 @@ STATUS_NAMES = {
     'compressed': '🗜️ Сжат',
 }
 
+def _cpu_percent_from_proc_stat(current_values, previous_values):
+    """Calculate aggregate CPU busy percentage using psutil-compatible semantics.
+
+    Linux reports counters for all logical CPUs in the aggregate CPU row.
+    Idle and iowait are idle time; steal remains busy time, matching
+    psutil.cpu_percent() used by the worker monitor.
+    """
+    if len(current_values) < 8 or len(previous_values) < 8:
+        return None
+    try:
+        current = [int(value) for value in current_values[:8]]
+        previous = [int(value) for value in previous_values[:8]]
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+    total_delta = sum(current) - sum(previous)
+    idle_delta = (current[3] + current[4]) - (previous[3] + previous[4])
+    if total_delta <= 0 or idle_delta < 0 or idle_delta > total_delta:
+        return None
+
+    busy_delta = total_delta - idle_delta
+    return round(busy_delta * 100 / total_delta, 1)
+
+
 def fmt_bar(p, width=13):
     """Прогресс-бар: ▰▰▰▱▱▱ 45%"""
     if p is None: p = 0
@@ -293,17 +317,12 @@ def api_status():
                 cpu_values = [int(value) for value in cpu_fields[:8]]
                 cpu_total = sum(cpu_values)
                 cpu_idle = cpu_values[3] + cpu_values[4]
-                cpu_steal = cpu_values[7]
                 previous_data = _sys_cache['data'] or {}
-                previous_total = previous_data.get('cpu_total')
-                previous_idle = previous_data.get('cpu_idle')
-                previous_steal = previous_data.get('cpu_steal', 0)
-                if previous_total is not None and cpu_total > previous_total:
-                    total_delta = cpu_total - previous_total
-                    idle_delta = cpu_idle - previous_idle
-                    steal_delta = cpu_steal - previous_steal
-                    busy_delta = max(0, total_delta - idle_delta - steal_delta)
-                    cpu_percent = round(busy_delta * 100 / total_delta, 1)
+                previous_values = previous_data.get('cpu_values')
+                if previous_values is not None:
+                    cpu_percent = _cpu_percent_from_proc_stat(
+                        cpu_values, previous_values
+                    )
         except (OSError, ValueError):
             pass
         net_rx = net_tx = 0
@@ -328,7 +347,7 @@ def api_status():
         sys_data = {'disk_free': disk.free, 'mem_avail': mem_avail, 'mem_total': mem_total,
                     'cpu_percent': cpu_percent, 'cpu_total': cpu_total if 'cpu_total' in locals() else None,
                     'cpu_idle': cpu_idle if 'cpu_idle' in locals() else None,
-                    'cpu_steal': cpu_steal if 'cpu_steal' in locals() else None,
+                    'cpu_values': cpu_values if 'cpu_values' in locals() else None,
                     'net_rx': net_rx, 'net_tx': net_tx,
                     'net_rx_speed': net_rx_speed, 'net_tx_speed': net_tx_speed}
         _sys_cache = {'data': sys_data, 'time': now}
