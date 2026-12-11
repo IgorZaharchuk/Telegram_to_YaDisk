@@ -2959,9 +2959,12 @@ class DatabaseManager:
                        ORDER BY cs.uploaded DESC, cs.chat_id DESC"""
                 )
                 chat_overview_rows = await rows(
-                    """SELECT cs.chat_id, cn.name, cs.total, cs.uploaded, cs.errors,
+                    """SELECT cs.chat_id, cn.name, cs.total, cs.uploaded,
+                              (SELECT COUNT(*) FROM files f
+                               WHERE f.chat_id = cs.chat_id AND f.state = ?) AS errors,
                               cs.compressed, cs.uploaded_bytes, cs.total_bytes
-                       FROM chat_stats cs LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id"""
+                       FROM chat_stats cs LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id""",
+                    (STATE_ERROR,)
                 )
                 name_rows = await rows("SELECT chat_id, name FROM chat_names")
                 topic_rows = await rows(
