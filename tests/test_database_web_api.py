@@ -240,5 +240,41 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["id"] for item in system_errors], [2, 1])
 
 
+    async def test_error_views_and_chat_counts_use_current_file_error_states(self):
+        await self.connection.executescript("""
+            INSERT INTO topics (chat_id, topic_id, topic_name)
+            VALUES (321, 0, 'General');
+            INSERT INTO chat_names (chat_id, name) VALUES (321, 'Error chat');
+            INSERT INTO chat_stats (chat_id, total, errors)
+            VALUES (321, 3, 0);
+            INSERT INTO files
+                (chat_id, topic_id, message_id, filename, file_type, size, state, last_error, timestamp)
+            VALUES
+                (321, 0, 1, 'failed.txt', 'document', 100, 4, 'upload failed', 100),
+                (321, 0, 2, 'ok.txt', 'document', 100, 2, NULL, 101),
+                (321, 0, 3, 'pending.txt', 'document', 100, 5, NULL, 102);
+            INSERT INTO queue_items
+                (key, chat_id, message_id, topic_id, filename, status, last_error, updated_at)
+            VALUES ('321:1', 321, 1, 0, 'failed.txt', 'failed', 'queue upload failed', 200);
+            INSERT INTO history
+                (timestamp, chat_id, topic_id, message_id, filename, status, stage, error)
+            VALUES (190, 321, 0, 1, 'failed.txt', 'failed', 'upload', 'history upload failed');
+        """)
+        await self.connection.commit()
+
+        errors = await self.manager.get_error_lists()
+        self.assertEqual(len(errors["file_errors"]), 1)
+        self.assertEqual(errors["file_errors"][0]["filename"], "failed.txt")
+        self.assertEqual(errors["file_errors"][0]["chat_name"], "Error chat")
+        self.assertEqual(errors["file_errors"][0]["stage"], "upload")
+        self.assertEqual(errors["file_errors"][0]["error"], "history upload failed")
+
+        chats = await self.manager.get_chats_overview([321])
+        self.assertEqual(chats[0]["stats"]["errors"], 1)
+        details = await self.manager.get_chat_detail(321)
+        self.assertEqual(details["stats"]["errors"], 1)
+        self.assertEqual(details["topics"][0]["error_count"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
