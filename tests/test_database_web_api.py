@@ -284,5 +284,48 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot["web"]["file_counts"]["errors"], 1)
 
 
+    async def test_clear_errors_resets_failed_files_without_requeueing(self):
+        await self.connection.executescript("""
+            INSERT INTO files
+                (chat_id, topic_id, message_id, filename, file_type, size, state, attempts, last_error, timestamp)
+            VALUES
+                (123, 0, 51, 'failed.txt', 'document', 100, 4, 3, 'upload failed', 10),
+                (123, 0, 52, 'ok.txt', 'document', 100, 2, 0, NULL, 11);
+            INSERT INTO chat_stats (chat_id, total, errors) VALUES (123, 2, 1);
+            INSERT INTO queue_items
+                (key, chat_id, message_id, topic_id, filename, status, created_at, updated_at)
+            VALUES ('123:51', 123, 51, 0, 'failed.txt', 'failed', 10, 10);
+            INSERT INTO file_errors (timestamp, chat_id, message_id, filename, stage, error)
+            VALUES (10, 123, 51, 'failed.txt', 'upload', 'upload failed');
+            INSERT INTO system_errors (timestamp, component, error, details)
+            VALUES (10, 'test', 'system failed', '{}');
+        """)
+        await self.connection.commit()
+
+        reset_count = await self.manager.clear_errors()
+
+        self.assertEqual(reset_count, 1)
+        cursor = await self.connection.execute(
+            "SELECT state, attempts, last_error FROM files WHERE message_id = 51"
+        )
+        file_row = await cursor.fetchone()
+        self.assertEqual(file_row["state"], database.STATE_UNLOADED)
+        self.assertEqual(file_row["attempts"], 0)
+        self.assertIsNone(file_row["last_error"])
+        cursor = await self.connection.execute(
+            "SELECT COUNT(*) AS count FROM queue_items WHERE key = '123:51'"
+        )
+        self.assertEqual((await cursor.fetchone())["count"], 0)
+        cursor = await self.connection.execute(
+            "SELECT errors FROM chat_stats WHERE chat_id = 123"
+        )
+        self.assertEqual((await cursor.fetchone())["errors"], 0)
+        cursor = await self.connection.execute(
+            "SELECT (SELECT COUNT(*) FROM file_errors) + "
+            "(SELECT COUNT(*) FROM system_errors) AS count"
+        )
+        self.assertEqual((await cursor.fetchone())["count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
