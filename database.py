@@ -2940,11 +2940,20 @@ class DatabaseManager:
                     active_items.append(item)
                 chat_stats_rows = await rows("SELECT * FROM chat_stats")
                 chat_stats = {str(item['chat_id']): dict(item) for item in chat_stats_rows}
+                chat_error_rows = await rows(
+                    "SELECT chat_id, COUNT(*) AS errors FROM files "
+                    "WHERE state = ? GROUP BY chat_id",
+                    (STATE_ERROR,)
+                )
+                chat_error_counts = {
+                    int(item['chat_id']): item['errors'] for item in chat_error_rows
+                }
                 stage_rows = await rows("SELECT * FROM stage_stats")
                 stage_stats = {item['stage']: dict(item) for item in stage_rows}
                 error_counts = await row(
-                    "SELECT (SELECT COUNT(*) FROM file_errors) AS files, "
-                    "(SELECT COUNT(*) FROM system_errors) AS system"
+                    "SELECT (SELECT COUNT(*) FROM files WHERE state = ?) AS files, "
+                    "(SELECT COUNT(*) FROM system_errors) AS system",
+                    (STATE_ERROR,)
                 )
                 scan_rows = await rows("SELECT * FROM scan_progress WHERE completed = 0")
                 scan_progress = {str(item['chat_id']): dict(item) for item in scan_rows}
@@ -2958,6 +2967,14 @@ class DatabaseManager:
                        LEFT JOIN chat_names cn ON cs.chat_id = cn.chat_id
                        ORDER BY cs.uploaded DESC, cs.chat_id DESC"""
                 )
+                chat_top_rows = [
+                    {**dict(item), 'errors': chat_error_counts.get(int(item['chat_id']), 0)}
+                    for item in chat_top_rows
+                ]
+                chat_all_rows = [
+                    {**dict(item), 'errors': chat_error_counts.get(int(item['chat_id']), 0)}
+                    for item in chat_all_rows
+                ]
                 chat_overview_rows = await rows(
                     """SELECT cs.chat_id, cn.name, cs.total, cs.uploaded,
                               (SELECT COUNT(*) FROM files f
