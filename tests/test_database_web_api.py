@@ -279,6 +279,8 @@ class DatabaseWebApiTests(unittest.IsolatedAsyncioTestCase):
         with patch("database._is_main_process_alive", return_value=False):
             snapshot = await self.manager.generate_status_snapshot()
         self.assertEqual(snapshot["web"]["chat_overview"][0]["errors"], 1)
+        self.assertEqual(snapshot["web"]["chat_stats_all"][0]["errors"], 1)
+        self.assertEqual(snapshot["web"]["file_err_count"], 1)
         self.assertEqual(snapshot["web"]["file_counts"]["errors"], 1)
 
 
